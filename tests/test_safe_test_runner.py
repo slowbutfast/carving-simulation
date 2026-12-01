@@ -69,7 +69,14 @@ class RunnerTest(unittest.TestCase):
         )
         return path
 
-    def write_cgroup_v1(self, limit_gib: int, usage_gib: int, inactive_gib: int) -> Path:
+    def write_cgroup_v1(
+        self,
+        limit_gib: int,
+        usage_gib: int,
+        inactive_gib: int,
+        active_gib: int | None = None,
+        mapped_gib: int | None = None,
+    ) -> Path:
         root = self.dir / "cgroup-v1"
         memory = root / "memory"
         memory.mkdir(parents=True)
@@ -79,15 +86,21 @@ class RunnerTest(unittest.TestCase):
         (memory / "memory.usage_in_bytes").write_text(
             str(usage_gib * 1024**3), encoding="utf-8"
         )
-        (memory / "memory.stat").write_text(
-            f"cache 0\n"
-            f"total_inactive_file {inactive_gib * 1024**3}\n",
-            encoding="utf-8",
-        )
+        stat = f"cache 0\ntotal_inactive_file {inactive_gib * 1024**3}\n"
+        if active_gib is not None:
+            stat += f"total_active_file {active_gib * 1024**3}\n"
+        if mapped_gib is not None:
+            stat += f"total_mapped_file {mapped_gib * 1024**3}\n"
+        (memory / "memory.stat").write_text(stat, encoding="utf-8")
         return root
 
     def write_cgroup_v2(
-        self, limit: str, usage_gib: int, inactive_gib: int
+        self,
+        limit: str,
+        usage_gib: int,
+        inactive_gib: int,
+        active_gib: int | None = None,
+        mapped_gib: int | None = None,
     ) -> Path:
         root = self.dir / "cgroup-v2"
         root.mkdir(parents=True)
@@ -95,9 +108,12 @@ class RunnerTest(unittest.TestCase):
         (root / "memory.current").write_text(
             str(usage_gib * 1024**3), encoding="utf-8"
         )
-        (root / "memory.stat").write_text(
-            f"anon 0\ninactive_file {inactive_gib * 1024**3}\n", encoding="utf-8"
-        )
+        stat = f"anon 0\ninactive_file {inactive_gib * 1024**3}\n"
+        if active_gib is not None:
+            stat += f"active_file {active_gib * 1024**3}\n"
+        if mapped_gib is not None:
+            stat += f"file_mapped {mapped_gib * 1024**3}\n"
+        (root / "memory.stat").write_text(stat, encoding="utf-8")
         return root
 
     def env(self, **overrides: str) -> dict[str, str]:
@@ -220,6 +236,37 @@ class RunnerTest(unittest.TestCase):
         )
         self.assertEqual(process.returncode, 0, self.output(process))
         self.assertIn("available_mb=9216", self.output(process))
+
+    def test_cgroup_v1_credits_unmapped_active_page_cache(self):
+        # 12 - (11 - (inactive 1 + (active 4 - mapped 1))) = 5 GiB, not 2 GiB.
+        cgroup = self.write_cgroup_v1(12, 11, 1, active_gib=4, mapped_gib=1)
+        process = self.run_runner(
+            f"tests/{PROBE_MODULE}.py",
+            env=self.env(SAFE_TEST_CGROUP_ROOT=str(cgroup)),
+        )
+        self.assertEqual(process.returncode, 0, self.output(process))
+        self.assertIn("available_mb=5120", self.output(process))
+
+    def test_cgroup_v2_credits_unmapped_active_page_cache(self):
+        cgroup = self.write_cgroup_v2(
+            "12884901888", 11, 1, active_gib=4, mapped_gib=1
+        )
+        process = self.run_runner(
+            f"tests/{PROBE_MODULE}.py",
+            env=self.env(SAFE_TEST_CGROUP_ROOT=str(cgroup)),
+        )
+        self.assertEqual(process.returncode, 0, self.output(process))
+        self.assertIn("available_mb=5120", self.output(process))
+
+    def test_mapped_pages_beyond_active_credit_nothing_extra(self):
+        # active 1 - mapped 2 clamps to 0: 12 - (9 - 2) = 5 GiB.
+        cgroup = self.write_cgroup_v1(12, 9, 2, active_gib=1, mapped_gib=2)
+        process = self.run_runner(
+            f"tests/{PROBE_MODULE}.py",
+            env=self.env(SAFE_TEST_CGROUP_ROOT=str(cgroup)),
+        )
+        self.assertEqual(process.returncode, 0, self.output(process))
+        self.assertIn("available_mb=5120", self.output(process))
 
     def test_cgroup_v2_max_falls_back_to_mem_available(self):
         process = self.run_runner(

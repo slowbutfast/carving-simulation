@@ -28,12 +28,13 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 import numpy as np
 import trimesh
 from trimesh import intersections as trimesh_intersections
 
+import inside_test
 import kinematics
 import tool_model
 from kinematics import Diagnostic, DiagnosticCollector
@@ -526,30 +527,132 @@ def sweep_length(
     return float(path + thickness * axis_delta)
 
 
-def _interpolate_joint(
-    first: Mapping[str, float], second: Mapping[str, float], u: float
-) -> dict[str, float]:
-    return {
-        key: float(first[key]) + u * (float(second[key]) - float(first[key]))
-        for key in ("r", "theta", "h", "phi")
-    }
+#: Input segments bisected per vectorised pass. Progress is reported, and the frame
+#: cap checked, once per pass.
+RESAMPLE_CHUNK_SEGMENTS = 512
+#: Deepest bisection (the recursion's own cap): a segment yields at most 2**11 pieces.
+RESAMPLE_MAX_DEPTH = 11
+#: Live bisection nodes allowed in one pass; a pass that exceeds it is split in half.
+RESAMPLE_MAX_FRONTIER = 262_144
+
+#: Cumulative workload counters (the phase probe diffs them per phase).
+RESAMPLE_STATS: dict[str, float] = {
+    "input_segments": 0,
+    "output_frames": 0,
+    "endpoint_fk_evaluations": 0,
+    "max_depth": 0,
+    "segments_at_depth_cap": 0,
+}
 
 
-def _subdivide_segment(
-    first: Mapping[str, float],
-    second: Mapping[str, float],
-    depth: int,
-    limit: float,
+class _FrontierTooLarge(Exception):
+    """A resampling pass would hold more than ``RESAMPLE_MAX_FRONTIER`` live nodes."""
+
+
+def _joint_corners(joints: np.ndarray, config: Mapping[str, Any]) -> np.ndarray:
+    """Heated-region corners ``(n, 8, 3)`` of ``(r, theta, h, phi)`` rows.
+
+    The same chain as ``_frame_pose`` -> ``tool_model.heated_corners``: forward
+    kinematics to the reference point, the tool frame at ``(theta, phi)``, then the
+    eight blade corners. Bit-identical to it row by row.
+    """
+
+    fk = kinematics.forward_kinematics_batch(
+        joints[:, 0], joints[:, 1], joints[:, 2], joints[:, 3], config
+    )
+    RESAMPLE_STATS["endpoint_fk_evaluations"] += len(joints)
+    return tool_model.heated_corners_batch(fk.tip_xyz_wax, joints[:, 1], joints[:, 3], config)
+
+
+def _bisect_segments(
+    table: np.ndarray,
+    corner_table: np.ndarray,
+    first: int,
+    stop: int,
+    limits: np.ndarray,
     config: Mapping[str, Any],
-    out: list[dict[str, float]],
-) -> None:
-    displacement = max_engaged_displacement(first, second, config)
-    if displacement <= limit or depth >= 11:
-        out.append(dict(second))
-        return
-    midpoint = _interpolate_joint(first, second, 0.5)
-    _subdivide_segment(first, midpoint, depth + 1, limit, config, out)
-    _subdivide_segment(midpoint, second, depth + 1, limit, config, out)
+) -> tuple[np.ndarray, np.ndarray]:
+    """Resample input segments ``first .. stop - 1`` (segment ``k`` joins joints ``k-1, k``).
+
+    Returns ``(rows, counts)``: the right end of every emitted piece, ``(L, 4)`` as
+    ``(r, theta, h, phi)``, in the order the recursive bisection emitted them, and the
+    number of pieces per segment. One tree level is processed at a time:
+
+    * a node is a leaf when the largest corner displacement between its ends is within
+      the segment's limit, or at depth ``RESAMPLE_MAX_DEPTH``;
+    * the others split at ``first + 0.5 * (second - first)``;
+    * each unique endpoint's corners are computed once (children share the midpoint);
+    * a leaf's left-to-right position is its path bits left-aligned to the maximum
+      depth, so sorting leaves by ``(segment, key)`` is the recursion's depth-first order.
+    """
+
+    count = stop - first
+    owner = np.arange(count, dtype=np.int64)
+    segment = np.arange(first, stop, dtype=np.int64)
+    left = table[segment - 1]
+    right = table[segment]
+    corners_left = corner_table[segment - 1]
+    corners_right = corner_table[segment]
+    segment_limits = limits[segment]
+    path = np.zeros(count, dtype=np.int64)
+
+    leaf_owner: list[np.ndarray] = []
+    leaf_key: list[np.ndarray] = []
+    leaf_row: list[np.ndarray] = []
+    depth = 0
+    while True:
+        RESAMPLE_STATS["max_depth"] = max(RESAMPLE_STATS["max_depth"], depth)
+        if depth == RESAMPLE_MAX_DEPTH:
+            RESAMPLE_STATS["segments_at_depth_cap"] += len(owner)
+        displacement = np.linalg.norm(corners_right - corners_left, axis=2).max(axis=1)
+        done = displacement <= segment_limits[owner]
+        if depth >= RESAMPLE_MAX_DEPTH:
+            done = np.ones(len(owner), dtype=bool)
+        if done.any():
+            leaf_owner.append(owner[done])
+            leaf_key.append(path[done] << (RESAMPLE_MAX_DEPTH - depth))
+            leaf_row.append(right[done])
+        if done.all():
+            break
+        split = ~done
+        left, right = left[split], right[split]
+        corners_left, corners_right = corners_left[split], corners_right[split]
+        owner, path = owner[split], path[split]
+        middle = left + 0.5 * (right - left)
+        corners_middle = _joint_corners(middle, config)
+        left, right = np.concatenate((left, middle)), np.concatenate((middle, right))
+        corners_left = np.concatenate((corners_left, corners_middle))
+        corners_right = np.concatenate((corners_middle, corners_right))
+        owner = np.concatenate((owner, owner))
+        path = np.concatenate((path << 1, (path << 1) | 1))
+        depth += 1
+        if len(owner) > RESAMPLE_MAX_FRONTIER and count > 1:
+            raise _FrontierTooLarge
+
+    owners = np.concatenate(leaf_owner)
+    keys = np.concatenate(leaf_key)
+    rows = np.concatenate(leaf_row)
+    order = np.lexsort((keys, owners))
+    return rows[order], np.bincount(owners, minlength=count)
+
+
+def _bisect_range(
+    table: np.ndarray,
+    corner_table: np.ndarray,
+    first: int,
+    stop: int,
+    limits: np.ndarray,
+    config: Mapping[str, Any],
+) -> tuple[np.ndarray, np.ndarray]:
+    """:func:`_bisect_segments`, halving the range if a pass would hold too many nodes."""
+
+    try:
+        return _bisect_segments(table, corner_table, first, stop, limits, config)
+    except _FrontierTooLarge:
+        middle = (first + stop) // 2
+        rows_a, counts_a = _bisect_range(table, corner_table, first, middle, limits, config)
+        rows_b, counts_b = _bisect_range(table, corner_table, middle, stop, limits, config)
+        return np.concatenate((rows_a, rows_b)), np.concatenate((counts_a, counts_b))
 
 
 def resample_path(
@@ -562,14 +665,21 @@ def resample_path(
 ) -> tuple[list[dict[str, float]], list[bool], list[str]]:
     """Adaptively subdivide until the heated-region corner bound is satisfied.
 
-    ``max_frames`` fails early: the resampled count is checked after each input
-    segment, so a path over ``api.max_frames`` raises before the rest of the
-    path (and the trajectory) is materialised. One segment's subdivision is the
-    most that can overshoot the cap.
+    Each input segment is bisected at its midpoint until the largest displacement of
+    the eight heated-region corners between the two ends is within the limit (half the
+    kerf-inflated blade thickness for a cut, at least 2.5 mm for a rapid), to a depth of
+    ``RESAMPLE_MAX_DEPTH``. The output is exactly what the original recursive bisection
+    produced (``tests/_reference.py`` keeps that implementation as the oracle); it is
+    computed one tree level at a time over arrays, in passes of
+    ``RESAMPLE_CHUNK_SEGMENTS`` input segments.
 
-    Local progress is reported every ``len(joints) // 20`` segments: the input
-    path holds tens of thousands of segments, and one callback per segment
-    would cost more than it tells a poller.
+    ``max_frames`` fails early: the resampled count is checked after each pass, so a
+    path over ``api.max_frames`` raises before the rest of the path (and the
+    trajectory) is materialised. The error carries the count the recursive version
+    reached at the first segment that crossed the cap.
+
+    Local progress is reported after every pass (``0.0`` first, ``1.0`` last): a pass
+    takes a fraction of a second, which also bounds cancellation latency.
     """
 
     report = _local_reporter(on_progress, "Resampling")
@@ -590,20 +700,50 @@ def resample_path(
     out_rapid: list[bool] = [False]
     out_stage: list[str] = [stages[0]]
 
-    total = len(joints) - 1
-    stride = max(1, total // 20)
-    for index in range(1, len(joints)):
-        pieces: list[dict[str, float]] = []
-        limit = rapid_limit if rapid_flags[index] else cut_limit
-        _subdivide_segment(joints[index - 1], joints[index], 0, limit, config, pieces)
-        for piece in pieces:
-            out_joints.append(piece)
-            out_rapid.append(bool(rapid_flags[index]))
-            out_stage.append(stages[index])
-        if max_frames is not None and len(out_joints) > max_frames:
-            raise FrameCapExceededError(len(out_joints), max_frames)
-        if index % stride == 0:
-            report(index / total)
+    segments = len(joints) - 1
+    RESAMPLE_STATS["input_segments"] += segments
+    if segments == 0:
+        report(1.0)
+        return out_joints, out_rapid, out_stage
+
+    table = np.array(
+        [
+            (float(j["r"]), float(j["theta"]), float(j["h"]), float(j["phi"]))
+            for j in joints
+        ],
+        dtype=np.float64,
+    )
+    corner_table = _joint_corners(table, config)
+    rapid = np.array([bool(flag) for flag in rapid_flags], dtype=bool)
+    # limits[k] belongs to segment k (joints k-1 -> k); index 0 is unused.
+    limits = np.where(rapid, rapid_limit, cut_limit)
+    stage_array = np.empty(len(stages), dtype=object)
+    stage_array[:] = list(stages)
+
+    done = 0
+    while done < segments:
+        first = done + 1
+        stop = min(segments, done + RESAMPLE_CHUNK_SEGMENTS) + 1
+        rows, counts = _bisect_range(table, corner_table, first, stop, limits, config)
+        if max_frames is not None:
+            running = len(out_joints) + np.cumsum(counts)
+            over = np.flatnonzero(running > max_frames)
+            if len(over):
+                raise FrameCapExceededError(int(running[over[0]]), max_frames)
+        pieces = [
+            {"r": r, "theta": t, "h": h, "phi": p} for r, t, h, p in rows.tolist()
+        ]
+        # The last piece of every segment ends at the original joint: keep it as given.
+        for segment, position in zip(
+            range(first, stop), (np.cumsum(counts) - 1).tolist()
+        ):
+            pieces[position] = dict(joints[segment])
+        out_joints.extend(pieces)
+        out_rapid.extend(np.repeat(rapid[first:stop], counts).tolist())
+        out_stage.extend(np.repeat(stage_array[first:stop], counts).tolist())
+        done = stop - 1
+        report(done / segments)
+    RESAMPLE_STATS["output_frames"] += len(out_joints)
     report(1.0)
     return out_joints, out_rapid, out_stage
 
@@ -1227,7 +1367,7 @@ def _gouge_at_pose(
     offsets = samples - centre
     lengths = np.linalg.norm(offsets, axis=1)
     shrunken = samples - 0.1 * offsets / np.where(lengths == 0.0, 1.0, lengths)[:, None]
-    if not bool(np.asarray(mesh.contains(shrunken), dtype=bool).any()):
+    if not bool(inside_test.contains(mesh, shrunken).any()):
         return None
     signed = np.asarray(mesh.nearest.signed_distance(samples), dtype=np.float64)
     index = int(np.argmax(signed))
@@ -1236,6 +1376,183 @@ def _gouge_at_pose(
         return None
     surface = np.asarray(mesh.nearest.on_surface(samples[index : index + 1])[0][0])
     return depth, samples[index], surface
+
+
+#: Sampled poses whose heated-region samples are generated and inside-tested together.
+#: Progress is reported (and cancellation honoured) once per chunk.
+GOUGE_CHUNK_POSES = 1024
+
+
+def _gouge_local_table(config: Mapping[str, Any]) -> np.ndarray:
+    """Blade-local ``(n, w, s)`` of the 29 gouge samples, in ``_heated_gouge_samples`` order.
+
+    The same operands (``0.0`` literals included) as that function, so
+    ``tip + n a_n + w a_w - s u`` over this table reproduces its samples bit for bit.
+    """
+
+    tool = config["tool"]
+    thickness = float(tool["blade_thickness_mm"])
+    width = float(tool["blade_width_mm"])
+    length = float(tool.get("heated_length_mm", tool["blade_length_mm"]))
+    half_t, half_w = 0.5 * thickness, 0.5 * width
+    rows: list[tuple[float, float, float]] = []
+    for n in (-half_t, half_t):  # 8 corners
+        for w in (-half_w, half_w):
+            for s in (0.0, length):
+                rows.append((n, w, s))
+    for n in (-half_t, half_t):  # 6 face centres
+        rows.append((n, 0.0, 0.5 * length))
+    for w in (-half_w, half_w):
+        rows.append((0.0, w, 0.5 * length))
+    rows.append((0.0, 0.0, 0.0))
+    rows.append((0.0, 0.0, length))
+    for n in (-half_t, half_t):  # 12 edge midpoints
+        for w in (-half_w, half_w):
+            rows.append((n, w, 0.5 * length))
+        for s in (0.0, length):
+            rows.append((n, 0.0, s))
+    for w in (-half_w, half_w):
+        for s in (0.0, length):
+            rows.append((0.0, w, s))
+    for fraction in (0.25, 0.5, 0.75):  # centreline
+        rows.append((0.0, 0.0, fraction * length))
+    return np.asarray(rows, dtype=np.float64)
+
+
+def _shrink_samples(samples: np.ndarray) -> np.ndarray:
+    """Each pose's ``(29, 3)`` samples moved 0.1 mm toward their centroid, for ``(P, 29, 3)``.
+
+    The batched form of the shrink in :func:`_gouge_at_pose` (same operands and order,
+    so it is bit-identical to it per pose; ``TestBatchedGougeEquivalence`` pins that).
+    """
+
+    centre = samples.mean(axis=1)
+    offsets = samples - centre[:, None, :]
+    lengths = np.linalg.norm(offsets, axis=2)
+    return samples - 0.1 * offsets / np.where(lengths == 0.0, 1.0, lengths)[:, :, None]
+
+
+def _gouge_pose_samples(
+    poses: Sequence[Mapping[str, Any]],
+    config: Mapping[str, Any],
+    table: np.ndarray,
+) -> np.ndarray:
+    """Heated-region samples ``(P, 29, 3)`` of every pose, equal to ``_heated_gouge_samples``.
+
+    Frames come from the scalar :func:`_pose_for_axis`; the samples are
+    ``((tip + n a_n) + w a_w) - s u`` over the local table, the scalar function's operand
+    order, so each pose's block is bit-identical to ``_heated_gouge_samples(frame)``.
+    """
+
+    count = len(poses)
+    tips = np.empty((count, 3))
+    a_n = np.empty((count, 3))
+    a_w = np.empty((count, 3))
+    u = np.empty((count, 3))
+    for index, pose in enumerate(poses):
+        frame = _pose_for_axis(
+            np.asarray(pose["tip_xyz_wax"], dtype=np.float64),
+            np.asarray(pose["tool_axis_wax"], dtype=np.float64),
+            float(pose.get("theta", 0.0)),
+            config,
+        )
+        tips[index], a_n[index], a_w[index], u[index] = (
+            frame.tip_xyz, frame.a_n, frame.a_w, frame.u,
+        )
+    return (
+        tips[:, None, :]
+        + table[None, :, 0, None] * a_n[:, None, :]
+        + table[None, :, 1, None] * a_w[:, None, :]
+        - table[None, :, 2, None] * u[:, None, :]
+    )
+
+
+def _gouge_candidates(
+    mesh: trimesh.Trimesh,
+    poses: Sequence[Mapping[str, Any]],
+    config: Mapping[str, Any],
+    bounds: np.ndarray,
+    table: np.ndarray,
+) -> list[np.ndarray | None]:
+    """Per pose: its heated samples if its inward-shrunk samples touch the mesh, else ``None``.
+
+    The cheap rejects of :func:`_gouge_at_pose`, for a whole chunk at once: a pose
+    whose heated-region box misses the mesh bounds cannot gouge it, and a pose with no
+    sample inside after shrinking every sample inward by 0.1 mm is at most 0.1 mm
+    buried, far below the allowance. One inside test covers the chunk. Frames come from
+    the scalar :func:`_pose_for_axis`, and every array expression keeps the scalar
+    operand order, so the samples equal ``_heated_gouge_samples`` bit for bit.
+    """
+
+    count = len(poses)
+    samples = _gouge_pose_samples(poses, config, table)
+    margin = 1e-6
+    rejected = (samples.min(axis=1) > bounds[1] + margin).any(axis=1) | (
+        samples.max(axis=1) < bounds[0] - margin
+    ).any(axis=1)
+    result: list[np.ndarray | None] = [None] * count
+    alive = np.flatnonzero(~rejected)
+    if len(alive) == 0:
+        return result
+    shrunken = _shrink_samples(samples[alive])
+    touching = (
+        inside_test.contains(mesh, shrunken.reshape(-1, 3))
+        .reshape(len(alive), -1)
+        .any(axis=1)
+    )
+    for position, hit in zip(alive.tolist(), touching.tolist()):
+        if hit:
+            result[position] = samples[position]
+    return result
+
+
+def _gouge_depth(
+    mesh: trimesh.Trimesh, samples: np.ndarray, allowance: float
+) -> tuple[float, np.ndarray, np.ndarray] | None:
+    """Deepest heated-sample burial of one candidate pose, or ``None`` within the allowance.
+
+    Returns ``(depth_mm, deepest_sample_xyz_wax, surface_point_xyz_wax)``: exactly the
+    tail of :func:`_gouge_at_pose`, with the fast sign test inside ``signed_distance``.
+    """
+
+    signed = inside_test.signed_distance(mesh, samples)
+    index = int(np.argmax(signed))
+    depth = float(signed[index])
+    if depth <= allowance:
+        return None
+    surface = np.asarray(mesh.nearest.on_surface(samples[index : index + 1])[0][0])
+    return depth, samples[index], surface
+
+
+def _scan_gouges(
+    mesh: trimesh.Trimesh,
+    poses: Sequence[Mapping[str, Any]],
+    config: Mapping[str, Any],
+    allowance: float,
+    report: Callable[[float], None] | None = None,
+) -> Iterator[tuple[Mapping[str, Any], tuple[float, np.ndarray, np.ndarray] | None]]:
+    """Yield ``(pose, hit)`` in order; ``hit`` is what :func:`_gouge_at_pose` returned.
+
+    Poses are processed in chunks of ``GOUGE_CHUNK_POSES``: one batched prefilter, then
+    exact signed distance only for the poses whose shrunken samples touch the mesh.
+    ``report(fraction)`` runs at the start of every chunk, so progress and cooperative
+    cancellation (an exception raised by ``report``) happen at chunk boundaries.
+    """
+
+    bounds = np.asarray(mesh.bounds, dtype=np.float64)
+    table = _gouge_local_table(config)
+    total = len(poses)
+    chunk = max(1, int(GOUGE_CHUNK_POSES))
+    for start in range(0, total, chunk):
+        if report is not None:
+            report(start / total)
+        part = poses[start : start + chunk]
+        for pose, samples in zip(
+            part, _gouge_candidates(mesh, part, config, bounds, table)
+        ):
+            yield pose, (
+                None if samples is None else _gouge_depth(mesh, samples, allowance)
+            )
 
 
 def _gouge_diagnostic(depth: float, location: np.ndarray, allowance: float) -> Diagnostic:
@@ -1263,11 +1580,9 @@ def detect_gouges(
     """
 
     allowance = float(config["stock"].get("finish_allowance_mm", 1.5))
-    bounds = np.asarray(mesh.bounds, dtype=np.float64)
     collector = DiagnosticCollector()
     deepest: tuple[float, np.ndarray] | None = None
-    for pose in poses:
-        hit = _gouge_at_pose(mesh, pose, config, allowance, bounds)
+    for _pose, hit in _scan_gouges(mesh, list(poses), config, allowance):
         if hit is None:
             continue
         depth, location, _surface = hit
@@ -1294,28 +1609,25 @@ def detect_gouges_detailed(
     diagnostic :func:`detect_gouges` emits is produced here too, from the same
     scan, so the toolpath reports the same number either way.
 
-    Local progress is reported every ``len(poses) // 20`` sampled poses.
+    Poses are scanned in chunks of ``GOUGE_CHUNK_POSES`` (see :func:`_scan_gouges`);
+    local progress is reported at the start of every chunk.
     """
 
     report = _local_reporter(on_progress, "Gouge check")
     report(0.0)
     allowance = float(config["stock"].get("finish_allowance_mm", 1.5))
-    bounds = np.asarray(mesh.bounds, dtype=np.float64)
     events: list[dict[str, Any]] = []
     run: dict[str, Any] | None = None
     previous: int | None = None
     deepest: tuple[float, np.ndarray] | None = None
 
     poses = gouge_sample_poses(frames, stages)
-    total = len(poses)
-    progress_stride = max(1, total // 20)
-    for position, pose in enumerate(poses):
-        if position % progress_stride == 0:
-            report(position / total)
+    for pose, hit in _scan_gouges(
+        mesh, poses, config, allowance, report=report
+    ):
         index = int(pose["frame"])
         stage = str(pose["stage"])
         stride = GOUGE_STRIDE_BY_STAGE.get(stage)
-        hit = _gouge_at_pose(mesh, pose, config, allowance, bounds)
         if hit is None:
             if run is not None:
                 events.append(run)

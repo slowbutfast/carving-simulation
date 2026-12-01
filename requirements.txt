@@ -1,6 +1,13 @@
 numpy>=1.24
 scipy>=1.10
-trimesh>=4.0
+# inside_test.py replicates trimesh 5.2's ray-parity rules (direction, the 1e-5 parallel
+# cut-off, the -1e-6 forward rule, the barycentric bounds, the broken-ray retry) and relies
+# on proximity.signed_distance asking mesh.ray for its sign. Bumping this pin means
+# re-running tests/test_inside_test.py (the agreement corpus) before trusting the engine.
+trimesh>=5.2,<5.3
+# Runtime, not dev-only: trimesh's ray fallback (Trimesh.contains without embreex)
+# and trimesh.proximity both need an rtree of the triangle bounds.
+rtree>=1.1
 manifold3d>=3.5
 fastapi>=0.110
 uvicorn>=0.29

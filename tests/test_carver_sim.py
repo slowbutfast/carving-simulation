@@ -35,10 +35,13 @@ from server import app  # noqa: E402
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from tests import _golden, _reference  # noqa: E402
 from tests._fixtures import short_stock_config, short_stock_target  # noqa: E402
+from tests._rss import RssSampler  # noqa: E402
 from tests._tiers import ReleasesClassFixtures, heavy  # noqa: E402
 
 CONFIG_PATH = ROOT / "machine_config.json"
+GOLDEN_DIR = ROOT / "tests" / "fixtures"
 HW_FIXTURE = ROOT / "tests" / "fixtures" / "hardware_poses.json"
 
 
@@ -497,6 +500,8 @@ class TestSyntheticToolpaths(ReleasesClassFixtures, unittest.TestCase):
     """The toolpath invariants on the 40 mm short-stock fixture (default tier)."""
 
     _class_fixtures = ("config", "mesh", "sculpt", "result", "progress")
+    #: Golden digest this class's ``result`` is compared with (tests/fixtures).
+    golden_name = "short_stock"
 
     @classmethod
     def setUpClass(cls):
@@ -519,6 +524,12 @@ class TestSyntheticToolpaths(ReleasesClassFixtures, unittest.TestCase):
                 (phase, fraction, message)
             ),
         )
+
+    def test_output_matches_the_golden_digest(self):
+        # The optimisation work must leave the toolpath byte-identical: the golden
+        # was captured on the unmodified code (scripts/extract_golden.py).
+        golden = json.loads((GOLDEN_DIR / f"golden_{self.golden_name}.json").read_text())
+        _golden.assert_matches(_golden.digest_result(self.result), golden)
 
     def test_frames_are_columnar_and_well_formed(self):
         frames = self.result.frames
@@ -724,6 +735,8 @@ class TestSyntheticToolpaths(ReleasesClassFixtures, unittest.TestCase):
 @heavy
 class TestSyntheticToolpathsFullTarget(TestSyntheticToolpaths):
     """Heavy tier: the same assertions on the full-size sculpted base head."""
+
+    golden_name = "base_head"
 
     @classmethod
     def setUpClass(cls):
@@ -1070,6 +1083,12 @@ class TestTiers(unittest.TestCase):
                 [(Probe("test_probe"), "heavy test: set RUN_HEAVY_TESTS=1")],
             )
 
+    @unittest.skipIf(
+        os.environ.get("RUN_HEAVY_TESTS") == "1",
+        "checks the default tier: with RUN_HEAVY_TESTS=1 the @heavy methods of these "
+        "classes (e.g. TestSimulationAPI.test_demo_post_end_to_end_generates_the_real_"
+        "target) legitimately generate on head_2",
+    )
     def test_default_tier_sample_never_generates_on_a_real_target(self):
         # Run the actual default-tier classes, not a synthetic self-call.
         signatures = _real_target_signatures()
@@ -1246,6 +1265,10 @@ class TestHead2ToolpathBaseline(ReleasesClassFixtures, unittest.TestCase):
         cls.result = toolpath_sim.generate_synthetic_carve_path(
             cls.mesh, cls.config, preset="demo"
         )
+
+    def test_output_matches_the_golden_digest(self):
+        golden = json.loads((GOLDEN_DIR / "golden_head_2.json").read_text())
+        _golden.assert_matches(_golden.digest_result(self.result), golden)
 
     def test_demo_baseline_keeps_its_expected_warnings(self):
         # Intended baseline of the committed mesh: zero errors, ~20.6% of surface
@@ -2689,6 +2712,354 @@ class TestSignedDistanceConvention(unittest.TestCase):
         # contains() agrees with the sign convention.
         self.assertTrue(bool(sphere.contains([[0.0, 0.0, 0.0]])[0]))
         self.assertFalse(bool(sphere.contains([[30.0, 0.0, 0.0]])[0]))
+
+
+# ---------------------------------------------------------------------------
+# toolpath-performance: equivalence with the pre-optimisation implementations
+# ---------------------------------------------------------------------------
+
+SLIDERS_DEMO = {"nose": 1.0, "chin": 0.6, "brow": 0.4}
+
+
+def _demo_params(config):
+    params = dict(config["toolpath"])
+    params.update(config["presets"]["demo"])
+    params["rapid_clearance_mm"] = float(
+        config["stock"].get("retract_clearance_mm", params.get("rapid_clearance_mm", 6.0))
+    )
+    return params
+
+
+class TestResampleEquivalence(ReleasesClassFixtures, unittest.TestCase):
+    """``resample_path`` must emit exactly what the recursive bisection emitted."""
+
+    _class_fixtures = ("config", "joints", "rapid", "stages")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.config = short_stock_config()
+        mesh = short_stock_target(cls.config, SLIDERS_DEMO)
+        params = _demo_params(cls.config)
+        collector = kinematics.DiagnosticCollector()
+        rough_j, rough_r, rough_s, last = toolpath_sim.build_roughing(
+            mesh, cls.config, params, collector
+        )
+        fin_j, fin_r, fin_s, _points, _pct = toolpath_sim.build_finishing(
+            mesh, cls.config, params, collector, last, []
+        )
+        cls.joints = rough_j + fin_j
+        cls.rapid = rough_r + fin_r
+        cls.stages = rough_s + fin_s
+
+    def test_matches_the_reference_on_the_short_stock_path(self):
+        got = toolpath_sim.resample_path(self.joints, self.rapid, self.stages, self.config)
+        want = _reference.reference_resample_path(
+            self.joints, self.rapid, self.stages, self.config
+        )
+        self.assertEqual(len(got[0]), len(want[0]))
+        self.assertEqual(got, want)
+
+    def test_depth_capped_rapid_and_degenerate_segments_match(self):
+        joints = [
+            {"r": 30.0, "theta": 0.0, "h": 100.0, "phi": 0.0},
+            {"r": 30.0, "theta": 6.0, "h": 100.0, "phi": 0.0},
+            {"r": -40.0, "theta": 6.0, "h": 220.0, "phi": 1.2},
+            {"r": -40.0, "theta": 6.0, "h": 220.0, "phi": 1.2},  # zero length
+            {"r": 500.0, "theta": -9.0, "h": 50.0, "phi": -1.0},  # past the depth cap
+        ]
+        rapid = [False, False, True, False, False]
+        stages = ["roughing"] * len(joints)
+        got = toolpath_sim.resample_path(joints, rapid, stages, self.config)
+        want = _reference.reference_resample_path(joints, rapid, stages, self.config)
+        self.assertGreaterEqual(len(want[0]), 2**11, "fixture must reach the depth cap")
+        self.assertEqual(got, want)
+
+    def test_single_point_and_empty_paths(self):
+        for joints in ([], [{"r": 30.0, "theta": 0.0, "h": 100.0, "phi": 0.0}]):
+            with self.subTest(points=len(joints)):
+                flags = [False] * len(joints)
+                names = ["roughing"] * len(joints)
+                self.assertEqual(
+                    toolpath_sim.resample_path(joints, flags, names, self.config),
+                    _reference.reference_resample_path(joints, flags, names, self.config),
+                )
+
+    def test_the_pass_size_never_changes_the_output(self):
+        joints, rapid, stages = self.joints[:600], self.rapid[:600], self.stages[:600]
+        want = _reference.reference_resample_path(joints, rapid, stages, self.config)
+        for chunk in (1, 7, 100, 10_000):
+            with self.subTest(chunk_segments=chunk), unittest.mock.patch.object(
+                toolpath_sim, "RESAMPLE_CHUNK_SEGMENTS", chunk
+            ):
+                self.assertEqual(
+                    toolpath_sim.resample_path(joints, rapid, stages, self.config), want
+                )
+
+    def test_the_frontier_guard_halves_a_pass_without_changing_the_output(self):
+        # A tiny frontier forces every multi-segment pass to split until it fits.
+        joints, rapid, stages = self.joints[:600], self.rapid[:600], self.stages[:600]
+        want = _reference.reference_resample_path(joints, rapid, stages, self.config)
+        with unittest.mock.patch.object(
+            toolpath_sim, "RESAMPLE_MAX_FRONTIER", 64
+        ), unittest.mock.patch.object(toolpath_sim, "RESAMPLE_CHUNK_SEGMENTS", 10_000):
+            self.assertEqual(
+                toolpath_sim.resample_path(joints, rapid, stages, self.config), want
+            )
+
+    def test_frame_cap_error_carries_the_reference_count(self):
+        joints = self.joints[:1500]
+        rapid, stages = self.rapid[:1500], self.stages[:1500]
+        full = _reference.reference_resample_path(joints, rapid, stages, self.config)
+        cap = len(full[0]) // 2
+        with self.assertRaises(toolpath_sim.FrameCapExceededError) as want:
+            _reference.reference_resample_path(joints, rapid, stages, self.config, max_frames=cap)
+        with self.assertRaises(toolpath_sim.FrameCapExceededError) as got:
+            toolpath_sim.resample_path(joints, rapid, stages, self.config, max_frames=cap)
+        self.assertEqual(got.exception.frames, want.exception.frames)
+        self.assertEqual(got.exception.max_frames, want.exception.max_frames)
+        self.assertEqual(
+            got.exception.diagnostic().as_dict(), want.exception.diagnostic().as_dict()
+        )
+
+    def test_progress_is_monotonic_and_covers_zero_to_one(self):
+        fractions: list[float] = []
+        toolpath_sim.resample_path(
+            self.joints[:1500],
+            self.rapid[:1500],
+            self.stages[:1500],
+            self.config,
+            on_progress=lambda fraction, _message: fractions.append(fraction),
+        )
+        self.assertEqual(fractions[0], 0.0)
+        self.assertEqual(fractions[-1], 1.0)
+        self.assertEqual(fractions, sorted(fractions))
+
+    def test_cancellation_propagates(self):
+        def cancel(_fraction, _message):
+            raise toolpath_sim.JobCancelled()
+
+        with self.assertRaises(toolpath_sim.JobCancelled):
+            toolpath_sim.resample_path(
+                self.joints[:1500], self.rapid[:1500], self.stages[:1500], self.config,
+                on_progress=cancel,
+            )
+
+
+class TestBatchedKinematics(unittest.TestCase):
+    """The vectorised FK and corner maths must be bit-identical to the scalar code."""
+
+    @staticmethod
+    def _bits(array):
+        return np.ascontiguousarray(array, dtype=np.float64).view(np.int64)
+
+    def test_forward_kinematics_batch_is_bit_identical(self):
+        config = load_config()
+        rng = np.random.default_rng(12)
+        n = 4000
+        r = rng.uniform(-60.0, 120.0, n)
+        theta = rng.uniform(-8.0, 8.0, n)
+        h = rng.uniform(70.0, 230.0, n)
+        phi = rng.uniform(-1.3, 1.3, n)
+        batch = kinematics.forward_kinematics_batch(r, theta, h, phi, config)
+        scalar = [
+            kinematics.forward_kinematics(r[i], theta[i], h[i], phi[i], config)
+            for i in range(n)
+        ]
+        for name in ("theta_s", "r_s", "z_s", "tip_xyz_wax", "tool_axis_wax"):
+            want = np.array([getattr(fk, name) for fk in scalar])
+            self.assertTrue(
+                np.array_equal(self._bits(getattr(batch, name)), self._bits(want)), name
+            )
+
+    def test_heated_corners_batch_is_bit_identical(self):
+        config = load_config()
+        rng = np.random.default_rng(13)
+        n = 4000
+        tips = rng.uniform(-60.0, 60.0, (n, 3))
+        theta = rng.uniform(-8.0, 8.0, n)
+        phi = rng.uniform(-1.3, 1.3, n)
+        batch = tool_model.heated_corners_batch(tips, theta, phi, config)
+        want = np.array(
+            [
+                tool_model.heated_corners(
+                    tool_model.tool_pose(tips[i], theta[i], phi[i], config), config
+                )
+                for i in range(n)
+            ]
+        )
+        self.assertEqual(batch.shape, (n, 8, 3))
+        self.assertTrue(np.array_equal(self._bits(batch), self._bits(want)))
+
+    def test_numpy_trig_matches_libm_on_this_machine(self):
+        # Guards the premise of the batched FK: a CPU/NumPy build whose SIMD
+        # sin/cos differ from math.sin/math.cos would silently change split points.
+        # The committed golden digests are platform-specific for the same reason
+        # (captured on aarch64): if this is red on a new machine, the goldens must
+        # be recaptured from the unmodified code there, not read as a regression.
+        angles = np.random.default_rng(14).uniform(-9.0, 9.0, 50_000)
+        for name in ("sin", "cos"):
+            numpy_values = getattr(np, name)(angles)
+            libm_values = np.array([getattr(math, name)(a) for a in angles])
+            self.assertTrue(
+                np.array_equal(self._bits(numpy_values), self._bits(libm_values)), name
+            )
+
+
+class TestBatchedGougeEquivalence(ReleasesClassFixtures, unittest.TestCase):
+    """The chunked gouge scan must report exactly what the per-pose scan reported."""
+
+    _class_fixtures = ("config", "mesh", "frames", "stages", "buried", "buried_stages")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.config = short_stock_config()
+        cls.mesh = short_stock_target(cls.config, SLIDERS_DEMO)
+        result = toolpath_sim.generate_synthetic_carve_path(cls.mesh, cls.config, preset="demo")
+        cls.frames = result.frames
+        cls.stages = [frame["stage"] for frame in cls.frames]
+        cls.buried = _reference.buried_frames(cls.frames, cls.mesh)
+        cls.buried_stages = [frame["stage"] for frame in cls.buried]
+
+    def _reference_report(self, frames, stages):
+        with _reference.trimesh_engine():
+            return _reference.reference_detect_gouges_detailed(
+                self.mesh, frames, stages, self.config
+            )
+
+    def test_batched_samples_and_shrink_equal_the_scalar_functions_bit_for_bit(self):
+        rng = np.random.default_rng(41)
+        count = 250
+        poses = []
+        for _ in range(count):
+            axis = rng.normal(size=3)
+            axis[2] = -abs(axis[2]) - 0.2
+            poses.append(
+                {
+                    "tip_xyz_wax": tuple(rng.uniform(-40.0, 40.0, 3)),
+                    "tool_axis_wax": tuple(axis / np.linalg.norm(axis)),
+                    "theta": float(rng.uniform(-3.0, 3.0)),
+                }
+            )
+        table = toolpath_sim._gouge_local_table(self.config)
+        self.assertEqual(table.shape, (29, 3))
+        batched = toolpath_sim._gouge_pose_samples(poses, self.config, table)
+        shrunken = toolpath_sim._shrink_samples(batched)
+        bits = lambda array: np.ascontiguousarray(array, dtype=np.float64).view(np.int64)
+        for index, pose in enumerate(poses):
+            frame = toolpath_sim._pose_for_axis(
+                np.asarray(pose["tip_xyz_wax"]),
+                np.asarray(pose["tool_axis_wax"]),
+                pose["theta"],
+                self.config,
+            )
+            scalar = toolpath_sim._heated_gouge_samples(frame, self.config)
+            self.assertTrue(np.array_equal(bits(batched[index]), bits(scalar)), index)
+            # The shrink step exactly as _gouge_at_pose computes it for one pose.
+            centre = scalar.mean(axis=0)
+            offsets = scalar - centre
+            lengths = np.linalg.norm(offsets, axis=1)
+            want = scalar - 0.1 * offsets / np.where(lengths == 0.0, 1.0, lengths)[:, None]
+            self.assertTrue(np.array_equal(bits(shrunken[index]), bits(want)), index)
+
+    def test_matches_on_the_generated_path(self):
+        want = self._reference_report(self.frames, self.stages)
+        got = toolpath_sim.detect_gouges_detailed(
+            self.mesh, self.frames, self.stages, self.config
+        )
+        self.assertEqual(got, want)
+
+    def test_matches_when_blocks_of_the_path_are_buried(self):
+        want = self._reference_report(self.buried, self.buried_stages)
+        self.assertGreater(len(want.events), 3, "the fixture must produce several runs")
+        self.assertTrue(
+            any(event["samples"] > 1 for event in want.events),
+            "the fixture must exercise run grouping",
+        )
+        got = toolpath_sim.detect_gouges_detailed(
+            self.mesh, self.buried, self.buried_stages, self.config
+        )
+        self.assertEqual(got, want)
+
+    def test_detect_gouges_keeps_its_public_contract(self):
+        poses = toolpath_sim.gouge_sample_poses(self.buried, self.buried_stages)
+        want = self._reference_report(self.buried, self.buried_stages)
+        got = toolpath_sim.detect_gouges(self.mesh, poses, self.config)
+        self.assertEqual(
+            [d.as_dict() for d in got], [d.as_dict() for d in want.diagnostics]
+        )
+
+    def test_chunking_does_not_change_the_report(self):
+        want = self._reference_report(self.buried, self.buried_stages)
+        for chunk in (1, 7, 64):
+            with self.subTest(chunk_poses=chunk), unittest.mock.patch.object(
+                toolpath_sim, "GOUGE_CHUNK_POSES", chunk
+            ):
+                got = toolpath_sim.detect_gouges_detailed(
+                    self.mesh, self.buried, self.buried_stages, self.config
+                )
+                self.assertEqual(got, want)
+
+    def test_progress_is_monotonic_and_covers_zero_to_one(self):
+        fractions: list[float] = []
+        with unittest.mock.patch.object(toolpath_sim, "GOUGE_CHUNK_POSES", 64):
+            toolpath_sim.detect_gouges_detailed(
+                self.mesh, self.buried, self.buried_stages, self.config,
+                on_progress=lambda fraction, _message: fractions.append(fraction),
+            )
+        self.assertEqual(fractions[0], 0.0)
+        self.assertEqual(fractions[-1], 1.0)
+        self.assertEqual(fractions, sorted(fractions))
+        self.assertGreater(len(fractions), 5, "progress must tick per chunk")
+
+    def test_cancellation_stops_within_one_chunk(self):
+        import inside_test
+
+        chunk = 64
+        seen: list[int] = []
+
+        def cancel_on_fourth(_fraction, _message):
+            seen.append(int(inside_test.counters()["points"]))
+            if len(seen) == 4:
+                raise toolpath_sim.JobCancelled()
+
+        inside_test.reset_counters()
+        with unittest.mock.patch.object(toolpath_sim, "GOUGE_CHUNK_POSES", chunk):
+            with self.assertRaises(toolpath_sim.JobCancelled):
+                toolpath_sim.detect_gouges_detailed(
+                    self.mesh, self.buried, self.buried_stages, self.config,
+                    on_progress=cancel_on_fourth,
+                )
+        samples_per_pose = 29
+        # Callbacks fire at chunk boundaries: after the raise, no further chunk ran.
+        self.assertLessEqual(
+            int(inside_test.counters()["points"]), 3 * chunk * samples_per_pose
+        )
+
+
+@heavy
+class TestFinishingMemoryBudget(ReleasesClassFixtures, unittest.TestCase):
+    """Heavy tier: finishing on the full-size base head stays inside 512 MiB.
+
+    Sampled with ``RssSampler`` (no ``clear_refs``) so the runner's own peak
+    accounting is not disturbed. The unmodified code peaks at ~3,270 MiB here.
+    """
+
+    BUDGET_MB = 512.0
+
+    def test_finishing_peak_rss_stays_inside_the_budget(self):
+        config = load_config(target_mesh=None)
+        base = face_sculpt.load_base_head(config)
+        sculpt = face_sculpt.apply_facial_modifications(base, SLIDERS_DEMO, config).mesh
+        params = _demo_params(config)
+        collector = kinematics.DiagnosticCollector()
+        rough = toolpath_sim.build_roughing(sculpt, config, params, collector)
+        with RssSampler() as meter:
+            toolpath_sim.build_finishing(sculpt, config, params, collector, rough[3], [])
+        self.assertLessEqual(
+            meter.peak_mb,
+            self.BUDGET_MB,
+            f"finishing peaked at {meter.peak_mb:.0f} MiB (started at {meter.start_mb:.0f})",
+        )
 
 
 if __name__ == "__main__":
