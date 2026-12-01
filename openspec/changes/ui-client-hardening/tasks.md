@@ -1,7 +1,7 @@
 ## 1. Test Scaffolding (TDD)
 
-- [ ] 1.1 Commit the existing working-tree fix of `applySlidersEnabled` (`SLIDER_IDS`, `#sliderNote.hidden`) with its targeted `tests/test_xp_ui_lint.mjs` test (it already fails on the pre-fix file and passes now)
-- [ ] 1.2 Add `devDependencies` `eslint@10.16.0`, `globals@17.15.0`, `playwright-core@1.65.1` (exact) and commit `package-lock.json`; confirm `chromium.executablePath()` resolves to the cached revision 1255 without downloading
+- [x] 1.1 Commit the existing working-tree fix of `applySlidersEnabled` (`SLIDER_IDS`, `#sliderNote.hidden`) with its targeted `tests/test_xp_ui_lint.mjs` test (it already fails on the pre-fix file and passes now)
+- [x] 1.2 Add `devDependencies` `eslint@10.16.0`, `globals@17.15.0`, `playwright-core@1.65.1` (exact) and commit `package-lock.json`; confirm `chromium.executablePath()` resolves to the cached revision 1255 without downloading
 - [ ] 1.3 Write `tests/test_browser_smoke.mjs` (server spawn on an ephemeral port, browser launch with `--no-sandbox --enable-unsafe-swiftshader`, `pageerror`/console capture, the real run, the replay with `sliders_enabled` inverted, the malformed-payload client-error case, cleanup on every path, missing-browser failure and `SKIP_BROWSER_TESTS`); confirm the client-error case fails before task 3 (no `CLIENT_ERROR` yet)
 - [ ] 1.4 Confirm the smoke test fails against the pre-fix `app.js` (the `sliderIds` line reintroduced temporarily) on its load assertions (status `ERROR`, not `Ready`), then restore; after task 3, repeat and confirm it also raises a `pageerror` naming the `ReferenceError`
 
