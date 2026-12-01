@@ -6,7 +6,8 @@
 #
 # One exclusive flock is shared by every worktree in the container. After the
 # lock the runner checks available memory (cgroup v1 -> v2 -> MemAvailable,
-# page cache excluded), caps Python's address space, and reports peak RSS.
+# reclaimable page cache -- inactive plus unmapped active file pages -- not
+# counted as used), caps Python's address space, and reports peak RSS.
 # Exit codes: the tests' status; 4 budget exceeded; 75 no lock / low memory.
 
 set -uo pipefail
@@ -95,20 +96,38 @@ def stat_value(path: Path, key: str) -> int:
     return int(match.group(1)) if match else 0
 
 
+def reclaimable(stat: Path, inactive_key: str, active_key: str, mapped_key: str) -> int:
+    # File cache the kernel can drop without unmapping a live process: the
+    # inactive list plus active pages nobody has mapped. Subtracting every mapped
+    # page (inactive ones included) from the active list under-credits, which errs
+    # safe. Missing keys read as 0, which reduces to the inactive-only rule.
+    inactive = stat_value(stat, inactive_key)
+    active = stat_value(stat, active_key)
+    mapped = stat_value(stat, mapped_key)
+    return inactive + max(0, active - mapped)
+
+
 available = None
 if (root / "memory" / "memory.limit_in_bytes").exists():
     limit = read_int(root / "memory" / "memory.limit_in_bytes")
     usage = read_int(root / "memory" / "memory.usage_in_bytes")
-    inactive = stat_value(root / "memory" / "memory.stat", "total_inactive_file")
+    cache = reclaimable(
+        root / "memory" / "memory.stat",
+        "total_inactive_file",
+        "total_active_file",
+        "total_mapped_file",
+    )
     if limit is not None and usage is not None:
-        available = limit - max(0, usage - inactive)
+        available = limit - max(0, usage - cache)
 elif (root / "memory.max").exists():
     raw_limit = (root / "memory.max").read_text(encoding="utf-8").strip()
     if raw_limit != "max":
         limit = int(raw_limit)
         usage = read_int(root / "memory.current") or 0
-        inactive = stat_value(root / "memory.stat", "inactive_file")
-        available = limit - max(0, usage - inactive)
+        cache = reclaimable(
+            root / "memory.stat", "inactive_file", "active_file", "file_mapped"
+        )
+        available = limit - max(0, usage - cache)
 
 meminfo = Path(os.environ.get("SAFE_TEST_MEMINFO", "/proc/meminfo"))
 try:
