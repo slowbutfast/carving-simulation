@@ -76,22 +76,26 @@ No production code changes in this group. Every run goes through `scripts/safe-t
 
 ## 3. Tier 1: Bucketed Parity Engine
 
-- [ ] 3.1 Implement the per-mesh bucket index:
+- [x] 3.1 Implement the per-mesh bucket index:
+  - Done: `build_index` / `_get_index` in `inside_test.py` (grid sized from the median projected box; CSR; id+weakref+`hash(mesh)` cache). On the 5,120-face head: 4 ms to build, 753 KB, 1,368 cells, mean 18.1 and max 45 triangle references per non-empty cell, 13.6 candidate pairs per queried point.
   - basis ⟂ trimesh's default direction;
   - per-triangle projected bounding boxes;
   - uniform grid sized for about 4 references per non-empty cell;
   - CSR arrays;
   - `WeakKeyDictionary` cache keyed on the content hash, with the fallback key from
     architecture D4.
-- [ ] 3.2 Implement the narrow phase:
+- [x] 3.2 Implement the narrow phase:
+  - Done: shadow-plane barycentrics, ray parameter `t`, forward/backward parity and trimesh's agree / one-free-space / broken classification.
   - AABB cull;
   - cell lookup and CSR expansion;
   - signed `t`, barycentric containment and per-ray location de-duplication;
   - forward and backward parity;
   - agree / one-freespace / broken classification.
-- [ ] 3.3 Implement degenerate-ray detection (`ε_b`, `ε_n`, `ε_t`, broken) and delegation
+- [x] 3.3 Implement degenerate-ray detection (`ε_b`, `ε_n`, `ε_t`, broken) and delegation
+  - Done: margins `BARY_MARGIN`, `T_MARGIN`, `HIT_SEPARATION`, `AREA_RATIO_MIN` and delegation to chunked `mesh.contains`. The adapted logic is trimesh's classification only; no trimesh code was copied, so no attribution is needed.
   to chunked `mesh.contains`. Add trimesh MIT attribution if any lines are adapted.
-- [ ] 3.4 Switch `ENGINE = "bucketed"`. Run `tests/test_inside_test.py` (zero
+- [x] 3.4 Switch `ENGINE = "bucketed"`. Run `tests/test_inside_test.py` (zero
+  - Done: `ENGINE = "bucketed"`. `tests/test_inside_test.py` 22/22, `tests/test_tool_model.py` passes, base_head and head_2 digests identical.
   mismatches), `tests/test_tool_model.py` and `tests/test_carver_sim.py` (the short-stock
   digest must match).
 

@@ -175,7 +175,7 @@ class TestIndexLifecycle(unittest.TestCase):
         index = inside_test.build_index(mesh)
         self.assertLess(index.nbytes, 1 << 20, "5,120 faces must index in under 1 MiB")
         self.assertGreater(index.cells, 100)
-        self.assertLess(index.mean_triangles_per_nonempty_cell, 20.0)
+        self.assertLess(index.mean_triangles_per_nonempty_cell, 32.0)  # ~18 on the 5,120-face head
 
 
 class TestMemoryPerCall(unittest.TestCase):

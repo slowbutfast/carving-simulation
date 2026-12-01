@@ -1,0 +1,68 @@
+{
+  "label": "after",
+  "mesh_faces": 5120,
+  "throughput_points": 20000,
+  "points_in_aabb": 12899,
+  "B3_trimesh_candidates_per_ray": {
+    "rays": 3000,
+    "pairs": 1548917,
+    "mean": 516.3,
+    "p95": 1875.2999999999984,
+    "max": 4395
+  },
+  "B1_trimesh": {
+    "seconds": 12.2,
+    "points_per_s": 1639.2
+  },
+  "B2_trimesh_unchunked_alloc": {
+    "250": {
+      "points": 250,
+      "candidate_pairs": 242629,
+      "peak_alloc_mib": 96.6,
+      "bytes_per_pair": 417.4
+    },
+    "500": {
+      "points": 500,
+      "candidate_pairs": 510147,
+      "peak_alloc_mib": 203.0,
+      "bytes_per_pair": 417.3
+    },
+    "1000": {
+      "points": 1000,
+      "candidate_pairs": 1041780,
+      "peak_alloc_mib": 414.5,
+      "bytes_per_pair": 417.2
+    },
+    "2000": {
+      "points": 2000,
+      "candidate_pairs": 2036792,
+      "peak_alloc_mib": 810.3,
+      "bytes_per_pair": 417.2
+    }
+  },
+  "B1_bucketed": {
+    "seconds": 0.022,
+    "points_per_s": 922226.2,
+    "speedup_vs_trimesh": 562.6,
+    "candidate_pairs": 170801,
+    "degenerate_points": 3
+  },
+  "B5_mismatches": 0,
+  "B2_bucketed_alloc": {
+    "10000": {
+      "points": 10000,
+      "peak_alloc_mib": 12.06
+    },
+    "200000": {
+      "points": 200000,
+      "peak_alloc_mib": 16.68
+    }
+  },
+  "B4_index": {
+    "build_ms": 4.0,
+    "bytes": 753016,
+    "cells": 1368,
+    "mean_triangles_per_nonempty_cell": 18.12,
+    "max_triangles_per_cell": 45
+  }
+}

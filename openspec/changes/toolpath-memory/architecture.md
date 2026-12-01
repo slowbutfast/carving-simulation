@@ -142,13 +142,18 @@ bounding box misses the origin's cell is a guaranteed miss.
 5. Classify each point exactly as `contains_points` does: agree, one-freespace, broken.
 
 **Degenerate rays are delegated** to chunked `mesh.contains`, so trimesh stays the
-authority wherever float-level differences could flip a result. A ray is degenerate if
-it has any candidate with:
-- minimum barycentric coordinate within `ε_b = 1e-9`;
-- `|n · d| < ε_n` (near-parallel to the triangle plane);
-- `|t| < ε_t = 1e-9` (origin on the surface);
-
-or if trimesh would classify it as broken.
+authority wherever float-level differences could flip a result. A point is degenerate if:
+- a candidate's minimum barycentric coordinate is within `BARY_MARGIN = 1e-7` of zero
+  (trimesh accepts `(-1e-13, 1+1e-13)`);
+- a hit lies within `T_MARGIN = 1e-5` of the origin along the ray (trimesh's "forward"
+  test is `distance > -1e-6`, so such a hit is counted by *both* rays);
+- two hits on one ray are closer than `HIT_SEPARATION = 1e-6` (trimesh merges hits by
+  location);
+- a sliver or edge-on triangle (`projected area / longest edge² < AREA_RATIO_MIN = 1e-4`,
+  which dominates trimesh's `|n · d| > 1e-5` validity test) has a padded box holding the
+  point;
+- the two directions disagree with hits on both sides, which is trimesh's unseeded
+  random retry.
 
 **Narrow-phase math** mirrors trimesh's formulation (plane intersection then
 barycentrics). It is implemented in-module rather than imported from trimesh's private
@@ -164,12 +169,15 @@ trimesh (MIT), the module carries the attribution.
 
 ### D4. Index cache and invalidation
 
-The index lives in a module-level `weakref.WeakKeyDictionary[Trimesh, (key, index)]`.
-`key` is trimesh's cached content hash of vertices and faces; if `hash(mesh)` turns out
-to be costly or unsuitable in the project's trimesh version, the key falls back to
-`(id(vertices buffer), vertices.shape, faces.shape, crc of both arrays)`. The index is
-rebuilt on a key mismatch. Sculpted meshes are new objects per request, so the cache
-never grows beyond live meshes.
+The index lives in a module-level dict keyed by `id(mesh)`, each entry holding a
+`weakref` (whose callback removes the entry when the mesh dies), trimesh's content
+`hash(mesh)` and the index. `hash(mesh)` costs ~5 µs once cached (measured) and is the
+same change detector `mesh.triangles_tree` and trimesh's ray intersector use, so a mesh
+that trimesh would re-index is re-indexed here too. The index is rebuilt on a hash
+mismatch and builds are serialised by a lock. Sculpted meshes are new objects per
+request, so the cache never grows beyond live meshes. (The planned `WeakKeyDictionary`
+was dropped: `Trimesh.__hash__` is content-based, so a mutated key would be orphaned
+under its old hash.)
 
 *Alternatives:* storing the index in `mesh._cache` (private API); an explicit index
 handle threaded through every call (signature churn across `build_finishing`).
