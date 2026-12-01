@@ -2,9 +2,10 @@
 
 Generating the sculpted `base_head` `demo` toolpath now takes **9.3 s instead of 235 s (25×)** and peaks at **215 MiB instead of 3,273 MiB**, with output **byte-identical** to the unmodified code on four independent full-scale inputs. Every requirement in `specs/toolpath-performance/spec.md` is verified (matrix below); two deviations from the written plan, and several mid-build corrections, are recorded honestly in the sections that follow.
 
-- **Status**: all specs verified passing; default tier 238 tests OK, heavy tier 230 tests OK, Node 43 pass / 1 skipped.
+- **Status**: all specs verified passing; default tier 242 tests OK, heavy tier 242 tests OK, Node 43 pass / 1 skipped. A review of PR #7 found one correctness hole in `inside_test.py` (near-parallel needle faces), fixed and pinned by `TestSliversAndParallelFaces` (see "Review round" below).
 - **Date**: 2026-12-01
 - **Environment**: Linux 5.15.0-1081-oracle, 3 vCPU, 12 GiB cgroup shared with other sessions; Python 3.11.2, NumPy 2.4.6, SciPy 1.17.1, trimesh 5.2.1 (no `embreex`), rtree 1.4.1; Node v22.23.2; every run through `scripts/safe-test.sh`.
+- **Platform**: the committed golden digests were captured on **aarch64** and are platform-specific (they compare IEEE doubles bit for bit, and NumPy's SIMD `sin`/`cos` or BLAS `dot` rounding can differ on another CPU or build). A red golden test on a new machine is not by itself a regression: run `test_numpy_trig_matches_libm_on_this_machine` first, and if that is red too, recapture the goldens from the *unmodified* code on that platform.
 - **Deviations from the written plan** (both explained where they occur):
   1. The heavy tier ran with `SAFE_TEST_AS_KB=6291456` (6 GiB), not the prescribed 8,388,608: the prescribed command's 9,216 MiB availability floor cannot be met on this shared container (8,1xx MiB available; runner exit 75). A smaller cap is a *stricter* memory test and its cap-coupled floor (6,656 MiB) was satisfied; the floor itself was not lowered. The 1,536 MiB budget (the spec's gate) was kept instead of the heavy tier's usual 8,192.
   2. One latent test defect was fixed to get a green heavy tier: `TestTiers.test_default_tier_sample_never_generates_on_a_real_target` runs the default-tier classes, but under `RUN_HEAVY_TESTS=1` their `@heavy` methods (for example `TestSimulationAPI.test_demo_post_end_to_end_generates_the_real_target`) legitimately generate on head_2, so it could never pass in the heavy tier. It is now skipped under that flag; its default-tier behaviour is unchanged. The archived `test-memory-scoping` run shows the heavy tier was "headroom-blocked" there, so the defect had never been exercised.
@@ -18,7 +19,7 @@ Generating the sculpted `base_head` `demo` toolpath now takes **9.3 s instead of
 | `toolpath-performance` | `#### Scenario: A mismatch is localised` | `tests/test_golden.py` (8 tests: section naming, 64-frame block range, frame-count change, canonical-version rejection) | **PASS** |
 | `toolpath-performance` | `### Requirement: Finishing peak memory is bounded`<br>`#### Scenario: Finishing stays inside its budget` | `TestFinishingMemoryBudget.test_finishing_peak_rss_stays_inside_the_budget` (heavy; sampled, no `clear_refs`; ≤ 512 MiB) passes; probe: finishing peak 115.5-116.0 MiB (baseline 3,270-3,276) | **PASS** |
 | `toolpath-performance` | `#### Scenario: The full generation fits the default budget` | Heavy-tier runner line `peak_rss_mb=486` against 1,536 (cap 6 GiB, deviation 1); default tier `peak_rss_mb=469`. The over-budget behaviour (exit 4 / clean `MemoryError`) is the runner's own, covered by `tests/test_safe_test_runner.py` (`test_runaway_allocation_fails_with_memory_error`, passing) and was not induced on the toolpath | **PASS** (with deviation 1) |
-| `toolpath-performance` | `### Requirement: Inside test agrees with trimesh and has bounded memory per call`<br>`#### Scenario: Agreement on the corpus` | `tests/test_inside_test.py` `TestAgreementWithTrimesh` (sphere, box, head_2, base_head; uniform, ±1e-6 mm off-surface, vertex- and edge-aligned rays, pose body samples; 0 mismatches; delegated count asserted > 0 on vertex-aligned rays). Bench B5: 0 mismatches over 20,000 points. A mutation (corrupted cell lists) yields 69 mismatches, so the test can fail | **PASS** |
+| `toolpath-performance` | `### Requirement: Inside test agrees with trimesh and has bounded memory per call`<br>`#### Scenario: Agreement on the corpus` | `tests/test_inside_test.py` `TestSliversAndParallelFaces` (needle tetrahedron with two faces trimesh skips, the `|n·d|` margin, a 3D sliver seen end-on) and `TestAgreementWithTrimesh` (sphere, box, head_2, base_head; uniform, ±1e-6 mm off-surface, vertex- and edge-aligned rays, pose body samples; 0 mismatches; delegated count asserted > 0 on vertex-aligned rays). Bench B5: 0 mismatches over 20,000 points. A mutation (corrupted cell lists) yields 69 mismatches, so the test can fail | **PASS** |
 | `toolpath-performance` | `#### Scenario: Memory does not scale with the query` | `TestMemoryPerCall.test_peak_does_not_scale_with_the_query` (`tracemalloc`); bench B2: 12.06 MiB at 10k vs 16.68 MiB at 200k points | **PASS** |
 | `toolpath-performance` | `#### Scenario: Index invalidation` | `TestIndexLifecycle` (built once; stale index never served after `mesh.vertices` moves; distinct meshes do not share an index; index < 1 MiB: 753,016 bytes) | **PASS** |
 | `toolpath-performance` | `### Requirement: Runtime dependencies cover the inside-test fallback`<br>`#### Scenario: Runtime-only install generates a toolpath` | `TestRuntimeDependencies` (unit) and a fresh venv installed from `requirements.txt` alone generated head_2 `demo` (94,435 frames, 11.2 s); negative control: uninstalling `rtree` reproduces `ModuleNotFoundError: No module named 'rtree'` from `trimesh/util.py:bounds_tree` | **PASS** |
@@ -81,6 +82,7 @@ Generating the sculpted `base_head` `demo` toolpath now takes **9.3 s instead of
 | Batching the gouge prefilter is the gouge fix | After the inside test was fast, `signed_distance`'s own slow sign fallback dominated the phase | Run trimesh's `signed_distance` on a proxy with the fast sign test (bit-identical) | cProfile showed 403 slow-path calls |
 | A vectorised norm reproduces `np.linalg.norm(row)` | Differs in ≈ 10 % of rows by 1 ulp (BLAS dot) | Per-row `np.dot` for the two frame normalisations (≈ 1 µs/row) | Only that form is bit-identical |
 | The runner's `peak_rss_mb` gates probe runs | `clear_refs` resets `ru_maxrss`, so a run peaking at 3,270 MiB reported 304 | Probe reports the max per-phase VmHWM; the memory test uses a non-resetting sampler | The gate must not be blinded by its own measurement |
+| A shape ratio of the projected triangle dominates trimesh's `\|n·d\| <= 1e-5` skip rule (first version of `inside_test.py`) | Only for roughly equilateral triangles: for a triangle stretched along the ray the shadow ratio scales as `L·\|n·d\|/w`, so a 50 × 0.5 mm needle at `\|n·d\| = 5e-6` was not flagged. A watertight tetrahedron with two such faces gave **5,052 mismatches on 15,495 aimed points** (found in review; the bundled heads have no such faces, so no golden could show it) | `PARALLEL_MARGIN = 1e-4` on `\|n·d\|` itself and `AREA_RATIO_3D_MIN = 1e-3` on the 3D shape (trimesh's Cramer barycentrics are conditioned on the 3D triangle, which a shadow ratio cannot see for a needle seen end-on; that second gap was found by auditing the first, not observed) | Test the quantity trimesh tests; disabling the margins reproduces the 5,052 mismatches, enabling them gives 0 (all aimed points delegated). On `base_head` exactly one face (id 1749, `\|n·d\| = 1.75e-5`) is flagged, the same one the old shadow rule already flagged, so behaviour and digests on the bundled heads are unchanged |
 | `WeakKeyDictionary` index cache | `Trimesh.__hash__` is content-based, so a mutated key is orphaned | id-keyed dict with a weakref and `hash(mesh)` | Stale entries cannot accumulate |
 | Timing and counters can come from one run | The shim's sampled broad-phase replay does real work | Clean runs for time and memory; one `PROBE_COUNTERS=1` run for counters | Keeps wall times comparable |
 | Index cell occupancy ≈ 4 triangles | Mean 18.1 (max 45) | Kept; test bound 32 | 13.2 pairs per point is still ≈ 78× fewer than trimesh |
@@ -98,6 +100,9 @@ Generating the sculpted `base_head` `demo` toolpath now takes **9.3 s instead of
 - **A browser check of the XP studio UI** was not possible here; the behaviour it covers (progress through every phase, cancellation during gouges, result retrieval) was exercised end to end over HTTP against the real server instead.
 - **`RESAMPLE_STATS` double counts a pass that the frontier guard retries** (cosmetic; the guard never triggers on real paths).
 - **`coal` / `libigl`**: out of scope (research.md, Superseded claims).
+- **The heavy-tier command in `AGENTS.md`** (8 GiB cap, 9,216 MiB floor) cannot run on this container while the heavy tier now peaks at 486 MiB; lowering the documented cap to the 6 GiB used here would make the command match reality.
+  - **Reason**: a policy edit to `AGENTS.md`, not part of this change.
+- **PR hygiene**: pushing local `main` (`684f77f`, `0a2272b`) first would remove ~60 unrelated archive files from the diff; `step2`-`step5` intermediate captures under `metrics-*.json` are cited in research.md but are not read by `scripts/compare_metrics.py` and could be dropped.
 
 ## Empirical Execution Logs & Evidence
 
@@ -106,9 +111,9 @@ Generating the sculpted `base_head` `demo` toolpath now takes **9.3 s instead of
 scripts/safe-test.sh
 ```
 ```
-Ran 238 tests in 216.600s
+Ran 242 tests in 218.229s
 OK (skipped=24)
-safe-test: status=0 peak_rss_mb=469 wall_s=217 tier=default
+safe-test: status=0 peak_rss_mb=474 wall_s=219 tier=default
 ```
 ```bash
 scripts/safe-test.sh --node
@@ -122,11 +127,11 @@ safe-test: status=0 peak_rss_mb=130 wall_s=3 tier=default
 RUN_HEAVY_TESTS=1 SAFE_TEST_AS_KB=6291456 scripts/safe-test.sh
 ```
 ```
-Ran 230 tests in 262.213s
+Ran 242 tests in 264.556s
 OK (skipped=6)
-safe-test: status=0 peak_rss_mb=486 wall_s=263 tier=heavy
+safe-test: status=0 peak_rss_mb=486 wall_s=265 tier=heavy
 ```
-(This run predates `tests/test_golden.py`, whose 8 default-tier tests were added afterwards and pass in the default tier above; no production code changed in between.)
+(Both runs are on the final code, after the review fixes.)
 ```bash
 # The prescribed command, refused by the runner (not a test failure):
 RUN_HEAVY_TESTS=1 SAFE_TEST_AS_KB=8388608 SAFE_TEST_MIN_AVAIL_MB=9216 SAFE_TEST_BUDGET_MB=8192 scripts/safe-test.sh
@@ -261,6 +266,17 @@ Before: probe shim around `Trimesh.contains` (candidate pairs sampled from 10 of
 | feed_class | 1.914 | 262.4 | 0.137 |
 | **total** | 169.077 | 376.7 | — |
 
+
+## Review round (PR #7)
+
+| Finding | Resolution | Evidence |
+| :--- | :--- | :--- |
+| **Important**: near-parallel triangles are not delegated, so answers can differ from `mesh.contains` (5,052 mismatches on a needle tetrahedron) | Reproduced exactly (5,052 / 15,495). `build_index` now flags `\|n·d\| <= PARALLEL_MARGIN` (10× trimesh's cut-off) and, from a related audit, 3D slivers (`AREA_RATIO_3D_MIN`); docstring and comments corrected to name both rules | `TestSliversAndParallelFaces` (4 tests); margins off → 5,052 mismatches, on → 0 (all 15,495 aimed points delegated); default tier 242 OK, heavy tier 242 OK, digests unchanged |
+| **Important**: `trimesh>=4.0` too loose for a module built against 5.2.1 internals | `requirements.txt` pins `trimesh>=5.2,<5.3` with a comment; `inside_test.py` says a bump means re-running `tests/test_inside_test.py` | `TestRuntimeDependencies` parses the specifier |
+| Nit: goldens tied to this CPU / NumPy build | Platform note in this file, `tests/_golden.py` and the trig test docstring (captured on aarch64) | — |
+| Nit: `safe-test-reclaimable-cache` task 3.1 unchecked | Ticked with the hand computation: available = 12,288 − (9,113 − 4,928) = 8,103 MiB vs the runner's 8,098 (8,110 after) | `openspec/changes/safe-test-reclaimable-cache/tasks.md`; `tests/test_safe_test_runner.py` 18 OK |
+| Nit: push local `main` / trim intermediate metrics | Not done here: pushing `main` is a call for the maintainer; the intermediates are cited evidence | Deferrals above |
+| Follow-up: AGENTS.md heavy command | Recorded under deferrals | — |
 
 ## Quick Re-Verification (60-Second Audit)
 

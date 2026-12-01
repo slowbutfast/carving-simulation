@@ -168,3 +168,12 @@ No production code changes in this group. Every run goes through `scripts/safe-t
   - the before/after metrics table;
   - resolved assumptions (research.md updated);
   - verbatim runner summary lines and execution logs.
+
+## 8. PR review fixes (PR #7)
+
+- [x] 8.1 Reproduce the review's near-parallel needle repro (5,052 mismatches on 15,495 aimed points) before changing anything
+- [x] 8.2 Flag `|n·d| <= PARALLEL_MARGIN` and 3D slivers (`AREA_RATIO_3D_MIN`) in `inside_test.build_index`; correct the docstring and the comment that claimed the shadow ratio dominates trimesh's rule
+- [x] 8.3 Add `TestSliversAndParallelFaces` (needle tetrahedron, the `|n·d|` margin, a 3D sliver, healthy faces unflagged); confirm margins off reproduces the failure and on gives 0 mismatches
+- [x] 8.4 Pin `trimesh>=5.2,<5.3` with a comment; note in `inside_test.py` that a bump means re-running the agreement corpus
+- [x] 8.5 Note that the goldens are platform-specific (aarch64); tick `safe-test-reclaimable-cache` task 3.1 with the hand computation
+- [x] 8.6 Re-run the default tier (242 OK) and the heavy tier (242 OK); update verification.md

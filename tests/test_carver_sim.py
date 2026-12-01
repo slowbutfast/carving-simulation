@@ -2893,6 +2893,9 @@ class TestBatchedKinematics(unittest.TestCase):
     def test_numpy_trig_matches_libm_on_this_machine(self):
         # Guards the premise of the batched FK: a CPU/NumPy build whose SIMD
         # sin/cos differ from math.sin/math.cos would silently change split points.
+        # The committed golden digests are platform-specific for the same reason
+        # (captured on aarch64): if this is red on a new machine, the goldens must
+        # be recaptured from the unmodified code there, not read as a regression.
         angles = np.random.default_rng(14).uniform(-9.0, 9.0, 50_000)
         for name in ("sin", "cos"):
             numpy_values = getattr(np, name)(angles)

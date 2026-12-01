@@ -18,6 +18,13 @@ IEEE double exactly, so equal digests mean bit-equal numbers.
 
 Bump ``CANONICAL_VERSION`` only when this serialisation changes; a golden record
 with another version is rejected rather than compared.
+
+Platform. The committed goldens were captured on aarch64 (Linux 5.15, NumPy 2.4, trimesh
+5.2). Digests compare IEEE doubles bit for bit, and NumPy's SIMD ``sin``/``cos`` and
+BLAS ``dot`` rounding can differ on another CPU or build, so a red golden test on a new
+machine is not by itself a regression: run ``test_numpy_trig_matches_libm_on_this_machine``
+first. If that is red too, recapture the goldens *from the unmodified code* on that
+platform (``scripts/extract_golden.py``); never from the optimised code.
 """
 
 from __future__ import annotations

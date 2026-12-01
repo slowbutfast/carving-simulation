@@ -105,6 +105,110 @@ class TestAgreementWithTrimesh(ReleasesClassFixtures, unittest.TestCase):
             self.assertTrue(np.array_equal(inside_test.contains(mesh, points), expected))
 
 
+def _tetrahedron(a, b, c, apex) -> trimesh.Trimesh:
+    mesh = trimesh.Trimesh(
+        [a, b, c, apex], [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]], process=False
+    )
+    mesh.fix_normals()
+    return mesh
+
+
+class TestSliversAndParallelFaces(unittest.TestCase):
+    """Faces trimesh skips or solves badly must be delegated, never counted by the engine.
+
+    trimesh ignores a triangle with ``|n.d| <= 1e-5`` and solves its barycentrics by
+    Cramer's rule on the 3D triangle. A shape ratio of the *shadow* cannot stand in for
+    either: for a triangle stretched along the ray it scales as ``L * |n.d| / w``, and a
+    needle seen end-on has a well-shaped shadow. The bundled heads contain no such faces,
+    so the golden digests cannot catch a regression here; these meshes do.
+    """
+
+    @staticmethod
+    def _geometry():
+        d = inside_test.TRIMESH_DIRECTION / np.linalg.norm(inside_test.TRIMESH_DIRECTION)
+        e1, e2 = inside_test._shadow_basis()
+        return d, e1, e2
+
+    def _aimed(self, mesh, centre, d, count=6000, spread=(0.15, 0.5e-4), seed=1):
+        _d, e1, e2 = self._geometry()
+        rng = np.random.default_rng(seed)
+        along = rng.uniform(-30.0, 30.0, count)
+        jitter = rng.uniform(-1.0, 1.0, (count, 2)) * spread
+        points = centre + along[:, None] * d + jitter[:, :1] * e1 + jitter[:, 1:] * e2
+        return points[trimesh.bounds.contains(mesh.bounds, points)]
+
+    def _assert_exact(self, mesh, points):
+        inside_test.reset_counters()
+        got = inside_test.contains(mesh, points, engine="bucketed")
+        want = corpus.reference_contains(mesh, points)
+        self.assertEqual(int(np.count_nonzero(got != want)), 0)
+        return inside_test.counters()
+
+    def test_needle_tetrahedron_with_two_near_parallel_faces(self):
+        # The reviewer's repro: both long faces have |n.d| < 1e-5 (trimesh skips them),
+        # a neighbour's apex is ~1 mm away in the shadow plane. Before the fix this gave
+        # 5,052 mismatches on 15,495 aimed points: trimesh outside, the engine inside.
+        d, e1, e2 = self._geometry()
+        length, width = 50.0, 0.5
+        v = d + 5e-6 * e2
+        a = np.zeros(3)
+        b = a + length * v
+        c = a + width * e1
+        apex = a + 0.5 * length * v - 0.3 * e1 + 0.3 * e2
+        mesh = _tetrahedron(a, b, c, apex)
+        self.assertTrue(mesh.is_watertight and mesh.volume > 0)
+        index = inside_test.build_index(mesh)
+        for face in (0, 1):
+            self.assertLessEqual(abs(index.normal_dot_dir[face]), 1e-5, "trimesh skips it")
+            self.assertTrue(index.bad[face], f"face {face} must be flagged")
+        centre = (a + b + c) / 3
+        points = self._aimed(mesh, centre, d, count=20_000)
+        self.assertGreater(len(points), 5000)
+        counters = self._assert_exact(mesh, points)
+        self.assertGreater(counters["degenerate_points"], 0, "the aimed points are delegated")
+
+    def test_the_parallel_margin_is_ten_times_trimesh_cut_off(self):
+        # |n.d| of 5e-5 is *not* skipped by trimesh (it is > 1e-5), but is within the
+        # engine's margin, so it must be delegated; |n.d| of 5e-4 must not be.
+        d, e1, e2 = self._geometry()
+        for tilt, flagged in ((5e-5, True), (5e-4, False)):
+            with self.subTest(n_dot_d=tilt):
+                v = d + tilt * e2  # a face containing e1 and v has |n.d| ~ tilt
+                a = np.zeros(3)
+                mesh = _tetrahedron(a, a + 20.0 * v, a + 20.0 * e1, a + 10.0 * v + 8.0 * e2 - 4.0 * e1)
+                index = inside_test.build_index(mesh)
+                self.assertEqual(bool(index.bad[0]), flagged, abs(index.normal_dot_dir[0]))
+                centre = (a + (a + 20.0 * v) + (a + 20.0 * e1)) / 3
+                self._assert_exact(mesh, self._aimed(mesh, centre, d, spread=(5.0, 5.0)))
+
+    def test_a_long_needle_seen_end_on_is_flagged_by_its_3d_shape(self):
+        # 3D ratio w/L = 5e-4: trimesh's Cramer barycentrics lose ~1e-8 here. The shadow
+        # looks fine (ratio ~3e-3) and |n.d| = sin(10 deg) is large, so only the 3D check
+        # sees it.
+        d, e1, e2 = self._geometry()
+        alpha = np.radians(10.0)
+        axis = np.cos(alpha) * d + np.sin(alpha) * e1
+        length, width = 50.0, 0.025
+        a = np.zeros(3)
+        b = a + length * axis
+        c = a + width * e2
+        apex = a + 0.5 * length * axis + 0.4 * e1 + 0.3 * e2
+        mesh = _tetrahedron(a, b, c, apex)
+        self.assertTrue(mesh.is_watertight and mesh.volume > 0)
+        index = inside_test.build_index(mesh)
+        self.assertGreater(abs(index.normal_dot_dir[0]), 1e-2, "not near-parallel")
+        self.assertTrue(index.bad[0], "flagged by the 3D shape alone")
+        centre = (a + b + c) / 3
+        points = self._aimed(mesh, centre, d, spread=(3.0, 0.05))
+        self._assert_exact(mesh, points)
+
+    def test_healthy_faces_are_not_flagged(self):
+        for name in ("sphere", "box", "head_2"):
+            with self.subTest(mesh=name):
+                mesh = corpus.corpus_meshes()[name][0]
+                self.assertEqual(int(inside_test.build_index(mesh).bad.sum()), 0)
+
+
 class TestEdgeCases(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -149,9 +149,12 @@ authority wherever float-level differences could flip a result. A point is degen
   test is `distance > -1e-6`, so such a hit is counted by *both* rays);
 - two hits on one ray are closer than `HIT_SEPARATION = 1e-6` (trimesh merges hits by
   location);
-- a sliver or edge-on triangle (`projected area / longest edge² < AREA_RATIO_MIN = 1e-4`,
-  which dominates trimesh's `|n · d| > 1e-5` validity test) has a padded box holding the
-  point;
+- a near-parallel triangle (`|n · d| <= PARALLEL_MARGIN = 1e-4`, ten times trimesh's own
+  `|n · d| > 1e-5` validity cut-off, tested on `|n · d|` itself: a shape ratio cannot stand
+  in for it, because for a triangle stretched along the ray the shadow ratio scales as
+  `L·|n · d|/w`) or a sliver (shadow shape `AREA_RATIO_MIN = 1e-4`, 3D shape
+  `AREA_RATIO_3D_MIN = 1e-3`, the quantity trimesh's Cramer barycentrics are conditioned
+  on) has a padded box holding the point;
 - the two directions disagree with hits on both sides, which is trimesh's unseeded
   random retry.
 

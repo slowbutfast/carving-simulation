@@ -37,12 +37,19 @@ margin of those rules as *degenerate* and hands that point to trimesh itself:
 
 * a barycentric coordinate within ``BARY_MARGIN`` (1e-7) of zero,
 * a hit within ``T_MARGIN`` (1e-5) of the origin along the ray,
-* a near-parallel or sliver triangle (``AREA_RATIO_MIN``) near the point,
+* a near-parallel triangle (``|n.d| <= PARALLEL_MARGIN``, ten times trimesh's own
+  ``|n.d| <= 1e-5`` cut-off, tested on ``|n.d|`` itself) or a sliver (shadow shape
+  ``AREA_RATIO_MIN``, 3D shape ``AREA_RATIO_3D_MIN``) near the point,
 * two hits closer than ``HIT_SEPARATION`` along one ray (trimesh would merge them),
 * directions that disagree with hits on both sides (trimesh's random retry).
 
 Outside those margins the crossing counts are determined with a safety factor of
-~10^6 over floating-point error, so the booleans cannot differ from trimesh's.
+~10^4 or more over floating-point error, so the booleans cannot differ from trimesh's.
+This depends on trimesh's internals as of the 5.2 series (the ray direction, the
+``1e-5`` parallel cut-off, the ``-1e-6`` forward rule, the ``1e-13`` barycentric bounds,
+the broken-ray retry, and ``proximity.signed_distance`` asking ``mesh.ray`` for its
+sign), which is why ``requirements.txt`` pins ``trimesh>=5.2,<5.3``: bumping that pin
+means re-running ``tests/test_inside_test.py`` before trusting the engine.
 
 Sign convention (unchanged): ``True`` means inside the mesh, the same sense as
 ``trimesh.proximity.signed_distance`` being positive. The wax SDF in
@@ -80,9 +87,21 @@ BARY_MARGIN = 1e-7
 T_MARGIN = 1e-5
 #: Two hits on one ray closer than this are merged by trimesh's de-duplication.
 HIT_SEPARATION = 1e-6
-#: Projected-area / longest-edge^2 below this is a sliver or edge-on triangle.
-#: trimesh skips planes with |n.d| <= 1e-5 (area ratio <= ~1e-5); 1e-4 dominates it.
+#: trimesh skips a triangle when |n.d| <= 1e-5 (``intersections.planes_lines``); this
+#: flags ten times that, and tests |n.d| itself, which is the quantity trimesh tests.
+#: A shape ratio cannot stand in for it: for a triangle stretched along the ray the
+#: shadow ratio scales as L * |n.d| / w, so a 50 x 0.5 mm needle at |n.d| = 5e-6 has a
+#: ratio of 5e-4 and would not be caught.
+PARALLEL_MARGIN = 1e-4
+#: Shadow area / longest shadow edge^2 below this: the shadow barycentrics are
+#: ill-conditioned (an edge-on or sliver shadow).
 AREA_RATIO_MIN = 1e-4
+#: 3D area / longest 3D edge^2 below this: trimesh solves its barycentrics by Cramer's
+#: rule on the 3D triangle, with error ~ eps / sin^2(theta). Since 2A/L^2 <= sin(theta)/4,
+#: an unflagged triangle has sin^2(theta) >= 1.6e-5, so that error stays ~1e-11, about
+#: 10^4 below BARY_MARGIN. (The shadow ratio cannot see this: a long needle seen end-on
+#: has a well-shaped shadow.)
+AREA_RATIO_3D_MIN = 1e-3
 #: Padding of projected triangle boxes, so near-edge hits still land in the cell.
 BOX_PAD = 1e-4
 #: Upper bound on grid cells (the grid is coarsened to respect it).
@@ -202,14 +221,31 @@ def build_index(mesh: Any) -> BucketIndex:
         axis=1,
     )
     longest_sq = edges.max(axis=1)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        ratio = np.abs(cross) / longest_sq
-        bad = ~(ratio >= AREA_RATIO_MIN)  # also catches 0/0 -> nan
-        inv_den = np.where(bad, 0.0, 1.0 / np.where(cross == 0.0, 1.0, cross))
 
     normals = np.asarray(mesh.face_normals, dtype=np.float64)
     plane_offset = np.einsum("ij,ij->i", normals, triangles[:, 0, :])
     normal_dot_dir = normals @ TRIMESH_DIRECTION
+
+    # 3D shape: the quantity trimesh's Cramer barycentrics are conditioned on.
+    edge_ab = triangles[:, 1] - triangles[:, 0]
+    edge_ac = triangles[:, 2] - triangles[:, 0]
+    edge_bc = triangles[:, 2] - triangles[:, 1]
+    longest_sq_3d = np.maximum(
+        np.maximum(
+            np.einsum("ij,ij->i", edge_ab, edge_ab), np.einsum("ij,ij->i", edge_ac, edge_ac)
+        ),
+        np.einsum("ij,ij->i", edge_bc, edge_bc),
+    )
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.abs(cross) / longest_sq
+        ratio_3d = np.linalg.norm(np.cross(edge_ab, edge_ac), axis=1) / longest_sq_3d
+        # Each ``~(x >= y)`` also catches 0/0 -> nan.
+        bad = (
+            ~(ratio >= AREA_RATIO_MIN)
+            | ~(ratio_3d >= AREA_RATIO_3D_MIN)
+            | ~(np.abs(normal_dot_dir) > PARALLEL_MARGIN)
+        )
+        inv_den = np.where(bad, 0.0, 1.0 / np.where(cross == 0.0, 1.0, cross))
 
     box_lo = np.stack((u.min(axis=1), v.min(axis=1)), axis=1) - BOX_PAD
     box_hi = np.stack((u.max(axis=1), v.max(axis=1)), axis=1) + BOX_PAD
