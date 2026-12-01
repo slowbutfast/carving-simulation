@@ -320,8 +320,12 @@ class PhaseProbe(unittest.TestCase):
                 "frames": len(result.frames),
                 "unreachable_percent": result.unreachable_percent,
                 "rss_at_start_mb": round(start_rss, 1),
-                "process_peak_mb": round(lifetime_peak_mb(), 1),
-                "max_phase_peak_mb": max(phase["peak_mb"] for phase in phases),
+                # The true process peak is the largest per-phase VmHWM peak.
+                # ru_maxrss (and so the runner's peak_rss_mb) is derived from the
+                # same high-water mark that clear_refs resets per phase, so after
+                # the last reset it only covers the final phase: informational.
+                "process_peak_mb": max(phase["peak_mb"] for phase in phases),
+                "ru_maxrss_after_resets_mb": round(lifetime_peak_mb(), 1),
                 "collision_events": len(result.collision_events),
             },
             "phases": phases,
@@ -342,7 +346,11 @@ class PhaseProbe(unittest.TestCase):
                 f"{phase['rss_before_mb']:>12}{phase['rss_after_mb']:>11}"
                 f"{phase['peak_mb']:>10}{phase['progress']['max_gap_s']:>11}"
             )
-        print(f"total {payload['totals']['wall_s']} s, process peak {payload['totals']['process_peak_mb']} MiB")
+        print(
+            f"total {payload['totals']['wall_s']} s, process peak "
+            f"{payload['totals']['process_peak_mb']} MiB (max phase VmHWM; the "
+            "runner's peak_rss_mb is unreliable after per-phase resets)"
+        )
 
 
 if __name__ == "__main__":
