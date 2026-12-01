@@ -98,6 +98,7 @@ _COUNTER_KEYS = (
     "sampled_calls",
     "degenerate_points",
     "index_builds",
+    "exact_distance_calls",
 )
 _counters: dict[str, float] = {key: 0 for key in _COUNTER_KEYS}
 
@@ -352,6 +353,48 @@ def contains(mesh: Any, points: Any, engine: str | None = None) -> np.ndarray:
         _counters["candidate_pairs_est"] += pairs
         _counters["max_pairs_in_call_est"] = max(_counters["max_pairs_in_call_est"], pairs)
     return result
+
+
+class _FastRay:
+    """Stands in for ``mesh.ray``: ``contains_points`` goes through :func:`contains`."""
+
+    def __init__(self, mesh: Any) -> None:
+        self._mesh = mesh
+
+    def contains_points(self, points: Any) -> np.ndarray:
+        return contains(self._mesh, points)
+
+
+class _FastSignMesh:
+    """A mesh whose ray-cast inside test is :func:`contains`; everything else is the mesh's."""
+
+    def __init__(self, mesh: Any) -> None:
+        self._mesh = mesh
+        self.ray = _FastRay(mesh)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._mesh, name)
+
+
+def signed_distance(mesh: Any, points: Any) -> np.ndarray:
+    """``mesh.nearest.signed_distance(points)`` with the fast inside test.
+
+    trimesh takes the sign from the closest triangle's normal where the point projects
+    into it, and only falls back to ``mesh.ray.contains_points`` (the slow path) for the
+    rest. This runs trimesh's own ``proximity.signed_distance`` unchanged on a proxy
+    whose ``ray.contains_points`` is :func:`contains`, which returns the same booleans,
+    so the distances are identical and no trimesh code is copied.
+    """
+
+    import trimesh.proximity
+
+    _counters["exact_distance_calls"] += 1
+    array = _as_points(points)
+    if len(array) == 0:  # trimesh's own closest_point cannot take an empty batch
+        return np.zeros(0, dtype=np.float64)
+    return np.asarray(
+        trimesh.proximity.signed_distance(_FastSignMesh(mesh), array), dtype=np.float64
+    )
 
 
 def _contains_trimesh(

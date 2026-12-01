@@ -122,15 +122,19 @@ No production code changes in this group. Every run goes through `scripts/safe-t
 
 ## 5. Batched Gouge Prefilter
 
-- [ ] 5.1 Vectorise the 29-sample generation across a pose chunk (`G = 1024`). Use the
+- [x] 5.1 Vectorise the 29-sample generation across a pose chunk (`G = 1024`). Use the
+  - Done: `_gouge_local_table` and `_gouge_pose_samples` (frames from the scalar `_pose_for_axis`, samples in the scalar operand order, bit-identical over 250 random poses) and `_shrink_samples`.
   scalar `_pose_for_axis` for frames if bit-parity of the vectorised frame cannot be
   shown.
-- [ ] 5.2 Run one `inside_test.contains` call per chunk on the shrunken samples, after
+- [x] 5.2 Run one `inside_test.contains` call per chunk on the shrunken samples, after
+  - Done: one `inside_test.contains` call per chunk of `GOUGE_CHUNK_POSES = 1024` poses. Exact distance runs only for poses whose shrunken samples touch the mesh, through `inside_test.signed_distance` (trimesh's own function on a proxy whose ray cast is the fast engine, bit-identical) instead of the plan's plain `signed_distance` call, because the profile showed the slow sign fallback dominated the phase.
   the existing AABB reject. Run exact `signed_distance` and `on_surface` per hit pose,
   in order, with the same argument shapes as today.
-- [ ] 5.3 Feed the per-pose results into the unchanged run-grouping. Share the core with
+- [x] 5.3 Feed the per-pose results into the unchanged run-grouping. Share the core with
+  - Done: `_scan_gouges` is the shared core of `detect_gouges` and `detect_gouges_detailed`; the run-grouping is the original code, unchanged. Progress and cancellation fire at chunk boundaries.
   `detect_gouges`, and keep progress and cancellation at chunk boundaries.
-- [ ] 5.4 Run `tests/test_carver_sim.py`: gouge equivalence, cancellation, the public
+- [x] 5.4 Run `tests/test_carver_sim.py`: gouge equivalence, cancellation, the public
+  - Done: `TestBatchedGougeEquivalence` (8 tests) and `TestFastSignedDistance` (4 tests) pass; base_head digest identical, gouges 3.6 -> 1.8 s.
   `detect_gouges` contract, and the short-stock digest.
 
 ## 6. After Capture

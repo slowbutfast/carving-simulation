@@ -204,10 +204,22 @@ def snapshot() -> dict[str, dict[str, float]]:
             resample.update(stats)
     except ImportError:  # pragma: no cover - the probe imports it anyway
         pass
+    gouge = dict(_gouge)
+    try:
+        import inside_test
+
+        # The batched scan calls trimesh's function through inside_test (the shim only
+        # wraps the ProximityQuery method), so the engine's own counter is the one.
+        gouge["exact_distance_calls"] = max(
+            gouge["exact_distance_calls"],
+            inside_test.counters().get("exact_distance_calls", 0),
+        )
+    except ImportError:
+        pass
     return {
         "inside_test": contains,
         "resample": resample,
-        "gouge": dict(_gouge),
+        "gouge": gouge,
     }
 
 

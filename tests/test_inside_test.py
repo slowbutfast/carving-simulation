@@ -228,6 +228,61 @@ class TestMemoryPerCall(unittest.TestCase):
         self.assertLessEqual(max(seen), inside_test.CHUNK_TRIMESH)
 
 
+class TestFastSignedDistance(ReleasesClassFixtures, unittest.TestCase):
+    """``inside_test.signed_distance`` returns trimesh's numbers, with the fast sign test."""
+
+    _class_fixtures = ("meshes",)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.meshes = corpus.corpus_meshes()
+
+    @staticmethod
+    def _reference(mesh, points):
+        # Chunked: trimesh's own sign fallback is the memory-hungry slow path.
+        parts = [
+            np.asarray(mesh.nearest.signed_distance(points[start : start + 100]), dtype=np.float64)
+            for start in range(0, len(points), 100)
+        ]
+        return np.concatenate(parts)
+
+    def test_bit_identical_to_trimesh_on_every_mesh_and_point_set(self):
+        bits = lambda array: np.ascontiguousarray(array, dtype=np.float64).view(np.int64)
+        for name, (mesh, _config) in self.meshes.items():
+            sets = {
+                "uniform": corpus.uniform_points(mesh, 500, seed=31),
+                "near-surface": corpus.near_surface_points(mesh, 300, seed=32, eps=1e-3),
+                "vertex-aligned": corpus.vertex_aligned_points(mesh, 300, seed=33),
+            }
+            for label, points in sets.items():
+                with self.subTest(mesh=name, points=label):
+                    got = inside_test.signed_distance(mesh, points)
+                    want = self._reference(mesh, points)
+                    self.assertEqual(got.shape, want.shape)
+                    self.assertTrue(np.array_equal(bits(got), bits(want)))
+                    self.assertTrue((got > 0).any() and (got < 0).any(), "needs both signs")
+
+    def test_the_slow_ray_cast_is_never_used(self):
+        mesh = self.meshes["base_head"][0]
+        points = corpus.uniform_points(mesh, 300, seed=34)
+        with unittest.mock.patch(
+            "trimesh.ray.ray_triangle.RayMeshIntersector.contains_points",
+            side_effect=AssertionError("trimesh's slow ray cast was used"),
+        ):
+            inside_test.signed_distance(mesh, points)
+
+    def test_each_call_is_counted(self):
+        mesh = self.meshes["sphere"][0]
+        inside_test.reset_counters()
+        inside_test.signed_distance(mesh, np.array([[1.0, 2.0, 3.0]]))
+        inside_test.signed_distance(mesh, np.array([[30.0, 0.0, 0.0]]))
+        self.assertEqual(inside_test.counters()["exact_distance_calls"], 2)
+
+    def test_empty_input(self):
+        mesh = self.meshes["sphere"][0]
+        self.assertEqual(inside_test.signed_distance(mesh, np.zeros((0, 3))).shape, (0,))
+
+
 class TestRuntimeDependencies(unittest.TestCase):
     """The runtime install must cover trimesh's ray fallback (needs ``rtree``)."""
 

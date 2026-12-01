@@ -2917,6 +2917,41 @@ class TestBatchedGougeEquivalence(ReleasesClassFixtures, unittest.TestCase):
                 self.mesh, frames, stages, self.config
             )
 
+    def test_batched_samples_and_shrink_equal_the_scalar_functions_bit_for_bit(self):
+        rng = np.random.default_rng(41)
+        count = 250
+        poses = []
+        for _ in range(count):
+            axis = rng.normal(size=3)
+            axis[2] = -abs(axis[2]) - 0.2
+            poses.append(
+                {
+                    "tip_xyz_wax": tuple(rng.uniform(-40.0, 40.0, 3)),
+                    "tool_axis_wax": tuple(axis / np.linalg.norm(axis)),
+                    "theta": float(rng.uniform(-3.0, 3.0)),
+                }
+            )
+        table = toolpath_sim._gouge_local_table(self.config)
+        self.assertEqual(table.shape, (29, 3))
+        batched = toolpath_sim._gouge_pose_samples(poses, self.config, table)
+        shrunken = toolpath_sim._shrink_samples(batched)
+        bits = lambda array: np.ascontiguousarray(array, dtype=np.float64).view(np.int64)
+        for index, pose in enumerate(poses):
+            frame = toolpath_sim._pose_for_axis(
+                np.asarray(pose["tip_xyz_wax"]),
+                np.asarray(pose["tool_axis_wax"]),
+                pose["theta"],
+                self.config,
+            )
+            scalar = toolpath_sim._heated_gouge_samples(frame, self.config)
+            self.assertTrue(np.array_equal(bits(batched[index]), bits(scalar)), index)
+            # The shrink step exactly as _gouge_at_pose computes it for one pose.
+            centre = scalar.mean(axis=0)
+            offsets = scalar - centre
+            lengths = np.linalg.norm(offsets, axis=1)
+            want = scalar - 0.1 * offsets / np.where(lengths == 0.0, 1.0, lengths)[:, None]
+            self.assertTrue(np.array_equal(bits(shrunken[index]), bits(want)), index)
+
     def test_matches_on_the_generated_path(self):
         want = self._reference_report(self.frames, self.stages)
         got = toolpath_sim.detect_gouges_detailed(

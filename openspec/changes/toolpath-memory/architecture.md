@@ -225,8 +225,13 @@ recursion (still Python per pose).
 2. Apply the existing AABB reject, then build the shrunken samples.
 3. Run one `inside_test.contains` call for the chunk and reduce per pose with
    `reshape(-1, 29).any(axis=1)`.
-4. Compute `signed_distance` and `on_surface` (unchanged trimesh calls, same argument
-   shapes as today) only for hit poses, one pose at a time, in order.
+4. Compute exact distance only for hit poses, one pose at a time, in order, through
+   `inside_test.signed_distance`: trimesh's own `proximity.signed_distance` run on a proxy
+   mesh whose `ray.contains_points` is `inside_test.contains`. trimesh takes most signs from
+   the closest triangle's normal and only ray-casts the rest; the profile showed that
+   fallback (trimesh's slow path) dominated the phase once the prefilter was cheap. The
+   distances are bit-identical to `mesh.nearest.signed_distance` (`TestFastSignedDistance`).
+   `on_surface` stays an unchanged trimesh call.
 5. Run-grouping consumes the per-pose results in the original order, so events,
    `previous` tracking and the worst-depth diagnostic are unchanged.
 6. Progress and cancellation fire at every chunk boundary. A chunk evaluates in well
