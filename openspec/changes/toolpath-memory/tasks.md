@@ -50,7 +50,7 @@ No production code changes in this group. Every run goes through `scripts/safe-t
 
 - [ ] 2.1 Create `inside_test.py`:
   - `contains(mesh, points)` with `ENGINE = "trimesh"`;
-  - chunking at `P = 2048`;
+  - per-engine chunking (`CHUNK_TRIMESH = 256`, `CHUNK_BUCKETED = 8192`);
   - process-local counters (calls, points, in-AABB points, candidate pairs, delegated
     points, index builds) with read and reset helpers.
 - [ ] 2.2 Route `tool_model.body_penetrates` and `toolpath_sim._gouge_at_pose` through

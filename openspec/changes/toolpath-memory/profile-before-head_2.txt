@@ -1,0 +1,96 @@
+profile of head_2 (presets/head_2.stl), preset demo
+frames 94435, profiled total 223.6 s (cProfile overhead included)
+
+watched functions (cumulative seconds / share of profiled total / calls):
+  inside test (Trimesh.contains)              157.3 s   70.3 %        3401 calls
+  trimesh ray broad phase                     117.2 s   52.4 %        3142 calls
+  trimesh ray narrow phase                    155.2 s   69.4 %        3142 calls
+  rtree intersection                           57.5 s   25.7 %     2773434 calls
+  resample: _subdivide_segment                 50.5 s   22.6 %      181126 calls
+  resample: max_engaged_displacement           50.0 s   22.3 %      181126 calls
+  tool_model.body_penetrates                  154.4 s   69.0 %         967 calls
+  tool_model._pose_body_points                  0.9 s    0.4 %        6635 calls
+  tool_model._head_points                       0.4 s    0.2 %        7787 calls
+  toolpath_sim.place_on_contact                 0.4 s    0.2 %       10586 calls
+  kinematics.validate_joints                    0.2 s    0.1 %       18068 calls
+  toolpath_sim.section_polylines                0.1 s    0.1 %          48 calls
+  toolpath_sim.exit_moves                       2.2 s    1.0 %          57 calls
+  toolpath_sim._gouge_at_pose                   8.1 s    3.6 %        2465 calls
+
+top 28 by own time:
+         216557664 function calls (216384271 primitive calls) in 223.641 seconds
+
+   Ordered by: internal time
+   List reduced from 457 to 28 due to restriction <28>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+  2773434   43.508    0.000   57.500    0.000 index.py:755(intersection)
+ 92475756   26.656    0.000   34.826    0.000 index.py:935(_get_ids)
+     3142   14.296    0.005  117.206    0.037 ray_triangle.py:303(ray_triangle_candidates)
+   362252   13.912    0.000   15.907    0.000 tool_model.py:305(heated_corners)
+    32745   11.420    0.000   11.433    0.000 util.py:578(diagonal_dot)
+     3142   11.150    0.004  155.150    0.049 ray_triangle.py:177(ray_triangle_id)
+  2773434    9.099    0.000    9.719    0.000 index.py:351(get_coordinate_pointers)
+  5565721    7.486    0.000    7.486    0.000 __init__.py:511(cast)
+   419663    7.036    0.000   21.226    0.000 numeric.py:1567(cross)
+     3142    6.438    0.002    8.618    0.003 intersections.py:344(planes_lines)
+  1340960    6.255    0.000    6.255    0.000 {built-in method numpy.array}
+   466664    5.194    0.000    5.194    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+  2518074    4.983    0.000    7.559    0.000 numeric.py:1431(normalize_axis_tuple)
+   419662    4.689    0.000   31.299    0.000 tool_model.py:50(tool_pose)
+     4073    3.943    0.001   15.360    0.004 triangles.py:504(points_to_barycentric)
+  1258989    3.785    0.000   12.948    0.000 numeric.py:1493(moveaxis)
+   739989    2.773    0.000    5.216    0.000 kinematics.py:350(forward_kinematics)
+  1123055    2.622    0.000    5.224    0.000 _linalg.py:2599(norm)
+     4073    2.170    0.001   11.405    0.003 triangles.py:543(method_cramer)
+  2920827    1.653    0.000    1.653    0.000 {built-in method numpy.asarray}
+  2779719    1.593    0.000    1.593    0.000 {built-in method _ctypes.pointer}
+  5546899    1.318    0.000    1.318    0.000 {method 'extend' of 'list' objects}
+ 13913348    1.256    0.000    1.256    0.000 {built-in method builtins.len}
+   181126    1.134    0.000   49.974    0.000 toolpath_sim.py:489(max_engaged_displacement)
+     3142    1.117    0.000    1.117    0.000 ray_triangle.py:367(<listcomp>)
+   940172    1.077    0.000    1.077    0.000 {method 'dot' of 'numpy.ndarray' objects}
+  5036148    1.031    0.000    1.460    0.000 numeric.py:1480(<genexpr>)
+     3142    1.018    0.000    1.018    0.000 ray_triangle.py:368(<listcomp>)
+
+
+
+
+top 28 by cumulative time:
+         216557664 function calls (216384271 primitive calls) in 223.641 seconds
+
+   Ordered by: cumulative time
+   List reduced from 457 to 28 due to restriction <28>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.251    0.251  224.019  224.019 toolpath_sim.py:2209(generate_synthetic_carve_path)
+     3552    0.037    0.000  157.363    0.044 constants.py:149(timed)
+     3401    0.006    0.000  157.253    0.046 ray_triangle.py:156(contains_points)
+     3401    0.233    0.000  157.199    0.046 ray_util.py:7(contains_points)
+     3142    0.047    0.000  157.090    0.050 ray_triangle.py:70(intersects_location)
+     3142    0.919    0.000  157.042    0.050 ray_triangle.py:23(intersects_id)
+        1    0.073    0.073  157.013  157.013 toolpath_sim.py:1938(build_finishing)
+     2465    0.005    0.000  156.338    0.063 base.py:3189(contains)
+     3142   11.150    0.004  155.150    0.049 ray_triangle.py:177(ray_triangle_id)
+      967    0.038    0.000  155.054    0.160 toolpath_sim.py:1086(tool_body_penetrates)
+      967    0.531    0.001  154.418    0.160 tool_model.py:217(body_penetrates)
+     3142   14.296    0.005  117.206    0.037 ray_triangle.py:303(ray_triangle_candidates)
+  2773434   43.508    0.000   57.500    0.000 index.py:755(intersection)
+        1    0.079    0.079   50.601   50.601 toolpath_sim.py:555(resample_path)
+181126/7742    0.291    0.000   50.501    0.007 toolpath_sim.py:538(_subdivide_segment)
+   181126    1.134    0.000   49.974    0.000 toolpath_sim.py:489(max_engaged_displacement)
+ 92475756   26.656    0.000   34.826    0.000 index.py:935(_get_ids)
+   419662    4.689    0.000   31.299    0.000 tool_model.py:50(tool_pose)
+   362252    0.395    0.000   30.413    0.000 toolpath_sim.py:482(_frame_pose)
+   419663    7.036    0.000   21.226    0.000 numeric.py:1567(cross)
+   362252   13.912    0.000   15.907    0.000 tool_model.py:305(heated_corners)
+     4073    3.943    0.001   15.360    0.004 triangles.py:504(points_to_barycentric)
+  1258989    3.785    0.000   12.948    0.000 numeric.py:1493(moveaxis)
+    32745   11.420    0.000   11.433    0.000 util.py:578(diagonal_dot)
+     4073    2.170    0.001   11.405    0.003 triangles.py:543(method_cramer)
+  2773434    9.099    0.000    9.719    0.000 index.py:351(get_coordinate_pointers)
+     3142    6.438    0.002    8.618    0.003 intersections.py:344(planes_lines)
+        1    0.017    0.017    8.203    8.203 toolpath_sim.py:1282(detect_gouges_detailed)
+
+
+
