@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/vendor/:path*",
+      "destination": "https://cdn.jsdelivr.net/npm/three@0.187.0/:path*"
+    }
+  ]
+}

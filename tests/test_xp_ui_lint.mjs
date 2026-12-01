@@ -327,3 +327,19 @@ test('applySlidersEnabled iterates SLIDER_IDS and drives the note with [hidden]'
   assert.doesNotMatch(body, /classList\.toggle\('hidden'/);
   assert.match(elementTag(read('static/index.html'), 'sliderNote'), /\bhidden\b/);
 });
+
+// Deployments that do not ship node_modules (Vercel) serve /vendor from the CDN
+// through vercel.json; that copy must be the same three.js the local server mounts.
+test('vercel.json serves /vendor from the pinned three.js version', () => {
+  const pinned = JSON.parse(read('package.json')).dependencies.three;
+  const rewrite = JSON.parse(read('vercel.json')).rewrites.find(
+    (rule) => rule.source === '/vendor/:path*'
+  );
+  assert.ok(rewrite, 'vercel.json must rewrite /vendor/:path*');
+  assert.equal(
+    rewrite.destination,
+    `https://cdn.jsdelivr.net/npm/three@${pinned}/:path*`,
+    'the /vendor rewrite must pin the same three.js version as package.json'
+  );
+  assert.match(read('static/index.html'), /"three": "\/vendor\/build\/three\.module\.js"/);
+});
