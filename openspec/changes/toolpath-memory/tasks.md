@@ -101,7 +101,7 @@ No production code changes in this group. Every run goes through `scripts/safe-t
 
 ## 5. Batched Gouge Prefilter
 
-- [ ] 5.1 Vectorise the 37-sample generation across a pose chunk (`G = 1024`). Use the
+- [ ] 5.1 Vectorise the 29-sample generation across a pose chunk (`G = 1024`). Use the
   scalar `_pose_for_axis` for frames if bit-parity of the vectorised frame cannot be
   shown.
 - [ ] 5.2 Run one `inside_test.contains` call per chunk on the shrunken samples, after

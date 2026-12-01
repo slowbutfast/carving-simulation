@@ -11,7 +11,7 @@ test**:
 - `tool_model.body_penetrates`. `build_finishing` calls it through
   `tool_body_penetrates` once per phi-candidate batch per slice, and `exit_moves` calls
   it through `_body_clear` for every candidate exit.
-- `toolpath_sim._gouge_at_pose`, called once per sampled pose: 37 shrunken samples, then
+- `toolpath_sim._gouge_at_pose`, called once per sampled pose: 29 shrunken samples, then
   exact signed distance only if any sample is inside.
 
 Both reach `mesh.contains`, which runs on the **trimesh fallback ray path**. Two rays per
@@ -208,10 +208,10 @@ recursion (still Python per pose).
 
 `detect_gouges_detailed` processes `gouge_sample_poses` in chunks of `G = 1024` poses:
 
-1. Build each pose's tool frame and its 37 samples, vectorised across the chunk.
+1. Build each pose's tool frame and its 29 samples, vectorised across the chunk.
 2. Apply the existing AABB reject, then build the shrunken samples.
 3. Run one `inside_test.contains` call for the chunk and reduce per pose with
-   `reshape(-1, 37).any(axis=1)`.
+   `reshape(-1, 29).any(axis=1)`.
 4. Compute `signed_distance` and `on_surface` (unchanged trimesh calls, same argument
    shapes as today) only for hit poses, one pose at a time, in order.
 5. Run-grouping consumes the per-pose results in the original order, so events,

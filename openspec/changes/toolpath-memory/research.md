@@ -129,7 +129,7 @@ and after to evaluate the newly optimized toolpath generation."
 | `build_finishing` calls the inside test once per phi-candidate batch per slice, plus `exit_moves` → `_body_clear` per run (twice per candidate exit) | — | Read `toolpath_sim.py:1724-1839`, `:2091-2122` | 2026-11-30 | decays |
 | `resample_path` never calls the inside test; each `max_engaged_displacement` runs 2 scalar FKs + 2 `tool_pose` + 2 `heated_corners`; midpoints are recomputed by both child calls | — | Read `toolpath_sim.py:489-608` | 2026-11-30 | decays |
 | `_subdivide_segment` midpoint rule | `first + 0.5 * (second - first)` per joint, depth cap 11 | Read `toolpath_sim.py:529-552` | 2026-11-30 | stable |
-| Gouge sampling | stride 4 finishing / 50 links; 37 samples per pose; shrunken-sample inside test before any signed distance | Read `toolpath_sim.py:132-139`, `:1110-1238` | 2026-11-30 | stable |
+| Gouge sampling | stride 4 finishing / 50 links; 29 samples per pose (8 corners, 6 face centres, 12 edge midpoints, 3 centreline; confirmed by 21,257 points over 733 calls); shrunken-sample inside test before any signed distance | Read `toolpath_sim.py:132-139`, `:1110-1238` | 2026-11-30 | stable |
 | `rtree` is dev-only | listed only in `requirements-dev.txt` | Read requirements files | 2026-11-30 | decays |
 | trimesh fallback needs rtree | `ray_triangle_id` uses `tree`; `RayMeshIntersector` passes `mesh.triangles_tree` | Read trimesh 5.2.1 source | 2026-11-30 | decays with trimesh |
 | trimesh broad phase is per-ray Python | `for i, bounds in enumerate(bounding): cand = list(tree.intersection(bounds))` | Read trimesh 5.2.1 `ray_triangle.py:303-338` | 2026-11-30 | decays with trimesh |
@@ -140,6 +140,12 @@ and after to evaluate the newly optimized toolpath generation."
 | `_phase_probe.py` peak column is lifetime `ru_maxrss` | every phase after finishing reports 3,313.1 | Read probe + JSON | 2026-11-30 | stable |
 | Default runner budget | `SAFE_TEST_BUDGET_MB=1536`, `SAFE_TEST_AS_KB=4194304` | Read `scripts/safe-test.sh` | 2026-11-30 | decays |
 | Short-stock fixture `demo` | 36,415 frames, 26.4 s, 159 MiB peak | Archived `patch.md` §2.3 | 2026-11-30 | decays |
+| Probe reproduces the archived short-stock frame count and records distinct per-phase peaks | 36,415 frames; finishing peak 104 MiB vs gouges 158 MiB (a lifetime `ru_maxrss` would show one number) | Ran `tests/_phase_probe.py` on `short_stock` through `scripts/safe-test.sh` (smoke, 24 s) | 2026-12-01 | decays |
+| On the short-stock head the finishing phase never reaches the inside test | 379 `body_penetrates` calls over 4,150 poses, 0 `mesh.contains` calls; every body sample lies outside the mesh AABB (e.g. tip z 34.9, shaft z ≥ 41.4 against a head top of 39.0) because the shaft starts 14 mm out along the tilted axis | Counted `Trimesh.contains` and `body_penetrates` around `build_finishing` and printed body-sample bounds for the first poses (scratch script) | 2026-12-01 | stable for this fixture |
+| Short-stock `demo` phase shares differ from the base_head baseline | resample 49.6 %, gouges 35.2 %, finishing 8.5 % (24.1 s total) | Same smoke run | 2026-12-01 | decays |
+| Short-stock gouge scan: 733 `contains` calls, 21,257 points (6,020 inside the AABB), 299 exact `signed_distance` calls; sampled estimate ≈ 7.2 M candidate pairs, ≈ 24 k pairs in the largest call | — | Same smoke run, `PROBE_COUNTERS` shim (candidate pairs are a sampled estimate) | 2026-12-01 | decays |
+| Short-stock resample: 3,100 input segments, 139,456 endpoint FK evaluations, max depth 8 | — | Same smoke run, shim wrappers on `_subdivide_segment` / `_frame_pose` | 2026-12-01 | decays |
+| Runner floor counted active page cache as used | cgroup at 11.8 / 12 GiB (4.7 GiB anon + 4.5 GiB active file cache); runner computed 2.3 GiB available against a 4.6 GiB floor; fixed on `fix/safe-test-reclaimable-cache` (60b5124), 8.4 GiB afterwards | Read `memory.stat`, then re-ran the runner after merging the fix | 2026-12-01 | decays |
 
 ## Unverified assumptions
 

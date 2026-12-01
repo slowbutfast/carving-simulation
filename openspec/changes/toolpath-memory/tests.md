@@ -8,9 +8,12 @@ the touched files. The default tier must pass with `peak_rss_mb <= 1536` and
   - **Agreement corpus.** `inside_test.contains` equals `mesh.contains` on the
     sculpted base_head, `head_2`, a sphere and an axis-aligned box. The point sets are:
     uniform points in bounds expanded by 5 mm; points within ±1e-6 mm of the surface;
-    points on rays through mesh vertices along trimesh's default direction; and the body
-    and shrunken gouge samples recorded from the short-stock `demo`. Zero mismatches
-    are allowed. The delegated-point count is reported.
+    points on rays through mesh vertices along trimesh's default direction; body samples
+    of poses deliberately placed in, on and above each mesh; the body samples the
+    `head_2` `demo` generates; and the shrunken gouge samples of the short-stock `demo`.
+    Zero mismatches are allowed. The delegated-point count is reported. The short-stock
+    `demo` contributes **no** body samples: its shaft starts 14 mm out along the axis,
+    which clears a 29 mm head, so `body_penetrates` never reaches the inside test there.
   - **Memory per call.** The peak RSS increase at 10k and at 200k points differs by at
     most the result arrays plus 32 MiB.
   - **Index lifecycle.** The index is built once for repeated queries
@@ -25,7 +28,8 @@ the touched files. The default tier must pass with `peak_rss_mb <= 1536` and
   - The existing `TestBodyCollision` tests still pass through the new entry point,
     including the shaft-versus-wall threshold at 2.0 mm and 3.0 mm.
   - `body_penetrates` gives identical per-pose results with `ENGINE = "trimesh"` and
-    `"bucketed"` on randomised poses around the short-stock head.
+    `"bucketed"` on randomised poses placed in and around the short-stock head (not poses
+    from its generated path, which never reach the inside test).
 - `scripts/safe-test.sh tests/test_carver_sim.py`:
   - **Resample equivalence.** `resample_path` equals the retained reference recursive
     bisection, element for element, on the short-stock roughing plus finishing joints,
@@ -86,10 +90,17 @@ RUN_INSIDE_BENCH=1 PHASE_PROBE_OUT=openspec/changes/toolpath-memory/bench-<befor
 
 Repetitions:
 
-- **Before:** base_head ×2. The second run checks that today's output is deterministic
-  (the digests must match) and gives a noise estimate.
-- **After:** base_head ×3. Report the median and the min–max.
-- **head_2 and short_stock:** ×1 each, before and after.
+- **Clean runs vs counter runs.** `PROBE_COUNTERS=1` installs the workload shim, whose
+  sampled broad-phase replay does real work on the full head, so its wall times are not
+  comparable. Wall time, per-phase peak RSS and the digest come from **clean** runs;
+  workload counters (W) come from **one `PROBE_COUNTERS=1` run per target**, flagged
+  `instrumented` in the environment block and written to `*-counters.json`. The
+  inside-test engine's own counters are integer increments and are read in both.
+- **Before (clean):** base_head ×2. The second run checks that today's output is
+  deterministic (the digests must match) and gives a noise estimate.
+- **After (clean):** base_head ×3. Report the median and the min–max.
+- **Counter run:** base_head ×1 before and ×1 after.
+- **head_2 and short_stock:** ×1 clean each, before and after.
 - The runner's own `peak_rss_mb` and `wall_s` summary line is recorded verbatim for
   every run.
 
@@ -142,12 +153,12 @@ These are machine-independent and explain *why* P1 and P2 moved.
 | W5 | Degenerate-delegated points and rate (%) | finishing, gouges | n/a | counter. Expected ≪ 1% |
 | W6 | Index builds | whole run | n/a | counter. Must equal the number of distinct meshes (1) |
 | W7 | Resample: input segments, output frames, endpoint FK evaluations, max depth reached, segments at the depth cap | resample | instrumented reference recursion | batched implementation counters. Frames and depth stats must match; FK evaluations are expected to drop by about 2× (shared midpoints) |
-| W8 | Gouge: sampled poses, poses past the AABB reject, poses with any shrunken sample inside, exact `signed_distance` calls | gouges | shim | counters. Pose counts must match; only the call structure changes |
+| W8 | Gouge: sampled poses, exact `signed_distance` calls (equal to the poses with any shrunken sample inside) | gouges | shim | counters. Both must match; only the inside-test call structure changes |
 
 ### B. Inside-test micro-benchmark (`tests/_inside_bench.py`)
 
 This runs on the sculpted base_head with a fixed seed: 100k uniform points in
-bounds expanded by 5 mm, plus the recorded short-stock body samples.
+bounds expanded by 5 mm, plus the body samples the `head_2` `demo` generates.
 
 | ID | Metric | Gate / expectation |
 | :--- | :--- | :--- |

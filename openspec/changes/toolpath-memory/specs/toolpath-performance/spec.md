@@ -32,8 +32,9 @@ localised without the full dump.
 #### Scenario: A mismatch is localised
 
 - **WHEN** a digest differs
-- **THEN** the golden tool reports the first differing frame index and field, or the
-  first differing diagnostic or collision event
+- **THEN** the golden tool names the differing sections (`summary`, `diagnostics`,
+  `collision_log`, `frames`) and, for `frames`, the first differing block of 64
+  consecutive frames by index range
 
 ### Requirement: Finishing peak memory is bounded
 
@@ -72,7 +73,9 @@ the mesh's vertices or faces change. The inside-positive sign convention of
 - **WHEN** the agreement corpus is queried on the sculpted base_head, `head_2`, a sphere
   and an axis-aligned box: uniform points in the expanded bounds, points within ±1e-6 mm
   of the surface, points on rays through mesh vertices along the trimesh default
-  direction, and every body sample and shrunken gouge sample from the short-stock
+  direction, body samples of poses placed in, on and above the mesh (including
+  poses that bury the shaft, the cartridge and the head box), every body sample the
+  `head_2` `demo` generates, and every shrunken gouge sample from the short-stock
   `demo`
 - **THEN** every boolean equals `mesh.contains` on the same points
 - **AND** the count of points delegated as degenerate is reported
