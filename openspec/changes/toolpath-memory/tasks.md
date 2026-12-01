@@ -1,18 +1,139 @@
-## 1. Profile
+## 1. Test Scaffolding (TDD) and Baseline Capture
 
-- [ ] 1.1 Re-run the capped phase probe from `test-memory-scoping` with
-  line-level sampling inside `build_finishing` (the phi-candidate batches and
-  `tool_model.body_penetrates`), recording the allocation that reaches the
-  multi-GB peak.
+No production code changes in this group. Every run goes through `scripts/safe-test.sh`.
 
-## 2. Bound the transient
+- [ ] 1.1 Extend `tests/_phase_probe.py` with the metrics in tests.md "Runtime metrics":
+  - `PROBE_TARGET` = `base_head` | `head_2` | `short_stock`;
+  - per-phase VmHWM reset via `/proc/self/clear_refs`, with a 10 ms sampler fallback and
+    `peak_method` recorded;
+  - progress-callback cadence;
+  - the environment block;
+  - `PHASE_PROBE_OUT` defaulting to `openspec/changes/toolpath-memory/`.
+- [ ] 1.2 Add the probe-only `mesh.contains` shim for the before-capture: counters W1–W4,
+  W8, with W4 sampled every 10th call through `ray_triangle_candidates`. Add
+  instrumented copies of the reference recursive resampler for W7.
+- [ ] 1.3 Add `tests/_golden.py`:
+  - canonical `ToolpathResult` serialisation (sorted keys, `repr` floats,
+    canonicalisation version);
+  - SHA-256 plus the summary-count record;
+  - a first-divergence reporter (frame index and field, or diagnostic / collision
+    event).
+- [ ] 1.4 Add `tests/_inside_bench.py` (gated `RUN_INSIDE_BENCH=1`) recording B1–B4
+  for the trimesh engine. Add one line-level memory profile of `build_finishing` to
+  confirm or refute the trimesh-candidate-array attribution of the spike. Record the
+  outcome in research.md: move the assumption to Verified facts or Superseded claims.
+- [ ] 1.5 Verify the unverified assumptions that gate the design, and record each in
+  research.md:
+  - project trimesh version and `contains_points` behaviour;
+  - `clear_refs` availability;
+  - mesh face counts;
+  - NumPy vs `math` trig bit-equality over the resample inputs;
+  - cost and suitability of `hash(mesh)`.
+- [ ] 1.6 Capture **before** metrics on unmodified code:
+  - base_head ×2 (check that the digests match), head_2 ×1, short_stock ×1;
+  - the micro-benchmark;
+  - commit `metrics-before-*.json`, `bench-before.json` and the golden digest records
+    (`tests/fixtures/golden_*.json`) before any production commit.
+- [ ] 1.7 Write `tests/test_inside_test.py`: agreement corpus, memory-per-call bound,
+  index lifecycle, edge cases, engine switch. These fail until `inside_test.py` exists.
+- [ ] 1.8 Add to `tests/test_carver_sim.py`:
+  - the reference recursive resampler (moved from production into the test module as
+    the oracle), resample equivalence, frame-cap count and batched-FK parity tests;
+  - the per-pose reference gouge scan, batched-gouge equivalence and gouge-cancellation
+    tests;
+  - the short-stock golden digest test (passes now; guards every later step).
+- [ ] 1.9 Add heavy-tier tests: base_head and head_2 golden digests (pass now), and the
+  finishing per-phase peak ≤ 512 MiB test (fails now at about 3,313 MiB). Run the
+  touched files and confirm the expected failures and passes.
 
-- [ ] 2.1 Reduce or batch the identified allocation without changing the emitted
-  joints, rapid flags, stages or diagnostics.
-- [ ] 2.2 Add a heavy-tier regression test that asserts the finishing peak RSS
-  stays under the documented budget on the sculpted base_head `demo`.
+## 2. Tier 0: Chunked Inside Test and Runtime Dependency
 
-## 3. Verify
+- [ ] 2.1 Create `inside_test.py`:
+  - `contains(mesh, points)` with `ENGINE = "trimesh"`;
+  - chunking at `P = 2048`;
+  - process-local counters (calls, points, in-AABB points, candidate pairs, delegated
+    points, index builds) with read and reset helpers.
+- [ ] 2.2 Route `tool_model.body_penetrates` and `toolpath_sim._gouge_at_pose` through
+  `inside_test.contains`. Leave the sampling and sign convention untouched.
+- [ ] 2.3 Add `rtree>=1.1` to `requirements.txt`. Keep it in `requirements-dev.txt` for
+  the thickness test comment, or point that comment at the runtime requirement.
+- [ ] 2.4 Run `tests/test_tool_model.py`, `tests/test_carver_sim.py` and
+  `tests/test_inside_test.py` (trimesh-engine cases). The short-stock digest must still
+  match.
 
-- [ ] 3.1 Confirm the heavy tier passes (or fails with a clean `MemoryError`)
-  under `RUN_HEAVY_TESTS=1 SAFE_TEST_AS_KB=8388608`.
+## 3. Tier 1: Bucketed Parity Engine
+
+- [ ] 3.1 Implement the per-mesh bucket index:
+  - basis ⟂ trimesh's default direction;
+  - per-triangle projected bounding boxes;
+  - uniform grid sized for about 4 references per non-empty cell;
+  - CSR arrays;
+  - `WeakKeyDictionary` cache keyed on the content hash, with the fallback key from
+    architecture D4.
+- [ ] 3.2 Implement the narrow phase:
+  - AABB cull;
+  - cell lookup and CSR expansion;
+  - signed `t`, barycentric containment and per-ray location de-duplication;
+  - forward and backward parity;
+  - agree / one-freespace / broken classification.
+- [ ] 3.3 Implement degenerate-ray detection (`ε_b`, `ε_n`, `ε_t`, broken) and delegation
+  to chunked `mesh.contains`. Add trimesh MIT attribution if any lines are adapted.
+- [ ] 3.4 Switch `ENGINE = "bucketed"`. Run `tests/test_inside_test.py` (zero
+  mismatches), `tests/test_tool_model.py` and `tests/test_carver_sim.py` (the short-stock
+  digest must match).
+
+## 4. Level-Order Resampling
+
+- [ ] 4.1 Add `kinematics.forward_kinematics_batch` mirroring the scalar operation order.
+  Use the `np.vectorize(math.sin/cos)` fallback if task 1.5 found that NumPy trig
+  differs.
+- [ ] 4.2 Add a batched heated-corner computation that reproduces `tool_pose` and
+  `heated_corners` bit for bit, verified against the scalar path in a test.
+- [ ] 4.3 Rewrite `resample_path`:
+  - segment chunks of `S = 4096`;
+  - level-order bisection with path keys and the depth cap of 11;
+  - `_interpolate_joint`-identical midpoints;
+  - depth-first emission;
+  - exact-count `FrameCapExceededError`;
+  - per-chunk progress.
+- [ ] 4.4 Run `tests/test_carver_sim.py`: resample equivalence, frame cap, progress, and
+  the short-stock digest.
+
+## 5. Batched Gouge Prefilter
+
+- [ ] 5.1 Vectorise the 37-sample generation across a pose chunk (`G = 1024`). Use the
+  scalar `_pose_for_axis` for frames if bit-parity of the vectorised frame cannot be
+  shown.
+- [ ] 5.2 Run one `inside_test.contains` call per chunk on the shrunken samples, after
+  the existing AABB reject. Run exact `signed_distance` and `on_surface` per hit pose,
+  in order, with the same argument shapes as today.
+- [ ] 5.3 Feed the per-pose results into the unchanged run-grouping. Share the core with
+  `detect_gouges`, and keep progress and cancellation at chunk boundaries.
+- [ ] 5.4 Run `tests/test_carver_sim.py`: gouge equivalence, cancellation, the public
+  `detect_gouges` contract, and the short-stock digest.
+
+## 6. After Capture
+
+- [ ] 6.1 Capture **after** metrics with the tests.md commands: base_head ×3, head_2 ×1,
+  short_stock ×1, and the micro-benchmark with both engines. Commit
+  `metrics-after-*.json` and `bench-after.json`.
+- [ ] 6.2 Build the before/after comparison table (format in tests.md). Explain every
+  missed expectation (P1, B1, W5) with counter evidence. Record the measured phase
+  shares for the `_PHASE_WEIGHTS` follow-up in research.md "Raised but not acted on".
+
+## 7. Verification & Empirical Audit
+
+- [ ] 7.1 Run the default tier once with `scripts/safe-test.sh`. It must show
+  `peak_rss_mb <= 1536` and `wall_s <= 600`. Then run `scripts/safe-test.sh --node`.
+- [ ] 7.2 Run the heavy tier once:
+  `RUN_HEAVY_TESTS=1 SAFE_TEST_AS_KB=8388608 SAFE_TEST_MIN_AVAIL_MB=9216 SAFE_TEST_BUDGET_MB=8192 scripts/safe-test.sh`.
+  The base_head and head_2 digests must match, and the finishing peak must be
+  ≤ 512 MiB.
+- [ ] 7.3 Run the runtime-only install check (`requirements.txt` only, head_2 `demo`)
+  and the manual UI checks in tests.md.
+- [ ] 7.4 Populate `verification.md`:
+  - Requirement Adherence Audit Matrix (every `toolpath-performance` requirement and
+    scenario → evidence);
+  - the before/after metrics table;
+  - resolved assumptions (research.md updated);
+  - verbatim runner summary lines and execution logs.

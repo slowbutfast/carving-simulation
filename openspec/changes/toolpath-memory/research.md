@@ -1,0 +1,174 @@
+## Source material
+
+### 2026-11-21 — D7 phase probe (`test-memory-scoping`, archived)
+
+From `openspec/changes/archive/2026-11-23-test-memory-scoping/phase-probe.json`
+(sculpted `presets/base_head.stl`, sliders `{"nose": 1.0, "chin": 0.6, "brow": 0.4}`,
+preset `demo`, reference container cgroup v1, 12 GiB, 3 vCPU):
+
+| Phase | Wall (s) | RSS before (MiB) | RSS after (MiB) | Peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| `build_roughing` | 0.89 | 85.3 | 91.6 | 175.6 |
+| `build_finishing` | 184.49 | 91.6 | 272.8 | 3,313.1 |
+| `resample_path` | 31.49 | 266.0 | 266.0 | 3,313.1 |
+| `build_trajectory` | 1.21 | 266.0 | 266.0 | 3,313.1 |
+| `soft_limit_runs` | 0.07 | 266.0 | 266.0 | 3,313.1 |
+| `detect_gouges_detailed` | 28.15 | 266.0 | 294.4 | 3,313.1 |
+
+`frames: 85004`, `unreachable_percent: 16.93548387096774`, `gouge_events: 0`.
+
+The D7 decision in that change's `patch.md`, verbatim: "the multi-GB peak is a
+**transient allocation inside `build_finishing`** … No single O(N·M) array with an
+obviously safe O(M) replacement was found by inspection; the phi-candidate batches
+feed `tool_model.body_penetrates`, and any change there risks changing the pinned
+finishing output."
+
+### 2026-11-30 — Developer research prompt (pasted into the planning session)
+
+Summary recommendation, verbatim:
+
+> - Install: `pip install coal libigl` (both ship prebuilt binary wheels for
+>   Linux/macOS/Windows with minimal footprint).
+> - Keep: Your radial slicing, support-function CL solver, and custom kinematic planner.
+> - Expected Result: Runtime drops from ~246 s → ~1.5–3.0 s, and peak memory drops from
+>   3,313 MiB → ~350 MiB.
+
+Its three steps, verbatim headings: "Step A: Replace build_finishing Collision Checks
+with coal + Precomputed Grid", "Step B: Vectorize resample_path in NumPy (31.5 s →
+< 0.2 s)" (using `k = np.ceil(max_corner_disp / 1.0)` uniform subdivision), "Step C:
+Replace detect_gouges_detailed with Batched libigl (28.2 s → < 0.5 s)". Its diagnosis,
+verbatim: "trimesh.contains() without embreex falls back to pure-Python/NumPy
+Möller–Trumbore ray-triangle tests across ~3,000–5,250 sampled points per pose."
+
+### 2026-11-30 — Developer instruction
+
+"ff the openspec change, and then write in runtime metrics that you'll take before
+and after to evaluate the newly optimized toolpath generation."
+
+### Raised but not acted on
+
+| Item | Why not in this change |
+| :--- | :--- |
+| `coal` exact primitive-vs-mesh collision | Changes the collision semantics (exact cylinder/box instead of the ≤ 0.5 mm / ≤ 30° samples the `blade-tool-model` spec mandates), so the toolpath changes. It also misses tool bodies fully inside the wax (see Superseded claims). Revisit only for clearance margins. |
+| `libigl` batched signed distance | Not needed: the gouge scan's cost is the per-pose inside-test prefilter, and only penetrating poses need exact distance. |
+| `scipy.ndimage.distance_transform_edt` SDF grid | Approximate. Only useful as a conservative prefilter; deferred until Tier 1 metrics show it is needed. |
+| `embreex` | float32 rays can flip results near the surface, which breaks byte-identical output. |
+| `openvdb`, `pysdf` | Heavier or less robust than what this change needs; no advantage over the bucketed parity test. |
+| G-code output | Output format only; unrelated to generation performance. |
+| Recalibrating `_PHASE_WEIGHTS` (`toolpath-loading-bar` spec pins `finishing: 0.02 -> 0.77` etc.) | The weights will no longer match the optimised phase shares. This change records the new shares in its metrics; a follow-up change amends the spec. |
+| Python per-point overhead in `build_finishing` (`place()`, `validate_joints`, dict building) | Becomes the next ceiling once the inside test is cheap; profile after this change, then decide. |
+| Uniform `ceil(d / limit)` subdivision in `resample_path` | Changes the split tree and frame indices (see Superseded claims). |
+
+## Glossary
+
+| Term | Means | Does NOT mean |
+| :--- | :--- | :--- |
+| inside test | The boolean "is this point inside the target mesh" query, currently `mesh.contains(points)` | A signed distance; a collision test against an exact primitive |
+| trimesh fallback ray path | `trimesh.ray.ray_triangle.RayMeshIntersector`, used when `embreex` is absent; rtree broad phase + vectorised narrow phase | Embree; a pure-Python Möller–Trumbore loop |
+| candidate pair | One (ray, triangle) pair that survives the broad phase and is tested by the narrow phase | A confirmed hit |
+| bucketed parity test | The new inside test: triangles projected onto the plane perpendicular to the ray direction and binned into a 2D grid; each ray tests only its cell's triangles | An approximate or grid-sampled SDF |
+| degenerate ray | A ray whose candidate hit lies within ε of a triangle edge/vertex, is near-parallel to a triangle plane, or starts within ε of the surface | A ray that misses the mesh |
+| byte-identical | The canonical serialisation of the `ToolpathResult` (frames, diagnostics, `unreachable_percent`, `collision_log`) has the same SHA-256 before and after | "Numerically close"; same frame count only |
+| golden digest | That SHA-256 plus summary counts, captured before any production change | A full committed dump of every frame |
+| split tree | The binary tree of midpoints `_subdivide_segment` produces for one input segment | Uniform `k`-way subdivision |
+| per-phase peak RSS | The resident-set high-water mark reached *within* one phase (VmHWM reset at phase start) | `ru_maxrss`, which is a lifetime maximum and carries the finishing spike into every later phase |
+| chunk | A bounded slice of points/poses/segments processed per vectorised call | A thread or a worker process |
+| Tier 0 / Tier 1 | Tier 0: chunking, `rtree` runtime dependency, vectorised bisection. Tier 1: bucketed parity test + batched gouge prefilter | Tier 2 (coal exact collision), which is out of scope |
+
+## External research
+
+| Source | What it establishes | Licence | Accessed |
+| :--- | :--- | :--- | :--- |
+| trimesh 5.2.1 source, `trimesh/ray/ray_util.py` `contains_points` | Two rays per point (`default_direction = [0.4395064455, 0.617598629942, 0.652231566745]` and its negative), `multiple_hits=True`, parity by `np.bincount`, "broken" rays retried with an **unseeded** random direction | MIT | 2026-11-30 |
+| trimesh 5.2.1 source, `trimesh/ray/ray_triangle.py` `ray_triangle_candidates`, `ray_triangle_id` | Broad phase builds one axis-aligned box per ray across the mesh bounds and runs `list(tree.intersection(bounds))` in a Python `for` loop per ray; narrow phase materialises `triangles[ray_candidates]` as `(c, 3, 3)` float64 plus normals/barycentrics | MIT | 2026-11-30 |
+| https://pypi.org/project/coal/ , https://pypi.org/project/libcoal/ , https://pypi.org/project/cmeel/ | coal recommends conda-forge; PyPI packaging goes through cmeel (pulls cmeel Boost/Eigen). Install size not found | BSD-2 (coal) | 2026-11-30 |
+| https://pypi.org/project/libigl/ , https://github.com/libigl/libigl-python-bindings | 2.6.x uses nanobind; project docs say the Python docs are "perennially out of date"; issue reports of fast winding number segfaults on some meshes | MPL-2.0 | 2026-11-30 |
+| https://pypi.org/project/embreex/ | 4.4.0.post1 ships cp311 manylinux x86_64 wheels | BSD-2 | 2026-11-30 |
+| Failed lookup: coal wheel installed size | Not found in search results; would need `pip download coal --no-deps` | — | 2026-11-30 |
+
+## Candidate tech
+
+| Option | Decision | Reason | Date |
+| :--- | :--- | :--- | :--- |
+| NumPy bucketed parity test (in-repo module) | **Adopted** | Exact broad phase (see Patterns adopted); no new dependency; can reproduce trimesh's booleans | 2026-11-30 |
+| Chunking `mesh.contains` calls | **Adopted** (Tier 0, kept as safety net) | Peak memory scales with points per call; each point's answer is independent of batch composition | 2026-11-30 |
+| `rtree` in `requirements.txt` | **Adopted** | Runtime path needs it; currently dev-only | 2026-11-30 |
+| coal | Rejected for this change | Semantics change; misses fully buried bodies; heavier install | 2026-11-30 |
+| libigl | Rejected | Not needed for a prefilter; maturity concerns | 2026-11-30 |
+| embreex | Rejected | float32 near-surface flips break byte-identical | 2026-11-30 |
+| scipy EDT grid | Deferred | Approximate; only as conservative prefilter if needed | 2026-11-30 |
+| openvdb, pysdf | Rejected | No advantage for static-mesh inside queries | 2026-11-30 |
+
+## Patterns adopted
+
+- **Projection bucketing for ray parity** (standard ray-casting acceleration; no code
+  copied): a ray with direction `d` crosses a triangle iff the ray origin's projection
+  onto the plane ⟂ `d` lies inside the triangle's projection and the hit parameter is on
+  the correct side. Binning projected triangle bounding boxes into a 2D grid is therefore
+  an exact broad phase. Lands in a new `inside_test.py`.
+- **Forward and backward rays share one lookup**: both lie on one line, so one cell
+  lookup serves both; hits split by the sign of the ray parameter.
+- **trimesh narrow-phase semantics** (MIT, attribution required if lines are vendored):
+  plane intersection, barycentric containment, per-ray unique-location de-duplication
+  and the agree / one-freespace / broken classification from `contains_points`.
+  Degenerate rays are delegated to `mesh.contains` itself so trimesh remains the
+  authority wherever its own result is fragile.
+- **Level-order bisection**: the existing recursive midpoint bisection evaluated one
+  tree level at a time over arrays, then emitted in depth-first order. Lands in
+  `toolpath_sim.resample_path` with a batched FK in `kinematics.py`.
+- **Per-phase VmHWM reset**: writing `5` to `/proc/self/clear_refs` resets the
+  process's peak RSS (Linux ≥ 4.0), read back from `VmHWM` in `/proc/self/status`.
+
+## Verified facts
+
+| Claim | Value | How verified | Date | Volatility |
+| :--- | :--- | :--- | :--- | :--- |
+| Baseline `demo` on sculpted base_head | 246 s total; finishing 184.49 s / 3,313.1 MiB peak; resample 31.49 s; gouges 28.15 s; 85,004 frames | Read archived `phase-probe.json` | 2026-11-30 | decays (container-dependent) |
+| Finishing's spike is transient | RSS 91.6 → 272.8 MiB across the phase, peak 3,313.1 | Same file | 2026-11-30 | stable |
+| Runtime inside-test call sites | `tool_model.body_penetrates` (`tool_model.py:264`) and `_gouge_at_pose` (`toolpath_sim.py:1230`); exact distance at `toolpath_sim.py:1232`, `:1237` | `grep` over non-test `.py` | 2026-11-30 | decays |
+| `build_finishing` calls the inside test once per phi-candidate batch per slice, plus `exit_moves` → `_body_clear` per run (twice per candidate exit) | — | Read `toolpath_sim.py:1724-1839`, `:2091-2122` | 2026-11-30 | decays |
+| `resample_path` never calls the inside test; each `max_engaged_displacement` runs 2 scalar FKs + 2 `tool_pose` + 2 `heated_corners`; midpoints are recomputed by both child calls | — | Read `toolpath_sim.py:489-608` | 2026-11-30 | decays |
+| `_subdivide_segment` midpoint rule | `first + 0.5 * (second - first)` per joint, depth cap 11 | Read `toolpath_sim.py:529-552` | 2026-11-30 | stable |
+| Gouge sampling | stride 4 finishing / 50 links; 37 samples per pose; shrunken-sample inside test before any signed distance | Read `toolpath_sim.py:132-139`, `:1110-1238` | 2026-11-30 | stable |
+| `rtree` is dev-only | listed only in `requirements-dev.txt` | Read requirements files | 2026-11-30 | decays |
+| trimesh fallback needs rtree | `ray_triangle_id` uses `tree`; `RayMeshIntersector` passes `mesh.triangles_tree` | Read trimesh 5.2.1 source | 2026-11-30 | decays with trimesh |
+| trimesh broad phase is per-ray Python | `for i, bounds in enumerate(bounding): cand = list(tree.intersection(bounds))` | Read trimesh 5.2.1 `ray_triangle.py:303-338` | 2026-11-30 | decays with trimesh |
+| trimesh "broken" retry is unseeded | `util.random_generator().random(3)` | Read trimesh 5.2.1 `ray_util.py:105-114` | 2026-11-30 | decays with trimesh |
+| No `embreex`, `coal`, `igl`, `pysdf` installed on this machine | none found | Filesystem search of all `site-packages` | 2026-11-30 | decays |
+| Phase weights are spec-pinned | `finishing 0.02 -> 0.77`, `resample 0.77 -> 0.90` | Read `openspec/specs/toolpath-loading-bar/spec.md` | 2026-11-30 | stable until amended |
+| `_phase_probe.py` default output path is stale | defaults to `openspec/changes/test-memory-scoping/`, which is now archived | Read `tests/_phase_probe.py` | 2026-11-30 | stable |
+| `_phase_probe.py` peak column is lifetime `ru_maxrss` | every phase after finishing reports 3,313.1 | Read probe + JSON | 2026-11-30 | stable |
+| Default runner budget | `SAFE_TEST_BUDGET_MB=1536`, `SAFE_TEST_AS_KB=4194304` | Read `scripts/safe-test.sh` | 2026-11-30 | decays |
+| Short-stock fixture `demo` | 36,415 frames, 26.4 s, 159 MiB peak | Archived `patch.md` §2.3 | 2026-11-30 | decays |
+
+## Unverified assumptions
+
+| Assumption | Cost to check |
+| :--- | :--- |
+| The 3.3 GiB spike is the trimesh narrow-phase candidate arrays (≈ rays × candidates × a few hundred bytes) | One line-level memory profile of `build_finishing` (task 1.4); minutes plus one ~4 min generation |
+| Sculpted base_head has ~5,120 triangles | `(256084 - 84) / 50` assumes binary STL of the *unsculpted* preset; sculpting preserves topology. Confirm with `len(mesh.faces)` in the probe |
+| The project environment's trimesh is 5.x with the same `contains_points` | `python -c "import trimesh; print(trimesh.__version__)"` in the project env |
+| `/proc/self/clear_refs` accepts `5` in this container | One write in the probe; fallback is a 10 ms RSS-sampling thread |
+| NumPy `sin`/`cos` equal `math.sin`/`math.cos` bit-for-bit on this CPU | Compare over the resample input angles; fallback is `np.vectorize(math.sin)` |
+| `hash(mesh)` is cheap and changes when vertices/faces change | Read trimesh `Trimesh.__hash__` in the project's version |
+| Degenerate-ray delegation keeps the booleans identical to trimesh | The agreement corpus test (tests.md) |
+| Average cell occupancy stays ≤ ~20 triangles on the head meshes | Index statistics in the micro-benchmark |
+
+## Superseded claims
+
+| Belief | Why wrong | Replaced by |
+| :--- | :--- | :--- |
+| "trimesh.contains() without embreex falls back to pure-Python/NumPy Möller–Trumbore" (research prompt) | The narrow phase is vectorised; the cost is the per-ray Python rtree broad phase whose ray AABBs admit most triangles | trimesh fallback ray path, as defined in the Glossary |
+| "No single O(N·M) array … was found by inspection" (D7) | The O(rays × candidate triangles) arrays live inside trimesh, not in project code | Unverified assumption 1, profiled in task 1.4 |
+| coal "exact" collision can replace the samples (research prompt) | coal tests primitives against a triangle soup, so a body fully inside the solid reports no collision; `_head_points` samples the cross-section centre for exactly that case | Out of scope (Tier 2) |
+| Uniform `k = ceil(d / limit)` subdivision is an equivalent vectorisation (research prompt) | Different split points and frame counts; gouge strides index frames | Level-order bisection |
+| 246 s → 1.5–3 s (research prompt) | Python per-point work in `build_finishing` remains after the inside test is fixed | No wall-time promise; measured before/after |
+| coal/libigl ship "with minimal footprint" (research prompt) | coal on PyPI is cmeel-packaged with Boost/Eigen; upstream recommends conda-forge | Candidate tech table |
+
+## Links out
+
+- `openspec/changes/archive/2026-11-23-test-memory-scoping/patch.md` and `phase-probe.json` (baseline evidence)
+- `openspec/specs/blade-tool-model/spec.md` (body sampling contract)
+- `openspec/specs/test-resource-budget/spec.md` (runner, frame cap)
+- `openspec/specs/toolpath-loading-bar/spec.md` (pinned phase weights)
+- `AGENTS.md` (test policy)
