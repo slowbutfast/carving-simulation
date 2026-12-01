@@ -139,24 +139,30 @@ No production code changes in this group. Every run goes through `scripts/safe-t
 
 ## 6. After Capture
 
-- [ ] 6.1 Capture **after** metrics with the tests.md commands: base_head ×3, head_2 ×1,
+- [x] 6.1 Capture **after** metrics with the tests.md commands: base_head ×3, head_2 ×1,
+  - Done: base_head x3 clean, one counter run, head_2, short-stock and the `ENGINE=trimesh` rollback run (`metrics-after-*.json`); every run asserted its golden digest. `bench-after.json` covers both engines.
   short_stock ×1, and the micro-benchmark with both engines. Commit
   `metrics-after-*.json` and `bench-after.json`.
-- [ ] 6.2 Build the before/after comparison table (format in tests.md). Explain every
+- [x] 6.2 Build the before/after comparison table (format in tests.md). Explain every
+  - Done: `scripts/compare_metrics.py` builds the tables from the committed JSON (embedded in verification.md). Every expectation was met (finishing 55x, resample 77x, gouges 16x; budgets passed). Measured phase shares are recorded for the `_PHASE_WEIGHTS` follow-up.
   missed expectation (P1, B1, W5) with counter evidence. Record the measured phase
   shares for the `_PHASE_WEIGHTS` follow-up in research.md "Raised but not acted on".
 
 ## 7. Verification & Empirical Audit
 
-- [ ] 7.1 Run the default tier once with `scripts/safe-test.sh`. It must show
+- [x] 7.1 Run the default tier once with `scripts/safe-test.sh`. It must show
+  - Done: default tier 238 OK (24 skipped), `peak_rss_mb=469`, `wall_s=217`; Node 43 pass / 1 skipped.
   `peak_rss_mb <= 1536` and `wall_s <= 600`. Then run `scripts/safe-test.sh --node`.
-- [ ] 7.2 Run the heavy tier once:
+- [x] 7.2 Run the heavy tier once:
+  - Done with a deviation: the prescribed 8 GiB command is refused by the runner on this container (9,216 MiB floor, 8,185 available); run with a 6 GiB cap and the default 1,536 MiB budget: 230 OK (6 skipped), `peak_rss_mb=486`, `wall_s=263`. One latent test defect (a default-tier meta-test that cannot pass under the heavy flag) was fixed to get there; see verification.md.
   `RUN_HEAVY_TESTS=1 SAFE_TEST_AS_KB=8388608 SAFE_TEST_MIN_AVAIL_MB=9216 SAFE_TEST_BUDGET_MB=8192 scripts/safe-test.sh`.
   The base_head and head_2 digests must match, and the finishing peak must be
   ≤ 512 MiB.
-- [ ] 7.3 Run the runtime-only install check (`requirements.txt` only, head_2 `demo`)
+- [x] 7.3 Run the runtime-only install check (`requirements.txt` only, head_2 `demo`)
+  - Done: fresh venv from `requirements.txt` generates head_2 `demo` (negative control reproduces the `rtree` ImportError); end-to-end over the real server (12 s, monotonic progress, cancel in 0.53 s). The browser UI check was not possible here.
   and the manual UI checks in tests.md.
-- [ ] 7.4 Populate `verification.md`:
+- [x] 7.4 Populate `verification.md`:
+  - Done: `verification.md` (audit matrix, resolved assumptions, naming audit, hypotheses that proved wrong, deferrals, verbatim logs, tables, 60-second re-verification).
   - Requirement Adherence Audit Matrix (every `toolpath-performance` requirement and
     scenario → evidence);
   - the before/after metrics table;

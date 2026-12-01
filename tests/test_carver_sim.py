@@ -1083,6 +1083,12 @@ class TestTiers(unittest.TestCase):
                 [(Probe("test_probe"), "heavy test: set RUN_HEAVY_TESTS=1")],
             )
 
+    @unittest.skipIf(
+        os.environ.get("RUN_HEAVY_TESTS") == "1",
+        "checks the default tier: with RUN_HEAVY_TESTS=1 the @heavy methods of these "
+        "classes (e.g. TestSimulationAPI.test_demo_post_end_to_end_generates_the_real_"
+        "target) legitimately generate on head_2",
+    )
     def test_default_tier_sample_never_generates_on_a_real_target(self):
         # Run the actual default-tier classes, not a synthetic self-call.
         signatures = _real_target_signatures()
