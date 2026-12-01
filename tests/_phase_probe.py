@@ -14,6 +14,8 @@ Environment:
 ``PROBE_RUN``       run index, appended to the default output name (default ``1``)
 ``PROBE_COUNTERS``  ``1`` installs the workload-counter shim (wall times of such a run
                     are *not* comparable; take timings from a clean run)
+``PROBE_ENGINE``    ``trimesh`` | ``bucketed``: force ``inside_test.ENGINE`` (the rollback
+                    capture; the default is the module's own setting)
 ``PHASE_PROBE_OUT`` output JSON (default ``openspec/changes/toolpath-memory/
                     metrics-<label>-<target>-<run>.json``)
 
@@ -280,6 +282,11 @@ class PhaseProbe(unittest.TestCase):
         )
 
         mesh, config, description = build_target(target)
+        forced_engine = os.environ.get("PROBE_ENGINE")
+        if forced_engine:
+            import inside_test
+
+            inside_test.ENGINE = forced_engine  # process-local; the rollback capture
         meter = PeakMeter()
         recorder = PhaseRecorder(meter)
         env = environment(mesh, meter)
