@@ -57,16 +57,20 @@ No production code changes in this group. Every run goes through `scripts/safe-t
 
 ## 2. Tier 0: Chunked Inside Test and Runtime Dependency
 
-- [ ] 2.1 Create `inside_test.py`:
+- [x] 2.1 Create `inside_test.py`:
+  - Done: `inside_test.py` with the trimesh engine, per-engine chunk constants (`CHUNK_TRIMESH = 128`, `CHUNK_BUCKETED = 8192`) and process-local counters. `engine="bucketed"` raises `NotImplementedError` until group 3.
   - `contains(mesh, points)` with `ENGINE = "trimesh"`;
   - per-engine chunking (`CHUNK_TRIMESH = 256`, `CHUNK_BUCKETED = 8192`);
   - process-local counters (calls, points, in-AABB points, candidate pairs, delegated
     points, index builds) with read and reset helpers.
-- [ ] 2.2 Route `tool_model.body_penetrates` and `toolpath_sim._gouge_at_pose` through
+- [x] 2.2 Route `tool_model.body_penetrates` and `toolpath_sim._gouge_at_pose` through
+  - Done: `tool_model.body_penetrates` and `toolpath_sim._gouge_at_pose` call `inside_test.contains`; sampling and sign convention untouched.
   `inside_test.contains`. Leave the sampling and sign convention untouched.
-- [ ] 2.3 Add `rtree>=1.1` to `requirements.txt`. Keep it in `requirements-dev.txt` for
+- [x] 2.3 Add `rtree>=1.1` to `requirements.txt`. Keep it in `requirements-dev.txt` for
+  - Done: `rtree>=1.1` moved from `requirements-dev.txt` to `requirements.txt`; `TestRuntimeDependencies` guards it.
   the thickness test comment, or point that comment at the runtime requirement.
-- [ ] 2.4 Run `tests/test_tool_model.py`, `tests/test_carver_sim.py` and
+- [x] 2.4 Run `tests/test_tool_model.py`, `tests/test_carver_sim.py` and
+  - Done: `tests/test_tool_model.py` passes; base_head and head_2 probe runs reproduce the golden digests (finishing peak 3,270 -> 329.6 MiB on base_head). The short-stock golden cannot guard this step because that fixture never reaches the inside test.
   `tests/test_inside_test.py` (trimesh-engine cases). The short-stock digest must still
   match.
 

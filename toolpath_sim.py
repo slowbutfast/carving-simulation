@@ -34,6 +34,7 @@ import numpy as np
 import trimesh
 from trimesh import intersections as trimesh_intersections
 
+import inside_test
 import kinematics
 import tool_model
 from kinematics import Diagnostic, DiagnosticCollector
@@ -1227,7 +1228,7 @@ def _gouge_at_pose(
     offsets = samples - centre
     lengths = np.linalg.norm(offsets, axis=1)
     shrunken = samples - 0.1 * offsets / np.where(lengths == 0.0, 1.0, lengths)[:, None]
-    if not bool(np.asarray(mesh.contains(shrunken), dtype=bool).any()):
+    if not bool(inside_test.contains(mesh, shrunken).any()):
         return None
     signed = np.asarray(mesh.nearest.signed_distance(samples), dtype=np.float64)
     index = int(np.argmax(signed))

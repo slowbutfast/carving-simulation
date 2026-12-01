@@ -26,6 +26,8 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+import inside_test
+
 
 @dataclass(frozen=True)
 class ToolPose:
@@ -224,8 +226,9 @@ def body_penetrates(
     Bodies: the shaft cylinder, the cartridge body cylinder, and the explicit
     tilt-head box recorded in ``machine_geometry.json``. Axial stations are
     measured from the reference point along ``-u``, sampled at <= 0.5 mm and 12
-    points (30 degrees) around each ring. ``mesh.contains`` is the authority and
-    it is positive inside, matching trimesh's signed-distance convention.
+    points (30 degrees) around each ring. ``inside_test.contains`` is the authority
+    (it returns exactly ``mesh.contains``) and it is positive inside, matching
+    trimesh's signed-distance convention.
     """
 
     if len(poses) == 0:
@@ -260,9 +263,8 @@ def body_penetrates(
     relevant = np.all(all_points >= low, axis=1) & np.all(all_points <= high, axis=1)
     inside = np.zeros(len(all_points), dtype=bool)
     if relevant.any():
-        inside[relevant] = np.asarray(
-            mesh.contains(all_points[relevant]), dtype=bool
-        )
+        # One memory-bounded entry point for every inside test (inside_test.py).
+        inside[relevant] = inside_test.contains(mesh, all_points[relevant])
     result = np.zeros(len(poses), dtype=bool)
     cursor = 0
     for block, owner in zip(points, owners):

@@ -352,6 +352,17 @@ class PhaseProbe(unittest.TestCase):
             "runner's peak_rss_mb is unreliable after per-phase resets)"
         )
 
+        # Every non-baseline capture is also a regression check against the
+        # committed golden, which was taken on the unmodified code.
+        golden_path = ROOT / "tests" / "fixtures" / f"golden_{target}.json"
+        if label != "before" and golden_path.exists():
+            golden = json.loads(golden_path.read_text(encoding="utf-8"))
+            problems = _golden.compare(digest, golden)
+            print("golden: " + ("IDENTICAL to the pre-change output" if not problems else "MISMATCH"))
+            for problem in problems:
+                print("  " + problem)
+            self.assertEqual(problems, [], "toolpath differs from the golden digest")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -101,9 +101,10 @@ that use `mesh.contains` as an oracle); a wrapper class (changes every signature
 ### D2. Chunking as the outermost layer (Tier 0)
 
 Points are processed in chunks of at most `P` (module constants, per engine). The
-trimesh engine uses `CHUNK_TRIMESH = 256`: measured workload is ≈ 880 candidate pairs
-per point (research.md), so a chunk of 256 points is ≈ 225 k pairs ≈ 110 MiB, whereas the
-8,756-point call seen in finishing is 3.2 GiB. The bucketed engine (≈ 3–10 pairs per
+trimesh engine uses `CHUNK_TRIMESH = 128`: measured workload is ≈ 880 candidate pairs
+per point at 417 B per pair, whereas the 8,756-point call seen in finishing is ≈ 3 GiB.
+Measured on base_head `demo`: 256 points gave a 525.4 MiB finishing peak (just over the
+512 MiB budget), 128 points gave 329.6 MiB, both with an identical digest. The bucketed engine (≈ 3–10 pairs per
 point) uses `CHUNK_BUCKETED = 8192`. Each point's trimesh
 answer depends only on its own two rays. The one exception is the "broken" retry, which
 draws an unseeded random direction for the whole set of broken rays; chunking changes

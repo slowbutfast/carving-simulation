@@ -228,6 +228,28 @@ class TestMemoryPerCall(unittest.TestCase):
         self.assertLessEqual(max(seen), inside_test.CHUNK_TRIMESH)
 
 
+class TestRuntimeDependencies(unittest.TestCase):
+    """The runtime install must cover trimesh's ray fallback (needs ``rtree``)."""
+
+    @staticmethod
+    def _declared(path: Path) -> set[str]:
+        names = set()
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.split("#", 1)[0].strip()
+            if line:
+                names.add(line.split(">")[0].split("=")[0].split("<")[0].strip().lower())
+        return names
+
+    def test_requirements_txt_declares_rtree(self):
+        runtime = self._declared(ROOT / "requirements.txt")
+        self.assertIn("rtree", runtime)
+        self.assertIn("trimesh", runtime)
+
+    def test_rtree_is_importable_and_builds_the_triangle_tree(self):
+        mesh = trimesh.creation.icosphere(subdivisions=2, radius=10.0)
+        self.assertGreater(mesh.triangles_tree.count(mesh.triangles_tree.bounds), 0)
+
+
 class TestBodyPenetratesGoesThroughTheEntryPoint(ReleasesClassFixtures, unittest.TestCase):
     _class_fixtures = ("mesh", "config")
 
