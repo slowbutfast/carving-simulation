@@ -320,6 +320,75 @@ def heated_corners(
     return np.asarray(points)
 
 
+def _row_norms(vectors: np.ndarray) -> np.ndarray:
+    """``np.linalg.norm(row)`` for every row, bit for bit.
+
+    ``np.linalg.norm`` of one vector runs a BLAS dot, which rounds differently from
+    ``sqrt(x0*x0 + x1*x1 + x2*x2)`` in about 10 % of rows (by 1 ulp), and so does every
+    vectorised formulation (``axis=1``, ``einsum``, ``add.reduce``): only the per-row dot
+    reproduces it. The scalar tool frame normalises with it, so the batched frame must
+    too for the resampler's split decisions to be provably identical. ~1 us per row.
+    """
+
+    return np.sqrt(
+        np.fromiter((np.dot(row, row) for row in vectors), dtype=np.float64, count=len(vectors))
+    )
+
+
+def tool_pose_batch(
+    thetas: np.ndarray | Sequence[float],
+    phis: np.ndarray | Sequence[float],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(a_n, a_w, u)`` arrays of shape ``(n, 3)``: :func:`tool_pose` for many poses.
+
+    Mirrors :func:`tool_pose` operation for operation, so each row equals the scalar
+    frame bit for bit (pinned by ``TestBatchedKinematics``).
+    """
+
+    theta = np.asarray(thetas, dtype=np.float64).reshape(-1)
+    phi = np.asarray(phis, dtype=np.float64).reshape(-1)
+    cos_t, sin_t = np.cos(theta), np.sin(theta)
+    cos_p, sin_p = np.cos(phi), np.sin(phi)
+    zeros = np.zeros_like(theta)
+    e_r = np.stack((cos_t, sin_t, zeros), axis=1)
+    e_theta = np.stack((-sin_t, cos_t, zeros), axis=1)
+    ez = np.array([0.0, 0.0, 1.0])
+    u = (-sin_p)[:, None] * e_r - cos_p[:, None] * ez
+    a_w = e_theta
+    a_n = np.cross(a_w, u)
+    return (
+        a_n / _row_norms(a_n)[:, None],
+        a_w,
+        u / _row_norms(u)[:, None],
+    )
+
+
+def heated_corners_batch(
+    tips: np.ndarray | Sequence[Sequence[float]],
+    thetas: np.ndarray | Sequence[float],
+    phis: np.ndarray | Sequence[float],
+    config: Mapping[str, Any] | None = None,
+) -> np.ndarray:
+    """:func:`heated_corners` of :func:`tool_pose` for many poses: ``(n, 8, 3)``.
+
+    Corner order and the ``((tip + n a_n) + w a_w) - s u`` evaluation order match the
+    scalar function, so every corner is bit-identical to it.
+    """
+
+    thickness, width, length, _ = _heated_params(config)
+    tip = np.asarray(tips, dtype=np.float64).reshape(-1, 3)
+    a_n, a_w, u = tool_pose_batch(thetas, phis)
+    n_vals = np.array([n for n in (-0.5 * thickness, 0.5 * thickness) for _w in (0, 1) for _s in (0, 1)])
+    w_vals = np.array([w for _n in (0, 1) for w in (-0.5 * width, 0.5 * width) for _s in (0, 1)])
+    s_vals = np.array([s for _n in (0, 1) for _w in (0, 1) for s in (0.0, length)])
+    return (
+        tip[:, None, :]
+        + n_vals[None, :, None] * a_n[:, None, :]
+        + w_vals[None, :, None] * a_w[:, None, :]
+        - s_vals[None, :, None] * u[:, None, :]
+    )
+
+
 def radial_support_extent(phi: float, config: Mapping[str, Any] | None = None) -> float:
     """Maximum radial reach of the heated region at a wrist pitch.
 

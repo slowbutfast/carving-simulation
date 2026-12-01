@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+import numpy as np
+
 MM = 1.0
 DEG2RAD = math.pi / 180.0
 RAD2DEG = 180.0 / math.pi
@@ -387,6 +389,64 @@ def forward_kinematics(
     axis = (-sin_p * cos_t, -sin_p * sin_t, -cos_p)
     return ForwardKinematics(
         theta_s=theta_s,
+        r_s=r_s,
+        z_s=z_s,
+        tip_xyz_wax=tip,
+        tool_axis_wax=axis,
+    )
+
+
+@dataclass(frozen=True)
+class ForwardKinematicsBatch:
+    """:class:`ForwardKinematics` for ``n`` joint sets, as arrays."""
+
+    theta_s: np.ndarray  # (n,)
+    r_s: np.ndarray  # (n,)
+    z_s: np.ndarray  # (n,)
+    tip_xyz_wax: np.ndarray  # (n, 3)
+    tool_axis_wax: np.ndarray  # (n, 3)
+
+
+def forward_kinematics_batch(
+    r: Any,
+    theta: Any,
+    h: Any,
+    phi: Any,
+    config: Mapping[str, Any],
+) -> ForwardKinematicsBatch:
+    """Vectorised :func:`forward_kinematics`, bit-identical to it row by row.
+
+    Every expression keeps the scalar function's operation order (``(r - x) - p *
+    sin(phi)``, ``(h - p * cos(phi)) - h2``, ``(-sin_p) * cos_t`` ...), and NumPy's
+    ``sin``/``cos`` match ``math.sin``/``math.cos`` on this build (pinned by
+    ``TestBatchedKinematics``), so the split decisions of the resampler cannot
+    differ from the scalar path. Non-finite input raises the same ``ValueError``.
+    """
+
+    arrays = []
+    for name, value in (("r", r), ("theta", theta), ("h", h), ("phi", phi)):
+        array = np.asarray(value, dtype=np.float64).reshape(-1)
+        bad = ~np.isfinite(array)
+        if bad.any():
+            _finite(float(array[np.flatnonzero(bad)[0]]), name)  # raises ValueError
+        arrays.append(array)
+    r_a, theta_a, h_a, phi_a = arrays
+
+    x = float(config["arm_radial_offset_mm"])
+    h2 = float(config["arm_to_pivot_z_mm"])
+    p = float(config["pivot_to_tip_mm"])
+
+    sin_p = np.sin(phi_a)
+    cos_p = np.cos(phi_a)
+    r_s = r_a - x - p * sin_p
+    z_s = h_a - p * cos_p - h2
+    cos_t = np.cos(theta_a)
+    sin_t = np.sin(theta_a)
+
+    tip = np.stack((r_s * cos_t, r_s * sin_t, z_s), axis=1)
+    axis = np.stack((-sin_p * cos_t, -sin_p * sin_t, -cos_p), axis=1)
+    return ForwardKinematicsBatch(
+        theta_s=theta_a.copy(),
         r_s=r_s,
         z_s=z_s,
         tip_xyz_wax=tip,

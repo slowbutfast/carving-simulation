@@ -101,19 +101,23 @@ No production code changes in this group. Every run goes through `scripts/safe-t
 
 ## 4. Level-Order Resampling
 
-- [ ] 4.1 Add `kinematics.forward_kinematics_batch` mirroring the scalar operation order.
+- [x] 4.1 Add `kinematics.forward_kinematics_batch` mirroring the scalar operation order.
+  - Done: `kinematics.forward_kinematics_batch`, bit-identical to the scalar FK over 4,000 random cases. NumPy `sin`/`cos` match `math.sin`/`math.cos` here, so no `np.vectorize` fallback was needed (a guard test pins the premise).
   Use the `np.vectorize(math.sin/cos)` fallback if task 1.5 found that NumPy trig
   differs.
-- [ ] 4.2 Add a batched heated-corner computation that reproduces `tool_pose` and
+- [x] 4.2 Add a batched heated-corner computation that reproduces `tool_pose` and
+  - Done: `tool_model.tool_pose_batch` and `heated_corners_batch`. The two normalisations use a per-row `np.dot` because every vectorised norm differs from `np.linalg.norm(row)` in ≈ 10 % of rows (research.md).
   `heated_corners` bit for bit, verified against the scalar path in a test.
-- [ ] 4.3 Rewrite `resample_path`:
+- [x] 4.3 Rewrite `resample_path`:
+  - Done: `toolpath_sim.resample_path` rewritten (passes of `RESAMPLE_CHUNK_SEGMENTS = 512`, path keys for depth-first order, shared endpoint corners, frontier guard `RESAMPLE_MAX_FRONTIER`, `RESAMPLE_STATS` counters); `_subdivide_segment` and `_interpolate_joint` removed from production and kept as the oracle in `tests/_reference.py`.
   - segment chunks of `S = 4096`;
   - level-order bisection with path keys and the depth cap of 11;
   - `_interpolate_joint`-identical midpoints;
   - depth-first emission;
   - exact-count `FrameCapExceededError`;
   - per-chunk progress.
-- [ ] 4.4 Run `tests/test_carver_sim.py`: resample equivalence, frame cap, progress, and
+- [x] 4.4 Run `tests/test_carver_sim.py`: resample equivalence, frame cap, progress, and
+  - Done: `TestResampleEquivalence` (8 tests, including pass-size and frontier-guard cases) and `TestBatchedKinematics` pass; base_head digest identical, resample 28.1 -> 0.38 s.
   the short-stock digest.
 
 ## 5. Batched Gouge Prefilter

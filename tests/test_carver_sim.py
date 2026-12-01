@@ -2778,6 +2778,28 @@ class TestResampleEquivalence(ReleasesClassFixtures, unittest.TestCase):
                     _reference.reference_resample_path(joints, flags, names, self.config),
                 )
 
+    def test_the_pass_size_never_changes_the_output(self):
+        joints, rapid, stages = self.joints[:600], self.rapid[:600], self.stages[:600]
+        want = _reference.reference_resample_path(joints, rapid, stages, self.config)
+        for chunk in (1, 7, 100, 10_000):
+            with self.subTest(chunk_segments=chunk), unittest.mock.patch.object(
+                toolpath_sim, "RESAMPLE_CHUNK_SEGMENTS", chunk
+            ):
+                self.assertEqual(
+                    toolpath_sim.resample_path(joints, rapid, stages, self.config), want
+                )
+
+    def test_the_frontier_guard_halves_a_pass_without_changing_the_output(self):
+        # A tiny frontier forces every multi-segment pass to split until it fits.
+        joints, rapid, stages = self.joints[:600], self.rapid[:600], self.stages[:600]
+        want = _reference.reference_resample_path(joints, rapid, stages, self.config)
+        with unittest.mock.patch.object(
+            toolpath_sim, "RESAMPLE_MAX_FRONTIER", 64
+        ), unittest.mock.patch.object(toolpath_sim, "RESAMPLE_CHUNK_SEGMENTS", 10_000):
+            self.assertEqual(
+                toolpath_sim.resample_path(joints, rapid, stages, self.config), want
+            )
+
     def test_frame_cap_error_carries_the_reference_count(self):
         joints = self.joints[:1500]
         rapid, stages = self.rapid[:1500], self.stages[:1500]
