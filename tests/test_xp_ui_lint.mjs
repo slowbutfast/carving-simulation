@@ -284,35 +284,9 @@ test('DESIGN.md has YAML front matter and the ordered design sections', () => {
 // A rename that misses one use ships a ReferenceError: `202c0fb` renamed
 // `sliderIds` to `SLIDER_IDS` but left `applySlidersEnabled` on the old name, so
 // every generation threw inside `loadSimulation` before the trajectory, target
-// mesh or rig configuration loaded. Nothing executes app.js in the node suite, so
-// pin the cheap invariant: every bare identifier iterated by `for...of` is
-// declared in the same module (a binding, a destructured binding or a parameter).
-test('every for...of iterable in the shipped modules is declared in that module', () => {
-  const modules = fs
-    .readdirSync(path.join(ROOT, 'static'))
-    .filter((name) => name.endsWith('.js'));
-  assert.ok(modules.includes('app.js'));
-  for (const module of modules) {
-    const source = read(`static/${module}`);
-    const header = /for \((?:const|let|var) [\w$]+ of ([A-Za-z_$][\w$]*)\)/g;
-    const iterables = new Set([...source.matchAll(header)].map((match) => match[1]));
-    // The loop header `for (const id of name) {` would itself look like a
-    // parameter list followed by `{`, so declarations are searched without them.
-    const declarations = source.replace(header, 'for (...)');
-    for (const name of iterables) {
-      const word = `\\b${name.replace(/\$/g, '\\$')}\\b`;
-      const binding = new RegExp(
-        `(?:const|let|var)\\s+(?:${word}|[{\\[][^}\\]]*${word}[^}\\]]*[}\\]])`,
-      );
-      const parameter = new RegExp(`\\(([^()]*${word}[^()]*)\\)\\s*(?:=>|\\{)`);
-      assert.ok(
-        binding.test(declarations) || parameter.test(declarations),
-        `static/${module} iterates \`${name}\` but never declares it`,
-      );
-    }
-  }
-});
-
+// mesh or rig configuration loaded.  ESLint's `no-undef` now covers this
+// statically (`eslint.config.js`), so the interim regex test is retired; the
+// targeted `applySlidersEnabled` test below stays.
 test('applySlidersEnabled iterates SLIDER_IDS and drives the note with [hidden]', () => {
   const app = read('static/app.js');
   const start = app.indexOf('function applySlidersEnabled()');

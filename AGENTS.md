@@ -27,11 +27,17 @@ scripts/safe-test.sh
 ```
 
 Node tests (V8 cannot start under `ulimit -v`, so they run without the cap but
-under the same lock):
+under the same lock) run the static correctness lint followed by `node --test`,
+including the real-browser smoke test:
 
 ```bash
 scripts/safe-test.sh --node
 ```
+
+The node lane needs `npm ci` and the cached Playwright Chromium revision 1255
+(`chromium.executablePath()`); a missing browser fails the lane with the install
+command. Set `SKIP_BROWSER_TESTS=1` only on machines without that cached browser:
+it skips the smoke test, not the requirement.
 
 ## Verification only
 
