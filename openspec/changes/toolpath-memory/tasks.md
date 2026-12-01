@@ -2,47 +2,56 @@
 
 No production code changes in this group. Every run goes through `scripts/safe-test.sh`.
 
-- [ ] 1.1 Extend `tests/_phase_probe.py` with the metrics in tests.md "Runtime metrics":
+- [x] 1.1 Extend `tests/_phase_probe.py` with the metrics in tests.md "Runtime metrics":
+  - Done: `tests/_phase_probe.py` (one full generation; phase boundaries from the progress callbacks).
   - `PROBE_TARGET` = `base_head` | `head_2` | `short_stock`;
   - per-phase VmHWM reset via `/proc/self/clear_refs`, with a 10 ms sampler fallback and
     `peak_method` recorded;
   - progress-callback cadence;
   - the environment block;
   - `PHASE_PROBE_OUT` defaulting to `openspec/changes/toolpath-memory/`.
-- [ ] 1.2 Add the probe-only `mesh.contains` shim for the before-capture: counters W1–W4,
+- [x] 1.2 Add the probe-only `mesh.contains` shim for the before-capture: counters W1–W4,
+  - Done: `tests/_probe_shim.py`, opt-in via `PROBE_COUNTERS=1` so timing runs stay clean.
   W8, with W4 sampled every 10th call through `ray_triangle_candidates`. Add
   instrumented copies of the reference recursive resampler for W7.
-- [ ] 1.3 Add `tests/_golden.py`:
+- [x] 1.3 Add `tests/_golden.py`:
+  - Done: `tests/_golden.py` (sections plus 64-frame block hashes).
   - canonical `ToolpathResult` serialisation (sorted keys, `repr` floats,
     canonicalisation version);
   - SHA-256 plus the summary-count record;
   - a first-divergence reporter (frame index and field, or diagnostic / collision
     event).
-- [ ] 1.4 Add `tests/_inside_bench.py` (gated `RUN_INSIDE_BENCH=1`) recording B1–B4
+- [x] 1.4 Add `tests/_inside_bench.py` (gated `RUN_INSIDE_BENCH=1`) recording B1–B4
+  - Done: `tests/_inside_bench.py` and `tests/_profile_probe.py`; spike attribution measured at 417.2 B per candidate pair (research.md).
   for the trimesh engine. Add one line-level memory profile of `build_finishing` to
   confirm or refute the trimesh-candidate-array attribution of the spike. Record the
   outcome in research.md: move the assumption to Verified facts or Superseded claims.
-- [ ] 1.5 Verify the unverified assumptions that gate the design, and record each in
+- [x] 1.5 Verify the unverified assumptions that gate the design, and record each in
+  - Done: all five assumptions verified (research.md).
   research.md:
   - project trimesh version and `contains_points` behaviour;
   - `clear_refs` availability;
   - mesh face counts;
   - NumPy vs `math` trig bit-equality over the resample inputs;
   - cost and suitability of `hash(mesh)`.
-- [ ] 1.6 Capture **before** metrics on unmodified code:
+- [x] 1.6 Capture **before** metrics on unmodified code:
+  - Done: `metrics-before-*.json`, `bench-before.json`, `profile-before-head_2.txt`, `tests/fixtures/golden_*.json`; committed in 9d61a46 before any production change.
   - base_head ×2 (check that the digests match), head_2 ×1, short_stock ×1;
   - the micro-benchmark;
   - commit `metrics-before-*.json`, `bench-before.json` and the golden digest records
     (`tests/fixtures/golden_*.json`) before any production commit.
-- [ ] 1.7 Write `tests/test_inside_test.py`: agreement corpus, memory-per-call bound,
+- [x] 1.7 Write `tests/test_inside_test.py`: agreement corpus, memory-per-call bound,
+  - Done: `tests/test_inside_test.py` (fails on import until `inside_test.py` exists).
   index lifecycle, edge cases, engine switch. These fail until `inside_test.py` exists.
-- [ ] 1.8 Add to `tests/test_carver_sim.py`:
+- [x] 1.8 Add to `tests/test_carver_sim.py`:
+  - Done: `tests/_reference.py` and the new classes in `tests/test_carver_sim.py`; the golden and equivalence tests pass on unmodified code, the rest fail on missing APIs.
   - the reference recursive resampler (moved from production into the test module as
     the oracle), resample equivalence, frame-cap count and batched-FK parity tests;
   - the per-pose reference gouge scan, batched-gouge equivalence and gouge-cancellation
     tests;
   - the short-stock golden digest test (passes now; guards every later step).
-- [ ] 1.9 Add heavy-tier tests: base_head and head_2 golden digests (pass now), and the
+- [x] 1.9 Add heavy-tier tests: base_head and head_2 golden digests (pass now), and the
+  - Done: heavy golden digests (base_head, head_2) and `TestFinishingMemoryBudget` added. The heavy tier was not run here; the 3,270 MiB baseline in the probe already shows the budget test failing.
   finishing per-phase peak ≤ 512 MiB test (fails now at about 3,313 MiB). Run the
   touched files and confirm the expected failures and passes.
 

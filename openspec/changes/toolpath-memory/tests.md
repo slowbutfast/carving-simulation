@@ -163,7 +163,7 @@ bounds expanded by 5 mm, plus the body samples the `head_2` `demo` generates.
 | ID | Metric | Gate / expectation |
 | :--- | :--- | :--- |
 | B1 | Throughput (points/s), `ENGINE="trimesh"` vs `"bucketed"` | Expected ≥ 50× |
-| B2 | Per-call peak RSS increase at 10k and 200k points (bucketed engine) and at 500, 1,000, 2,000 and 4,000 points through trimesh directly, unchunked | **Gate:** the bucketed engine stays flat (spec scenario). The trimesh series gives the real bytes per candidate pair and documents the spike mechanism; it is capped at 4,000 points because the 8,756-point call that finishing makes needs ≈ 3.2 GiB |
+| B2 | Per-call peak RSS increase at 10k and 200k points (bucketed engine) and at 250, 500, 1,000 and 2,000 points through trimesh directly, unchunked | **Gate:** the bucketed engine stays flat (spec scenario). The trimesh series gives the real bytes per candidate pair and documents the spike mechanism; it is capped at 2,000 points to stay inside the runner budget (the 8,756-point call that finishing makes needs ≈ 3 GiB) |
 | B3 | Candidates per ray: mean / p95 / max (trimesh broad phase vs bucket cell) | Recorded. This is the direct evidence for the 3.3 GiB attribution |
 | B4 | Index build time (ms) and size (bytes); cells; mean and max triangles per non-empty cell | Recorded. The index must be well under 1 MiB |
 | B5 | Agreement mismatches | **Gate:** 0 |

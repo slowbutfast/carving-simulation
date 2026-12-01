@@ -1,0 +1,43 @@
+{
+  "label": "before",
+  "mesh_faces": 5120,
+  "throughput_points": 20000,
+  "points_in_aabb": 12899,
+  "B3_trimesh_candidates_per_ray": {
+    "rays": 3000,
+    "pairs": 1548917,
+    "mean": 516.3,
+    "p95": 1875.2999999999984,
+    "max": 4395
+  },
+  "B1_trimesh": {
+    "seconds": 12.83,
+    "points_per_s": 1559.0
+  },
+  "B2_trimesh_unchunked_alloc": {
+    "250": {
+      "points": 250,
+      "candidate_pairs": 242629,
+      "peak_alloc_mib": 96.6,
+      "bytes_per_pair": 417.7
+    },
+    "500": {
+      "points": 500,
+      "candidate_pairs": 510147,
+      "peak_alloc_mib": 203.0,
+      "bytes_per_pair": 417.2
+    },
+    "1000": {
+      "points": 1000,
+      "candidate_pairs": 1041780,
+      "peak_alloc_mib": 414.5,
+      "bytes_per_pair": 417.2
+    },
+    "2000": {
+      "points": 2000,
+      "candidate_pairs": 2036792,
+      "peak_alloc_mib": 810.4,
+      "bytes_per_pair": 417.2
+    }
+  }
+}
