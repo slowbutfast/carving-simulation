@@ -25,11 +25,16 @@ carves the server's configured default target (`machine_config.json` `target_mes
 currently `presets/head_2.stl`; preset `demo`). It SHALL read the real `/result` payload
 and SHALL assert all of the following:
 - `#sculpt-hint` reports a positive frame count equal to the payload's `frame_count`;
-- `#status-text` reads `Ready · <N> frames`;
+- `#status-text` reads `Ready · <N> frames` when the payload has no warning or fault
+  diagnostic, or the code of the payload's first warning/fault diagnostic otherwise, with
+  `#status-state` reflecting `READY`, `WARNING` or `ERROR` accordingly;
 - `#sim-scrubber` and the transport buttons are enabled;
 - no `pageerror` event and no `console.error` occurred.
 
-It SHALL then load that same real payload a second time with `sliders_enabled` inverted.
+Because the committed default target (`head_2`) is an expected-warning baseline, the real
+run exercises the warning branch. It SHALL then load that same real payload a second time
+with `sliders_enabled` inverted and its diagnostics cleared, and SHALL assert
+`#status-text` reads `Ready · <N> frames`.
 It does this by intercepting the job endpoints (`POST /api/sculpt-and-sim/jobs`, the job
 status and `/result`) in the browser, so both slider branches run without a second
 backend generation. The test SHALL stop the server and the browser on every exit path. If the pinned

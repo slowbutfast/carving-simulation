@@ -2,9 +2,9 @@
 
 ## Executive Summary & Environment
 
-**Status: PASS**, with one documented specification deviation (the literal
-`#status-text == "Ready · <N> frames"` clause on the real `head_2` baseline) and
-one open environment item (`three@0.187.0` `EINTEGRITY` on a fresh `npm ci`).
+**Status: PASS**, with one documented specification correction (the
+`#status-text` assertion now accounts for the expected-warning `head_2` baseline)
+and one open environment item (`three@0.187.0` `EINTEGRITY` on a fresh `npm ci`).
 
 A one-identifier rename miss (`sliderIds`) broke every browser generation and no
 test executed `static/app.js`. This change adds a static correctness lint, a
@@ -37,7 +37,7 @@ Every ADDED requirement and scenario in
 | 1.1 | Static correctness lint: an undeclared identifier fails the node lane, naming file/line/`no-undef` | Negative check: `sliderIds` reintroduced → `static/app.js 1171:20 error 'sliderIds' is not defined no-undef`; lane exits 1 in 1 s | **PASS** |
 | 1.2 | The current sources are clean | `npx eslint .` → exit 0, no output (final); initial run had 9 problems, all resolved (below) | **PASS** |
 | 2.1 | Browser smoke: `#sculpt-hint` positive frame count equal to payload `frame_count` | `tests/test_browser_smoke.mjs` run 1: hint `"96,141 frames · …"`, equals `payload.trajectory.frame_count` | **PASS** |
-| 2.2 | Browser smoke: `#status-text` reads `Ready · <N> frames` | Literal copy asserted on the clean replay of the same real payload (`Ready · 96,141 frames`). On the real run the committed `head_2` baseline emits expected warnings, so the app shows the first warning code (`UNREACHABLE_UNDERCUT_AREA`); see the documented deviation below | **PASS (deviation)** |
+| 2.2 | Browser smoke: `#status-text` reflects the payload (Ready, warning code or fault) | Real run: the committed `head_2` baseline emits expected warnings, so the app shows the first warning code (`UNREACHABLE_UNDERCUT_AREA`) with `WARNING`; the clean replay of the same real payload asserts the literal copy (`Ready · 96,141 frames`). See the specification correction below | **PASS** |
 | 2.3 | Browser smoke: `#sim-scrubber` and transport buttons enabled | Run 1 asserts `sim-scrubber`, `playBtn`, `nextBtn`, `prevBtn`, `endBtn` and `simulate-button` enabled | **PASS** |
 | 2.4 | Browser smoke: no `pageerror`, no `console.error` | Run 1 and the clean replay both assert zero page errors and zero console errors | **PASS** |
 | 2.5 | Browser smoke: passes within 120 s | Test duration 79.2 s (lane 81 s) on the shared container; per-test timeout 120 s | **PASS** |
@@ -49,9 +49,9 @@ Every ADDED requirement and scenario in
 | 4.1 | A target without landmarks disables the sliders and shows `#sliderNote` | Run 1: real `head_2` payload has `sliders_enabled: false`; every `SLIDER_IDS` input disabled; `#sliderNote.hidden === false` | **PASS** |
 | 4.2 | A target with landmarks keeps the sliders and hides `#sliderNote` | Inverted replay (`sliders_enabled: true`): every slider enabled, `#sliderNote.hidden === true` | **PASS** |
 
-### Documented specification deviation: `#status-text` on the real `head_2` baseline
+### Specification correction: `#status-text` on the real `head_2` baseline
 
-The requirement says the smoke test SHALL assert `#status-text` reads
+The original requirement said the smoke test SHALL assert `#status-text` reads
 `Ready · <N> frames` after the real load. The committed default target `head_2`
 is an expected-warning baseline, not a clean one:
 
@@ -75,9 +75,9 @@ difference is copy" for client errors). The smoke test instead:
    (and `sliders_enabled` inverted), asserts the literal
    `Ready · <N> frames` copy and the same frame count.
 
-This is the only clause of the ADDED spec that is not literally exercised
-against the unmodified real payload; it is exercised against the same real
-payload on the code path the requirement describes.
+The delta spec's `#status-text` assertion was corrected during verification to
+describe this warning-aware behaviour, so the requirement and the test now agree
+without changing the application's existing warning UX.
 
 ## Lint Finding Count
 
