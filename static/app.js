@@ -1168,7 +1168,7 @@ function showFault(code, body = null) {
 
 function applySlidersEnabled() {
   const enabled = state.slidersEnabled;
-  for (const id of sliderIds) {
+  for (const id of SLIDER_IDS) {
     const input = document.getElementById(id);
     const output = document.getElementById(`${id}-value`);
     const row = input ? input.closest('.slider-row') : null;
@@ -1181,7 +1181,9 @@ function applySlidersEnabled() {
     if (output) output.classList.toggle('disabled', !enabled);
     if (row) row.classList.toggle('disabled', !enabled);
   }
-  if (dom.sliderNote) dom.sliderNote.classList.toggle('hidden', enabled);
+  // The note is hidden with the `hidden` attribute (index.html), like every other
+  // note in the shell; there is no `.hidden` class rule in xp.css.
+  if (dom.sliderNote) dom.sliderNote.hidden = enabled;
 }
 
 // ---------------------------------------------------------------------------
