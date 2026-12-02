@@ -2,22 +2,22 @@
 
 Prerequisite: `ui-client-hardening` is merged (ESLint `no-undef` and the browser smoke test are in the node lane).
 
-- [ ] 1.1 Record the pre-change base SHA, test counts per tier and the three golden digests in verification.md
-- [ ] 1.2 Generate the `toolpath_sim` and `kinematics` name inventories (every name imported by `server.py`, `scripts/`, `tests/` and the `tests/_*.py` tools) into `tests/fixtures/facade_inventory.json`
-- [ ] 1.3 Write `scripts/check_moves.py` (AST comparison by qualified name against `--base`; allowed differences: module-qualified names and the D3 `view.` rewrites)
-- [ ] 1.4 Write `tests/test_module_structure.py` (facade inventory and no definitions, isolated imports, size budget with exemptions, patching rule, server placement); it fails today on size and facade
-- [ ] 1.5 Write `tests/test_studio_modules.mjs` (acyclic relative-import graph over `static/app.js` + `static/studio/*.js`, `decode.js` and `jobs.js` unit tests); it fails today because `static/studio/` is missing
+- [x] 1.1 Record the pre-change base SHA, test counts per tier and the three golden digests in verification.md
+- [x] 1.2 Generate the `toolpath_sim` and `kinematics` name inventories (every name imported by `server.py`, `scripts/`, `tests/` and the `tests/_*.py` tools) into `tests/fixtures/facade_inventory.json`
+- [x] 1.3 Write `scripts/check_moves.py` (AST comparison by qualified name against `--base`; allowed differences: module-qualified names and the D3 `view.` rewrites)
+- [x] 1.4 Write `tests/test_module_structure.py` (facade inventory and no definitions, isolated imports, size budget with exemptions, patching rule, server placement); it fails today on size and facade
+- [x] 1.5 Write `tests/test_studio_modules.mjs` (acyclic relative-import graph over `static/app.js` + `static/studio/*.js`, `decode.js` and `jobs.js` unit tests); it fails today because `static/studio/` is missing
 
 ## 2. Phase 1: toolpath package
 
-- [ ] 2.1 Create `toolpath/` with the D1 modules, moving definitions verbatim in dependency order (errors/progress/results → collision_log → joints → resample/sections/placement → gouges/roughing/finishing → pipeline)
-- [ ] 2.2 Reduce `toolpath_sim.py` to the facade (D2) with `__all__` from the inventory
-- [ ] 2.3 Run `check_moves.py`, the default tier and the heavy tier: AST report clean, all three goldens match
+- [x] 2.1 Create `toolpath/` with the D1 modules, moving definitions verbatim in dependency order (errors/progress/results → collision_log → joints → resample/sections/placement → gouges/roughing/finishing → pipeline)
+- [x] 2.2 Reduce `toolpath_sim.py` to the facade (D2) with `__all__` from the inventory
+- [x] 2.3 Run `check_moves.py`, the default tier and the heavy tier: AST report clean, all three goldens match
 
 ## 3. Phase 2: test split
 
 - [ ] 3.1 Split `tests/test_carver_sim.py` per D6, moving shared preamble helpers to `tests/_fixtures.py`; keep class names
-- [ ] 3.2 Move the three tunable patches to their defining modules (`toolpath.gouges`, `toolpath.resample`)
+- [x] 3.2 Move the three tunable patches to their defining modules (`toolpath.gouges`, `toolpath.resample`) — landed with phase 1 so that commit is green (a facade patch became a silent no-op)
 - [ ] 3.3 Update `TestTiers` imports and AGENTS.md's targeted-run example (`tests/test_carver_sim.py` → a new area file)
 - [ ] 3.4 Run the default and heavy tiers: identical test counts, all pass, goldens match
 

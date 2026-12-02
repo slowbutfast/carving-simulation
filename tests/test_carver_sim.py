@@ -30,6 +30,12 @@ import kinematics  # noqa: E402
 import face_sculpt  # noqa: E402
 import tool_model  # noqa: E402
 import toolpath_sim  # noqa: E402
+import toolpath  # noqa: E402
+import toolpath.collision_log  # noqa: E402
+import toolpath.finishing  # noqa: E402
+import toolpath.gouges  # noqa: E402
+import toolpath.resample  # noqa: E402
+import toolpath.roughing  # noqa: E402
 import server  # noqa: E402
 from server import app  # noqa: E402
 
@@ -911,12 +917,15 @@ class TestProgressWeights(unittest.TestCase):
             return "slice"
 
         with unittest.mock.patch.multiple(
-            toolpath_sim,
-            build_roughing=roughing,
-            build_finishing=finishing,
-            resample_path=resample,
-            detect_gouges_detailed=gouges,
-            soft_limit_runs=lambda path, cfg: [],
+            toolpath.roughing, build_roughing=roughing
+        ), unittest.mock.patch.multiple(
+            toolpath.finishing, build_finishing=finishing
+        ), unittest.mock.patch.multiple(
+            toolpath.resample, resample_path=resample
+        ), unittest.mock.patch.multiple(
+            toolpath.gouges, detect_gouges_detailed=gouges
+        ), unittest.mock.patch.multiple(
+            toolpath.collision_log, soft_limit_runs=lambda path, cfg: []
         ), unittest.mock.patch.multiple(
             kinematics, build_trajectory=trajectory
         ), unittest.mock.patch.multiple(
@@ -2789,7 +2798,7 @@ class TestResampleEquivalence(ReleasesClassFixtures, unittest.TestCase):
         want = _reference.reference_resample_path(joints, rapid, stages, self.config)
         for chunk in (1, 7, 100, 10_000):
             with self.subTest(chunk_segments=chunk), unittest.mock.patch.object(
-                toolpath_sim, "RESAMPLE_CHUNK_SEGMENTS", chunk
+                toolpath.resample, "RESAMPLE_CHUNK_SEGMENTS", chunk
             ):
                 self.assertEqual(
                     toolpath_sim.resample_path(joints, rapid, stages, self.config), want
@@ -2800,8 +2809,8 @@ class TestResampleEquivalence(ReleasesClassFixtures, unittest.TestCase):
         joints, rapid, stages = self.joints[:600], self.rapid[:600], self.stages[:600]
         want = _reference.reference_resample_path(joints, rapid, stages, self.config)
         with unittest.mock.patch.object(
-            toolpath_sim, "RESAMPLE_MAX_FRONTIER", 64
-        ), unittest.mock.patch.object(toolpath_sim, "RESAMPLE_CHUNK_SEGMENTS", 10_000):
+            toolpath.resample, "RESAMPLE_MAX_FRONTIER", 64
+        ), unittest.mock.patch.object(toolpath.resample, "RESAMPLE_CHUNK_SEGMENTS", 10_000):
             self.assertEqual(
                 toolpath_sim.resample_path(joints, rapid, stages, self.config), want
             )
@@ -2992,7 +3001,7 @@ class TestBatchedGougeEquivalence(ReleasesClassFixtures, unittest.TestCase):
         want = self._reference_report(self.buried, self.buried_stages)
         for chunk in (1, 7, 64):
             with self.subTest(chunk_poses=chunk), unittest.mock.patch.object(
-                toolpath_sim, "GOUGE_CHUNK_POSES", chunk
+                toolpath.gouges, "GOUGE_CHUNK_POSES", chunk
             ):
                 got = toolpath_sim.detect_gouges_detailed(
                     self.mesh, self.buried, self.buried_stages, self.config
@@ -3001,7 +3010,7 @@ class TestBatchedGougeEquivalence(ReleasesClassFixtures, unittest.TestCase):
 
     def test_progress_is_monotonic_and_covers_zero_to_one(self):
         fractions: list[float] = []
-        with unittest.mock.patch.object(toolpath_sim, "GOUGE_CHUNK_POSES", 64):
+        with unittest.mock.patch.object(toolpath.gouges, "GOUGE_CHUNK_POSES", 64):
             toolpath_sim.detect_gouges_detailed(
                 self.mesh, self.buried, self.buried_stages, self.config,
                 on_progress=lambda fraction, _message: fractions.append(fraction),
@@ -3023,7 +3032,7 @@ class TestBatchedGougeEquivalence(ReleasesClassFixtures, unittest.TestCase):
                 raise toolpath_sim.JobCancelled()
 
         inside_test.reset_counters()
-        with unittest.mock.patch.object(toolpath_sim, "GOUGE_CHUNK_POSES", chunk):
+        with unittest.mock.patch.object(toolpath.gouges, "GOUGE_CHUNK_POSES", chunk):
             with self.assertRaises(toolpath_sim.JobCancelled):
                 toolpath_sim.detect_gouges_detailed(
                     self.mesh, self.buried, self.buried_stages, self.config,
