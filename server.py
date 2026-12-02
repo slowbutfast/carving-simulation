@@ -51,9 +51,6 @@ from server_support.encoding import _encode_mesh, _encode_trajectory
 from server_support.models import SimulationRequest
 
 
-ROOT = Path(__file__).resolve().parent
-
-
 STATIC_DIR = ROOT / "static"
 
 
@@ -64,12 +61,6 @@ PRESET_DIR = ROOT / "presets"
 
 
 PRESETS_DIR = PRESET_DIR
-
-
-SERVICE_NAME = "carver-sim"
-
-
-VERSION = "0.1.0"
 
 
 LOGGER = logging.getLogger(SERVICE_NAME)

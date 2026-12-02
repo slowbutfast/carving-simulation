@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+import unittest.mock
 import weakref
 from pathlib import Path
 

@@ -1544,3 +1544,59 @@ Expected: `check-moves: OK` with `unchanged=201 allowed=24`, `Ran 10 tests … O
 | 3 — studio client | `073d3c5` | 252, size guard only | — | 53, 0 fail |
 | 4 — `machine_config`/`diagnostics`/`server_support` | `78519aa` | 252, **OK** | 252, **OK**, goldens ok | — |
 | 5 — guard proof | `b1fd69a` | 252, **OK** | 252, **OK** | 53, 0 fail |
+
+## 16. Post-implementation review corrections
+
+The orchestration review found two issues in the split that the full-suite run masked;
+both are fixed on the branch and re-verified.
+
+1. **`server.py` duplicated `ROOT`, `SERVICE_NAME` and `VERSION`** (it imported them from
+   `server_support` and then re-assigned identical values). The redundant assignments were
+   removed; `server.py` now uses the single `server_support` definitions. Values are
+   unchanged (`ROOT` is the repo root, `carver-sim`, `0.1.0`), and `from server import app`
+   is the only external use.
+2. **Five split test files used `unittest.mock` without importing it.** The full suite
+   passed only because another file imported `unittest.mock` first, which sets the attribute
+   on the `unittest` module. `scripts/safe-test.sh tests/test_server_api.py` alone failed
+   with `module 'unittest' has no attribute 'mock'`. Explicit `import unittest.mock` was
+   added to `test_gouges.py`, `test_resample.py`, `test_server_api.py`, `test_tiers.py` and
+   `test_toolpath_pipeline.py`.
+
+Standalone targeted runs after the fix (each file alone):
+
+| File | Tests | Result |
+| :--- | ---: | :--- |
+| `tests/test_server_api.py` | 25 | `OK (skipped=1)` |
+| `tests/test_gouges.py` | 10 | `OK` |
+| `tests/test_resample.py` | 10 | `OK` |
+| `tests/test_toolpath_pipeline.py` | 32 | `OK (skipped=15)` |
+| `tests/test_tiers.py` | 4 | `OK` |
+| `tests/test_module_structure.py` | 10 | `OK` |
+
+Final re-verification on the corrected tree:
+
+```
+$ scripts/safe-test.sh
+Ran 252 tests in 222.798s
+OK (skipped=24)
+safe-test: status=0 peak_rss_mb=457 wall_s=224 tier=default
+
+$ scripts/safe-test.sh --node
+# tests 53
+# pass 52
+# fail 0
+# skipped 1
+safe-test: status=0 peak_rss_mb=248 wall_s=80 tier=default
+
+$ RUN_HEAVY_TESTS=1 SAFE_TEST_AS_KB=6291456 scripts/safe-test.sh
+Ran 252 tests in 278.594s
+OK (skipped=6)
+safe-test: status=0 peak_rss_mb=486 wall_s=279 tier=heavy
+
+$ .venv/bin/python scripts/check_moves.py --base 406fc3248f9e3acad8e854ea5539433a19c44be9
+check-moves: unchanged=201 allowed=24 mismatched=0 missing=0 added=0 duplicated=0
+check-moves: OK
+```
+
+The goldens remain unchanged (`git log … -- tests/fixtures/golden_*.json` is empty; the
+heavy tier's golden tests pass).
