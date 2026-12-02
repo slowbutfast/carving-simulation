@@ -45,54 +45,47 @@ from pydantic import BaseModel, ConfigDict, Field
 import face_sculpt
 import kinematics
 import toolpath_sim
+from server_support import ROOT, SERVICE_NAME, VERSION
+from server_support.collision_report import _collision_report, _write_collision_log
+from server_support.encoding import _encode_mesh, _encode_trajectory
+from server_support.models import SimulationRequest
+
 
 ROOT = Path(__file__).resolve().parent
+
+
 STATIC_DIR = ROOT / "static"
+
+
 THREE_DIR = ROOT / "node_modules" / "three"
+
+
 PRESET_DIR = ROOT / "presets"
+
+
 PRESETS_DIR = PRESET_DIR
+
+
 SERVICE_NAME = "carver-sim"
+
+
 VERSION = "0.1.0"
+
 
 LOGGER = logging.getLogger(SERVICE_NAME)
 
+
 # Upload limits advertised to static/upload.js through GET /api/health.
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+
+
 ACCEPTED_FORMATS = [".stl", ".obj", ".3mf"]
+
+
 PRESET_LABELS = {"base_head": "Base Head"}
 
+
 app = FastAPI(title="Carving Studio API", version=VERSION)
-
-
-class StockCfg(BaseModel):
-    """Optional stock overrides; every length must be positive."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    R_stock_mm: float | None = Field(default=None, gt=0.0)
-    H_stock_mm: float | None = Field(default=None, gt=0.0)
-    z_plinth_mm: float | None = Field(default=None, ge=0.0)
-    finish_allowance_mm: float | None = Field(default=None, ge=0.0)
-    retract_clearance_mm: float | None = Field(default=None, ge=0.0)
-
-
-class ToolCfg(BaseModel):
-    """Optional tool overrides. Blade dimensions are CAD-derived, not client
-    overridable; removed cone keys are rejected with 422 naming the key."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    melt_kerf_mm: float | None = Field(default=None, ge=0.0)
-    heated_length_mm: float | None = Field(default=None, gt=0.0)
-
-
-class SimulationRequest(BaseModel):
-    sliders: dict[str, float] = Field(default_factory=dict)
-    stock_cfg: StockCfg | None = None
-    tool_cfg: ToolCfg | None = None
-    preset: Literal["demo", "standard"] = "demo"
-    #: Optional target mesh, resolved inside ``presets/`` (HTTP 422 on traversal).
-    mesh_path: str | None = None
 
 
 def _overrides(model: BaseModel | None) -> dict[str, Any]:
@@ -163,56 +156,6 @@ def _resolve_preset_mesh(mesh_path: str) -> str:
     return candidate.relative_to(ROOT).as_posix()
 
 
-def _collision_log_target(config: dict[str, Any]) -> Path | None:
-    configured = (config.get("logging") or {}).get("collision_log_path")
-    if not configured:
-        return None
-    path = Path(str(configured))
-    return path if path.is_absolute() else ROOT / path
-
-
-def _collision_report(
-    path: toolpath_sim.ToolpathResult, *, status: str, preset: str
-) -> dict[str, Any]:
-    """The collision report returned to the client and written to disk."""
-
-    report: dict[str, Any] = {
-        "status": status,
-        "service": SERVICE_NAME,
-        "version": VERSION,
-        "preset": preset,
-        "frames": len(path.frames),
-        "diagnostics": [d.as_dict() for d in path.diagnostics],
-    }
-    report.update(copy.deepcopy(path.collision_log or {}))
-    return report
-
-
-def _write_collision_log(
-    config: dict[str, Any], report: dict[str, Any]
-) -> Path | None:
-    """Write ``report`` atomically (temp file + ``os.replace``) and return it."""
-
-    target = _collision_log_target(config)
-    if target is None:
-        return None
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(
-        dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
-    )
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            json.dump(report, stream, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
-    return target
-
-
 def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
     for key, value in overlay.items():
         if isinstance(value, dict) and isinstance(base.get(key), dict):
@@ -220,62 +163,6 @@ def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]
         else:
             base[key] = value
     return base
-
-
-def _column(array: np.ndarray, dtype: str) -> dict[str, Any]:
-    cast = np.asarray(array, dtype=dtype)
-    return {
-        "b64": base64.b64encode(cast.tobytes(order="C")).decode("ascii"),
-        "dtype": np.dtype(dtype).name,
-        "length": int(cast.size),
-    }
-
-
-def _encode_trajectory(frames: list[dict[str, Any]]) -> dict[str, Any]:
-    count = len(frames)
-
-    def scalar(name: str) -> np.ndarray:
-        return np.asarray([float(frame[name]) for frame in frames], dtype=np.float32)
-
-    def vectors(name: str) -> np.ndarray:
-        return np.asarray([frame[name] for frame in frames], dtype=np.float32).reshape(-1)
-
-    columns = {
-        "t": _column(scalar("t"), "float32"),
-        "r": _column(scalar("r"), "float32"),
-        "theta": _column(scalar("theta"), "float32"),
-        "h": _column(scalar("h"), "float32"),
-        "phi": _column(scalar("phi"), "float32"),
-        "r_s": _column(scalar("r_s"), "float32"),
-        "theta_s": _column(scalar("theta_s"), "float32"),
-        "z_s": _column(scalar("z_s"), "float32"),
-        "v_tip": _column(scalar("v_tip"), "float32"),
-        "is_rapid": _column(
-            np.asarray([1 if frame["is_rapid"] else 0 for frame in frames], dtype=np.uint8),
-            "uint8",
-        ),
-        "tip_xyz_wax": _column(vectors("tip_xyz_wax"), "float32"),
-        "tool_axis_wax": _column(vectors("tool_axis_wax"), "float32"),
-    }
-    return {
-        "frame_count": count,
-        "columns": columns,
-        "vector_columns": ["tip_xyz_wax", "tool_axis_wax"],
-    }
-
-
-def _encode_mesh(mesh: Any) -> dict[str, Any]:
-    vertices = np.asarray(mesh.vertices, dtype=np.float32)
-    faces = np.asarray(mesh.faces, dtype=np.uint32)
-    return {
-        "vertices_b64": base64.b64encode(vertices.tobytes(order="C")).decode("ascii"),
-        "faces_b64": base64.b64encode(faces.tobytes(order="C")).decode("ascii"),
-        "vertex_count": int(vertices.shape[0]),
-        "face_count": int(faces.shape[0]),
-        "vertices_dtype": "float32",
-        "faces_dtype": "uint32",
-        "bounds": np.asarray(mesh.bounds, dtype=np.float32).tolist(),
-    }
 
 
 @app.get("/api/health")
@@ -456,20 +343,33 @@ def _run_sculpt_and_sim(
 #: instead of parking a FastAPI threadpool worker.
 _GEN_SEMAPHORE = threading.Semaphore(1)
 
+
 _JOBS_LOCK = threading.Lock()
+
+
 #: ``job_id -> job record``; per-process, hence ``--workers 1``.
 _JOBS: dict[str, dict[str, Any]] = {}
 
+
 #: Finished jobs kept for result retries; the oldest by ``completed_at`` goes.
 _MAX_RETAINED_JOBS = 4
+
+
 #: A finished job disappears this long after it completed.
 _JOB_TTL_S = 120.0
+
+
 #: A job nobody polls for this long is abandoned at its next callback.
 _SILENCE_S = 90.0
+
+
 #: Progress writes closer together than this are dropped before taking a lock.
 _PROGRESS_MIN_INTERVAL_S = 0.1
 
+
 _ACTIVE_STATUSES = ("running", "cancelling")
+
+
 _FINISHED_STATUSES = ("done", "error", "cancelled")
 
 

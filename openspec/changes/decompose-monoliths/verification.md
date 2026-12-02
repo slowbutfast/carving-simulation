@@ -1030,3 +1030,310 @@ allowed    wireEvents: static/app.js -> static/studio/shell.js (view./hooks. rew
 check-moves: unchanged=201 allowed=24 mismatched=0 missing=0 added=0 duplicated=0
 check-moves: OK
 ```
+
+## 6. Phase 4 — `kinematics` and `server` helpers (tasks 5.1–5.3)
+
+Commit: _pending_.
+
+### `kinematics.py` → `machine_config.py` + `diagnostics.py`
+
+| New module | Contents (moved verbatim) | Lines |
+| :--- | :--- | ---: |
+| `machine_config.py` | `CONFIG_PATH`, `GEOMETRY_PATH`, `REMOVED_TOOL_KEYS`, `GEOMETRY_TOOL_KEYS`, `ConfigError`, `_read_json`, `_merge_limits`, `merge_geometry`, `validate_config`, `load_config` | 199 |
+| `diagnostics.py` | `Diagnostic`, `DiagnosticCollector` | 99 |
+| `kinematics.py` | keeps `MM`, `DEG2RAD`, `RAD2DEG`, `_finite`, FK/IK, joint validation, timing and `build_trajectory`; re-exports every moved name | 577 |
+
+`tool_model.load_config`'s lazy `import kinematics` is untouched, and `kinematics.load_config`
+still resolves through the re-export, so `kinematics.py` keeps its whole public surface.
+
+### `server.py` → `server_support/`
+
+| New module | Contents (moved verbatim) | Lines |
+| :--- | :--- | ---: |
+| `server_support/models.py` | `StockCfg`, `ToolCfg`, `SimulationRequest` | 37 |
+| `server_support/encoding.py` | `_column`, `_encode_trajectory`, `_encode_mesh` | 63 |
+| `server_support/collision_report.py` | `_collision_log_target`, `_collision_report`, `_write_collision_log` | 63 |
+| `server_support/__init__.py` | `ROOT`, `SERVICE_NAME`, `VERSION` — the three constants `server.py` and `collision_report.py` both need, kept in the lower layer so neither imports the other | 13 |
+| `server.py` | keeps the app, all seven `@app` routes, `_GEN_SEMAPHORE`, `_JOBS`/`_JOBS_LOCK`, the worker, the guard and the static mounts | 655 |
+
+The `__init__.py` constants are the one addition the Target Context Map did not list:
+`_collision_report` reads `SERVICE_NAME`/`VERSION` and `_collision_log_target` reads `ROOT`,
+so those names have to live below `server.py`; the values are unchanged
+(`"carver-sim"`, `"0.1.0"`, and `Path(__file__).resolve().parents[1]`, which is the same
+directory as `server.py`'s `.parent`).
+
+### Top-level statements were checked separately
+
+`check_moves.py` compares function and class bodies, so the module-level statements of the
+two split files were compared by `ast.dump` as well:
+
+- `kinematics.py`: the four moved assignments (`CONFIG_PATH`, `GEOMETRY_PATH`,
+  `REMOVED_TOOL_KEYS`, `GEOMETRY_TOOL_KEYS`) are byte-identical in `machine_config.py`;
+  the seven retained assignments are unchanged.
+- `server.py`: all 24 non-import top-level statements are identical before and after. The
+  first attempt dropped the four `if …: app.mount(…)` blocks at the end of the file (a
+  statement-only tail that the first splitter ignored); `test_server_ui` caught it
+  (`/` and `/xp.css` returned 404) and the blocks were restored verbatim.
+
+### Test runs (phase 4)
+
+```
+scripts/safe-test.sh
+Ran 252 tests in 226.338s
+OK (skipped=24)
+safe-test: status=0 peak_rss_mb=456 wall_s=227 tier=default
+```
+
+```
+RUN_HEAVY_TESTS=1 SAFE_TEST_AS_KB=6291456 scripts/safe-test.sh
+test_output_matches_the_golden_digest (test_head2.TestHead2ToolpathBaseline…) ... ok
+test_output_matches_the_golden_digest (test_toolpath_pipeline.TestSyntheticToolpaths…) ... ok
+test_output_matches_the_golden_digest (test_toolpath_pipeline.TestSyntheticToolpathsFullTarget…) ... ok
+Ran 252 tests in 272.443s
+OK (skipped=6)
+safe-test: status=0 peak_rss_mb=508 wall_s=273 tier=heavy
+```
+
+The size budget is green for the first time: every source module is ≤ 700 lines and every
+test file ≤ 900 (`static/wax_sdf_core.js` stays exempt, with its reason).
+
+### `check_moves.py` (phase 4)
+
+```
+check-moves: unchanged=201 allowed=24 mismatched=0 missing=0 added=0 duplicated=0
+check-moves: OK
+```
+
+Full output in Appendix A.4.
+
+### A.4 Phase 4
+
+```
+unchanged  CollisionEventLog: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  CollisionEventLog.__init__: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  CollisionEventLog.add_run: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  CollisionEventLog.as_dict: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  ConfigError: kinematics.py -> machine_config.py
+unchanged  Diagnostic: kinematics.py -> diagnostics.py
+unchanged  Diagnostic.as_dict: kinematics.py -> diagnostics.py
+unchanged  DiagnosticCollector: kinematics.py -> diagnostics.py
+unchanged  DiagnosticCollector.__init__: kinematics.py -> diagnostics.py
+unchanged  DiagnosticCollector.add: kinematics.py -> diagnostics.py
+unchanged  DiagnosticCollector.as_list: kinematics.py -> diagnostics.py
+unchanged  DiagnosticCollector.extend: kinematics.py -> diagnostics.py
+unchanged  DiagnosticCollector.has: kinematics.py -> diagnostics.py
+unchanged  DiagnosticCollector.has_error: kinematics.py -> diagnostics.py
+unchanged  ForwardKinematics: kinematics.py -> kinematics.py
+unchanged  ForwardKinematicsBatch: kinematics.py -> kinematics.py
+unchanged  FrameCapExceededError: toolpath_sim.py -> toolpath/errors.py
+unchanged  FrameCapExceededError.__init__: toolpath_sim.py -> toolpath/errors.py
+unchanged  FrameCapExceededError.diagnostic: toolpath_sim.py -> toolpath/errors.py
+unchanged  GougeReport: toolpath_sim.py -> toolpath/results.py
+unchanged  InverseKinematics: kinematics.py -> kinematics.py
+unchanged  InverseKinematics.ok: kinematics.py -> kinematics.py
+unchanged  JobCancelled: toolpath_sim.py -> toolpath/errors.py
+unchanged  SimulationRequest: server.py -> server_support/models.py
+unchanged  StockCfg: server.py -> server_support/models.py
+unchanged  ToolCfg: server.py -> server_support/models.py
+unchanged  ToolpathResult: toolpath_sim.py -> toolpath/results.py
+unchanged  _FrontierTooLarge: toolpath_sim.py -> toolpath/resample.py
+unchanged  _azimuth_passes: toolpath_sim.py -> toolpath/joints.py
+unchanged  _bisect_range: toolpath_sim.py -> toolpath/resample.py
+unchanged  _bisect_segments: toolpath_sim.py -> toolpath/resample.py
+unchanged  _body_clear: toolpath_sim.py -> toolpath/finishing.py
+unchanged  _chain_loops: toolpath_sim.py -> toolpath/sections.py
+unchanged  _chain_loops.walk: toolpath_sim.py -> toolpath/sections.py
+unchanged  _clear_line: toolpath_sim.py -> toolpath/finishing.py
+unchanged  _clip_band: toolpath_sim.py -> toolpath/sections.py
+unchanged  _clip_band.close: toolpath_sim.py -> toolpath/sections.py
+unchanged  _clip_band.crossing_parameters: toolpath_sim.py -> toolpath/sections.py
+unchanged  _clip_band.inside: toolpath_sim.py -> toolpath/sections.py
+unchanged  _clip_band.mix_normal: toolpath_sim.py -> toolpath/sections.py
+unchanged  _clip_band.push: toolpath_sim.py -> toolpath/sections.py
+unchanged  _collision_log_header: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  _collision_log_target: server.py -> server_support/collision_report.py
+unchanged  _collision_report: server.py -> server_support/collision_report.py
+unchanged  _column: server.py -> server_support/encoding.py
+unchanged  _deep_merge: server.py -> server.py
+unchanged  _degrees_wrapped: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  _encode_mesh: server.py -> server_support/encoding.py
+unchanged  _encode_trajectory: server.py -> server_support/encoding.py
+unchanged  _encode_trajectory.scalar: server.py -> server_support/encoding.py
+unchanged  _encode_trajectory.vectors: server.py -> server_support/encoding.py
+unchanged  _error_detail: server.py -> server.py
+unchanged  _finish_job: server.py -> server.py
+unchanged  _finite: kinematics.py -> kinematics.py
+unchanged  _fk_frame: toolpath_sim.py -> toolpath/joints.py
+unchanged  _frame_fk: kinematics.py -> kinematics.py
+unchanged  _frame_pose: toolpath_sim.py -> toolpath/joints.py
+unchanged  _gouge_at_pose: toolpath_sim.py -> toolpath/gouges.py
+unchanged  _gouge_candidates: toolpath_sim.py -> toolpath/gouges.py
+unchanged  _gouge_depth: toolpath_sim.py -> toolpath/gouges.py
+unchanged  _gouge_diagnostic: toolpath_sim.py -> toolpath/gouges.py
+unchanged  _gouge_local_table: toolpath_sim.py -> toolpath/gouges.py
+unchanged  _gouge_pose_samples: toolpath_sim.py -> toolpath/gouges.py
+unchanged  _heated_gouge_samples: toolpath_sim.py -> toolpath/gouges.py
+unchanged  _heated_gouge_samples.point: toolpath_sim.py -> toolpath/gouges.py
+unchanged  _job_progress: server.py -> server.py
+unchanged  _job_progress.on_progress: server.py -> server.py
+unchanged  _joint: toolpath_sim.py -> toolpath/joints.py
+unchanged  _joint_body: toolpath_sim.py -> toolpath/joints.py
+unchanged  _joint_corners: toolpath_sim.py -> toolpath/resample.py
+unchanged  _joints_of: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  _local_reporter: toolpath_sim.py -> toolpath/progress.py
+unchanged  _local_reporter.report: toolpath_sim.py -> toolpath/progress.py
+unchanged  _max_events_per_code: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  _melt_kerf: toolpath_sim.py -> toolpath/placement.py
+unchanged  _merge_limits: kinematics.py -> machine_config.py
+unchanged  _monotonic: server.py -> server.py
+unchanged  _new_job: server.py -> server.py
+unchanged  _overrides: server.py -> server.py
+unchanged  _pose_for_axis: toolpath_sim.py -> toolpath/placement.py
+unchanged  _pose_of: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  _preflight: server.py -> server.py
+unchanged  _project_normal: kinematics.py -> kinematics.py
+unchanged  _prune_jobs: server.py -> server.py
+unchanged  _reachable_floor: toolpath_sim.py -> toolpath/joints.py
+unchanged  _read_json: kinematics.py -> machine_config.py
+unchanged  _resample: toolpath_sim.py -> toolpath/sections.py
+unchanged  _resample.sample: toolpath_sim.py -> toolpath/sections.py
+unchanged  _resolve_preset_mesh: server.py -> server.py
+unchanged  _run_job: server.py -> server.py
+unchanged  _run_sculpt_and_sim: server.py -> server.py
+unchanged  _run_sculpt_and_sim.emit: server.py -> server.py
+unchanged  _safe_radius: toolpath_sim.py -> toolpath/finishing.py
+unchanged  _sample_poses: toolpath_sim.py -> toolpath/finishing.py
+unchanged  _scan_gouges: toolpath_sim.py -> toolpath/gouges.py
+unchanged  _shrink_samples: toolpath_sim.py -> toolpath/gouges.py
+unchanged  _split_closed_loop: toolpath_sim.py -> toolpath/sections.py
+unchanged  _split_closed_loop.arc: toolpath_sim.py -> toolpath/sections.py
+unchanged  _split_closed_loop.descents: toolpath_sim.py -> toolpath/sections.py
+unchanged  _start_job_worker: server.py -> server.py
+unchanged  _theta_grid: toolpath_sim.py -> toolpath/joints.py
+unchanged  _tip_joint: toolpath_sim.py -> toolpath/joints.py
+unchanged  _tool_body_clearance: toolpath_sim.py -> toolpath/finishing.py
+unchanged  _unreachable_event: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  _unreachable_event.span: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  _validation_error: server.py -> server.py
+unchanged  _vkey: toolpath_sim.py -> toolpath/sections.py
+unchanged  _wrap_angle: toolpath_sim.py -> toolpath/joints.py
+unchanged  _wrap_deg: kinematics.py -> kinematics.py
+unchanged  _write_collision_log: server.py -> server_support/collision_report.py
+unchanged  build_finishing: toolpath_sim.py -> toolpath/finishing.py
+unchanged  build_finishing.link: toolpath_sim.py -> toolpath/finishing.py
+unchanged  build_roughing: toolpath_sim.py -> toolpath/roughing.py
+unchanged  build_trajectory: kinematics.py -> kinematics.py
+unchanged  cutter_location: toolpath_sim.py -> toolpath/placement.py
+unchanged  detect_gouges: toolpath_sim.py -> toolpath/gouges.py
+unchanged  detect_gouges_detailed: toolpath_sim.py -> toolpath/gouges.py
+unchanged  entry_moves: toolpath_sim.py -> toolpath/finishing.py
+unchanged  exit_moves: toolpath_sim.py -> toolpath/finishing.py
+unchanged  finishing_phi: toolpath_sim.py -> toolpath/placement.py
+unchanged  forward_kinematics: kinematics.py -> kinematics.py
+unchanged  forward_kinematics_batch: kinematics.py -> kinematics.py
+unchanged  generate_synthetic_carve_path.close_broadside_run: toolpath_sim.py -> toolpath/pipeline.py
+unchanged  generate_synthetic_carve_path.phase_sink: toolpath_sim.py -> toolpath/pipeline.py
+unchanged  generate_synthetic_carve_path.phase_sink.report: toolpath_sim.py -> toolpath/pipeline.py
+unchanged  gouge_sample_poses: toolpath_sim.py -> toolpath/gouges.py
+unchanged  health: server.py -> server.py
+unchanged  inverse_kinematics_with_policy: kinematics.py -> kinematics.py
+unchanged  load_config: kinematics.py -> machine_config.py
+unchanged  max_engaged_displacement: toolpath_sim.py -> toolpath/resample.py
+unchanged  merge_geometry: kinematics.py -> machine_config.py
+unchanged  phi_selection_policy: kinematics.py -> kinematics.py
+unchanged  presets: server.py -> server.py
+unchanged  radial_profiles: toolpath_sim.py -> toolpath/sections.py
+unchanged  resample_path: toolpath_sim.py -> toolpath/resample.py
+unchanged  sculpt_and_sim: server.py -> server.py
+unchanged  sculpt_and_sim_job: server.py -> server.py
+unchanged  sculpt_and_sim_job_cancel: server.py -> server.py
+unchanged  sculpt_and_sim_job_result: server.py -> server.py
+unchanged  sculpt_and_sim_job_status: server.py -> server.py
+unchanged  section_contour: toolpath_sim.py -> toolpath/sections.py
+unchanged  section_polylines: toolpath_sim.py -> toolpath/sections.py
+unchanged  segment_timing: kinematics.py -> kinematics.py
+unchanged  shadow_radius: toolpath_sim.py -> toolpath/sections.py
+unchanged  soft_limit_runs: toolpath_sim.py -> toolpath/collision_log.py
+unchanged  sweep_length: toolpath_sim.py -> toolpath/resample.py
+unchanged  tool_body_penetrates: toolpath_sim.py -> toolpath/placement.py
+unchanged  validate_config: kinematics.py -> machine_config.py
+unchanged  validate_joint: toolpath_sim.py -> toolpath/joints.py
+unchanged  validate_joints: kinematics.py -> kinematics.py
+unchanged  ClientLoadError: static/app.js -> static/studio/simulation.js
+unchanged  acknowledgeJob: static/app.js -> static/studio/jobs.js
+unchanged  anyMenuOpen: static/app.js -> static/studio/shell.js
+unchanged  appendDiagnostic: static/app.js -> static/studio/status.js
+unchanged  applySlidersEnabled: static/app.js -> static/studio/status.js
+unchanged  applyUploadLimits: static/app.js -> static/studio/api.js
+unchanged  attachPageHide: static/app.js -> static/studio/jobs.js
+unchanged  closeHelpDialog: static/app.js -> static/studio/shell.js
+unchanged  closeMenus: static/app.js -> static/studio/shell.js
+unchanged  collisionReport: static/app.js -> static/studio/status.js
+unchanged  copyCollisionJson: static/app.js -> static/studio/status.js
+unchanged  decodeBase64: static/app.js -> static/studio/decode.js
+unchanged  decodeColumns: static/app.js -> static/studio/decode.js
+unchanged  detachPageHide: static/app.js -> static/studio/jobs.js
+unchanged  downloadCollisionJson: static/app.js -> static/studio/status.js
+unchanged  enrichCollisionRun: static/app.js -> static/studio/status.js
+unchanged  fetchJobResult: static/app.js -> static/studio/jobs.js
+unchanged  frameAt: static/app.js -> static/studio/decode.js
+unchanged  handleRigEvent: static/app.js -> static/studio/scene.js
+unchanged  hideProcessingOverlay: static/app.js -> static/studio/jobs.js
+unchanged  jobErrorText: static/app.js -> static/studio/jobs.js
+unchanged  jobFailureMessage: static/app.js -> static/studio/jobs.js
+unchanged  jobRequest: static/app.js -> static/studio/jobs.js
+unchanged  loadLimits: static/app.js -> static/studio/api.js
+unchanged  loadPresets: static/app.js -> static/studio/api.js
+unchanged  openHelpDialog: static/app.js -> static/studio/shell.js
+unchanged  openMenu: static/app.js -> static/studio/shell.js
+unchanged  pause: static/app.js -> static/studio/transport.js
+unchanged  phaseLabel: static/app.js -> static/studio/jobs.js
+unchanged  pollJob: static/app.js -> static/studio/jobs.js
+unchanged  populatePresetMenu: static/app.js -> static/studio/api.js
+unchanged  previewThreeMf: static/app.js -> static/studio/model_panel.js
+unchanged  renderCollisionLog: static/app.js -> static/studio/status.js
+unchanged  renderDiagnostics: static/app.js -> static/studio/status.js
+unchanged  reportClientLoadFailure: static/app.js -> static/studio/simulation.js
+unchanged  reportJobFailure: static/app.js -> static/studio/jobs.js
+unchanged  requestJson: static/app.js -> static/studio/api.js
+unchanged  resetProgress: static/app.js -> static/studio/jobs.js
+unchanged  selectPreset: static/app.js -> static/studio/api.js
+unchanged  setProgressLabel: static/app.js -> static/studio/jobs.js
+unchanged  setStatusState: static/app.js -> static/studio/status.js
+unchanged  setStatusText: static/app.js -> static/studio/status.js
+unchanged  showProcessingOverlay: static/app.js -> static/studio/jobs.js
+unchanged  start: static/app.js -> static/app.js
+unchanged  stepBy: static/app.js -> static/studio/transport.js
+unchanged  stockPresetValue: static/app.js -> static/studio/simulation.js
+unchanged  syncSliderOutputs: static/app.js -> static/studio/shell.js
+unchanged  togglePlay: static/app.js -> static/studio/transport.js
+unchanged  updateProgress: static/app.js -> static/studio/jobs.js
+unchanged  updateStatusCells: static/app.js -> static/studio/transport.js
+unchanged  waitForNextPoll: static/app.js -> static/studio/jobs.js
+allowed    generate_synthetic_carve_path: toolpath_sim.py -> toolpath/pipeline.py (qualified names only)
+allowed    addPreviewGeometry: static/app.js -> static/studio/model_panel.js (view./hooks. rewrite only)
+allowed    applyMachineDetail: static/app.js -> static/studio/scene.js (view./hooks. rewrite only)
+allowed    carveToEnd: static/app.js -> static/studio/transport.js (view./hooks. rewrite only)
+allowed    clearPreview: static/app.js -> static/studio/model_panel.js (view./hooks. rewrite only)
+allowed    framePreview: static/app.js -> static/studio/model_panel.js (view./hooks. rewrite only)
+allowed    handleCollision: static/app.js -> static/studio/status.js (view./hooks. rewrite only)
+allowed    handleCustomFile: static/app.js -> static/studio/model_panel.js (view./hooks. rewrite only)
+allowed    handleWaxStatus: static/app.js -> static/studio/status.js (view./hooks. rewrite only)
+allowed    initScene: static/app.js -> static/studio/scene.js (view./hooks. rewrite only)
+allowed    loadSimulation: static/app.js -> static/studio/simulation.js (view./hooks. rewrite only)
+allowed    play: static/app.js -> static/studio/transport.js (view./hooks. rewrite only)
+allowed    resize: static/app.js -> static/studio/scene.js (view./hooks. rewrite only)
+allowed    scrubTo: static/app.js -> static/studio/transport.js (view./hooks. rewrite only)
+allowed    sculptAndSimulate: static/app.js -> static/studio/simulation.js (view./hooks. rewrite only)
+allowed    showFault: static/app.js -> static/studio/status.js (view./hooks. rewrite only)
+allowed    switchMobileTab: static/app.js -> static/studio/shell.js (view./hooks. rewrite only)
+allowed    tick: static/app.js -> static/studio/transport.js (view./hooks. rewrite only)
+allowed    updateProgressElapsed: static/app.js -> static/studio/jobs.js (view./hooks. rewrite only)
+allowed    updateProvenance: static/app.js -> static/studio/scene.js (view./hooks. rewrite only)
+allowed    updateRigAt: static/app.js -> static/studio/transport.js (view./hooks. rewrite only)
+allowed    updateUnassignedNote: static/app.js -> static/studio/scene.js (view./hooks. rewrite only)
+allowed    wakeActiveJob: static/app.js -> static/studio/jobs.js (view./hooks. rewrite only)
+allowed    wireEvents: static/app.js -> static/studio/shell.js (view./hooks. rewrite only)
+check-moves: unchanged=201 allowed=24 mismatched=0 missing=0 added=0 duplicated=0
+check-moves: OK
+```

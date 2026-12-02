@@ -30,9 +30,9 @@ Prerequisite: `ui-client-hardening` is merged (ESLint `no-undef` and the browser
 
 ## 5. Phase 4: kinematics and server helpers
 
-- [ ] 5.1 Move config loading and validation to `machine_config.py` and diagnostics to `diagnostics.py`; `kinematics` re-exports them
-- [ ] 5.2 Move the request models, encoding and collision-report helpers to `server_support/`; keep the guard, job store, worker and endpoints in `server.py`
-- [ ] 5.3 Run `check_moves.py`, the default tier and the heavy tier: clean, goldens match
+- [x] 5.1 Move config loading and validation to `machine_config.py` and diagnostics to `diagnostics.py`; `kinematics` re-exports them
+- [x] 5.2 Move the request models, encoding and collision-report helpers to `server_support/`; keep the guard, job store, worker and endpoints in `server.py`
+- [x] 5.3 Run `check_moves.py`, the default tier and the heavy tier: clean, goldens match
 
 ## 6. Phase 5: guards
 
