@@ -40,5 +40,5 @@ Prerequisite: `ui-client-hardening` is merged (ESLint `no-undef` and the browser
 
 ## 7. Verification & Empirical Audit
 
-- [ ] 7.1 Run the default tier, `--node` and the heavy tier once on the final code; record test counts (equal to the base plus the new structure tests), goldens, `peak_rss_mb` and `wall_s`
-- [ ] 7.2 Populate verification.md: the Requirement Adherence Matrix (`module-structure`), the per-phase `check_moves.py` reports, a line-count table before and after, resolved assumptions and verbatim execution logs
+- [x] 7.1 Run the default tier, `--node` and the heavy tier once on the final code; record test counts (equal to the base plus the new structure tests), goldens, `peak_rss_mb` and `wall_s`
+- [x] 7.2 Populate verification.md: the Requirement Adherence Matrix (`module-structure`), the per-phase `check_moves.py` reports, a line-count table before and after, resolved assumptions and verbatim execution logs

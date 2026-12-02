@@ -14,7 +14,7 @@
 | Test runner | `scripts/safe-test.sh` only (AGENTS.md). Exit `75` = lock/memory floor, exit `4` = peak-RSS budget. |
 | Heavy tier | `RUN_HEAVY_TESTS=1 SAFE_TEST_AS_KB=6291456 scripts/safe-test.sh` (the AGENTS.md 8 GiB / 9,216 MiB floor is refused in this container; the 6 GiB cap keeps the floor at `max(4608, 6144+512) = 6656` MiB) |
 
-Status: **in progress** — see the phase table at the end.
+Status: **complete** — all seven phases implemented, five commits, every tier green.
 
 ## 2. Baseline recorded before any change (task 1.1)
 
@@ -73,7 +73,7 @@ in the node lane).
 
 ## 3. Phase 1 — `toolpath/` package and the `toolpath_sim` facade (tasks 1.x, 2.1–2.3)
 
-Commit: _pending_.
+Commit: `27294a5`.
 
 ### What moved
 
@@ -398,7 +398,7 @@ check-moves: OK
 
 ## 4. Phase 2 — test split (tasks 3.1–3.4)
 
-Commit: _pending_.
+Commit: `2fafafb`.
 
 `tests/test_carver_sim.py` (3,066 lines, 27 classes, 131 `test_*` methods) became ten area
 files. Class names, method names and bodies are unchanged; the file was split by class,
@@ -700,7 +700,7 @@ check-moves: OK
 
 ## 5. Phase 3 — studio client split (tasks 4.1–4.4)
 
-Commit: _pending_.
+Commit: `073d3c5`.
 
 `static/app.js` (1,645 lines, 74 top-level functions) became a 85-line entry point plus ten
 modules in `static/studio/`. The entry keeps the `/app.js` URL, so `static/index.html` is
@@ -1033,7 +1033,7 @@ check-moves: OK
 
 ## 6. Phase 4 — `kinematics` and `server` helpers (tasks 5.1–5.3)
 
-Commit: _pending_.
+Commit: `78519aa`.
 
 ### `kinematics.py` → `machine_config.py` + `diagnostics.py`
 
@@ -1340,7 +1340,7 @@ check-moves: OK
 
 ## 7. Phase 5 — the guards, and their negative cases (task 6.1)
 
-Commit: _pending_.
+Commit: `b1fd69a`.
 
 Both structure guards run green on the final tree:
 
@@ -1374,3 +1374,173 @@ The suite also carries the same three negative cases as permanent tests
 (`test_an_over_budget_file_is_named_with_its_line_count`,
 `test_a_facade_patch_is_rejected`, `an injected cycle is reported`), so a regression in the
 detector itself fails the tier.
+
+## 8. Final verification on the finished tree (task 7.1)
+
+All three tiers were run once more on the final commit (`b1fd69a`), after the phase-5
+guard proof.
+
+```
+scripts/safe-test.sh
+Ran 252 tests in 225.066s
+OK (skipped=24)
+safe-test: status=0 peak_rss_mb=455 wall_s=226 tier=default
+```
+
+```
+scripts/safe-test.sh --node
+1..53
+# tests 53
+# suites 0
+# pass 52
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+safe-test: status=0 peak_rss_mb=249 wall_s=83 tier=default
+```
+
+```
+RUN_HEAVY_TESTS=1 SAFE_TEST_AS_KB=6291456 scripts/safe-test.sh
+Ran 252 tests in 271.723s
+OK (skipped=6)
+safe-test: status=0 peak_rss_mb=507 wall_s=272 tier=heavy
+```
+
+The three golden digests were also re-run on their own:
+
+```
+RUN_HEAVY_TESTS=1 SAFE_TEST_AS_KB=6291456 scripts/safe-test.sh \
+  tests.test_toolpath_pipeline.TestSyntheticToolpaths.test_output_matches_the_golden_digest \
+  tests.test_toolpath_pipeline.TestSyntheticToolpathsFullTarget.test_output_matches_the_golden_digest \
+  tests.test_head2.TestHead2ToolpathBaseline.test_output_matches_the_golden_digest
+test_output_matches_the_golden_digest (tests.test_toolpath_pipeline.TestSyntheticToolpathsFullTarget…) ... ok
+test_output_matches_the_golden_digest (tests.test_head2.TestHead2ToolpathBaseline…) ... ok
+Ran 3 tests in 32.366s
+OK
+safe-test: status=0 peak_rss_mb=238 wall_s=33 tier=heavy
+```
+
+No commit on this branch touches `tests/fixtures/golden_*.json`
+(`git log 406fc32..HEAD -- tests/fixtures/golden_*.json` is empty).
+
+| Tier | Tests | Skipped | Result | peak_rss_mb | wall_s | Budget |
+| :--- | ---: | ---: | :--- | ---: | ---: | :--- |
+| default | 252 | 24 | `OK` | 455 | 226 | ≤ 1536 MB, ≤ 600 s |
+| node | 53 | 1 | 52 pass | 249 | 83 | — |
+| heavy | 252 | 6 | `OK` | 507 | 272 | ≤ 1536 MB, ≤ 600 s |
+
+## 9. Requirement Adherence Audit Matrix (`module-structure`)
+
+| Requirement | Scenario | Verifying evidence | Status |
+| :--- | :--- | :--- | :--- |
+| Toolpath package behind the `toolpath_sim` facade | Existing importers are untouched | `tests/test_module_structure.py::FacadeTest::test_facade_defines_nothing_and_exports_the_inventory` (all 36 inventory names resolve); `tests._reference`, `_profile_probe`, `_probe_shim`, `_phase_probe` and `scripts/sweep_path` import cleanly; the full default tier runs them | PASS |
+| | The facade defines nothing | `FacadeTest::test_facade_defines_nothing_and_exports_the_inventory` (AST: docstring + imports + `__all__` only; `toolpath/__init__.py` has no statements); negative case `test_a_facade_definition_is_rejected` | PASS |
+| Studio client split behind the `app.js` entry | Guards cover the new modules | `tests/test_xp_ui_lint.mjs` (emoji, zero-trig, `+Y`-up over `app.js` + every `static/studio/*.js`), `tests/test_wax_sdf.mjs` zero-trig; planted `Math.sin` in `decode.js` → `'static/studio/decode.js must contain zero Math.sin'`; planted emoji in `api.js` → `static/studio/api.js contains emoji "😀"` | PASS |
+| | The studio still loads end to end | browser smoke tests 1–7 on the split client, unchanged (default toolpath load, 20-frame tip tracking, orbit/phi, tool-only detail, GLB fallback, wax colours) | PASS |
+| Kinematics and server keep their public modules | Spec-pinned server state stays in `server.py` | `tests/test_module_structure.py::ServerPlacementTest` (`_GEN_SEMAPHORE`, `_JOBS`, `_JOBS_LOCK`, 7 `@app` routes; no route or store in `server_support/`); `test_server_api` exercises every endpoint | PASS |
+| | `kinematics` keeps its public names | `FacadeTest::test_kinematics_keeps_its_public_names` (all 10 inventory names); `test_kinematics` and `test_tool_model` run against the re-exports | PASS |
+| The decomposition is move-only | Mechanical proof of move-only | `scripts/check_moves.py --base 406fc324…`: `unchanged=201 allowed=24 mismatched=0 missing=0 added=0` (the 24 allowed are 1 Python definition and 23 studio functions differing only by a `view.`/`hooks.` prefix); top-level statements compared separately (all 22 `app.js` statements, all 24 `server.py` statements, and all 7 `kinematics.py` module-level assignments — 4 moved byte-identically to `machine_config.py`, 3 retained) | PASS |
+| | Goldens unchanged | `test_output_matches_the_golden_digest` ×3 (short-stock in the default tier; `base_head` and `head_2` in the heavy tier) after every phase; golden files untouched | PASS |
+| Size budget | A regrown file fails | `tests/test_module_structure.py::SizeBudgetTest`; live probe: a 702-line `static/studio/zz_oversize_probe.js` → `'static/studio/zz_oversize_probe.js: 702 lines (source budget 700)'` | PASS |
+| Acyclic module graphs | A cycle is rejected | `tests/test_studio_modules.mjs` (`findCycles`), live probe: `zz_cycle_a.js` ⇄ `zz_cycle_b.js` → `not ok 10 - the studio import graph is acyclic` naming the cycle; Python side: `IsolationTest::test_every_module_imports_alone` imports every `toolpath.*`, `machine_config`, `diagnostics` and `server_support.*` module alone in a fresh `python -I`, then all of them together | PASS |
+| Tests patch defining modules | A facade patch is rejected | `tests/test_module_structure.py::PatchRuleTest`; live probe `tests/test_zz_probe_facade_patch.py` → `'…:8 patches a toolpath_sim attribute; patch the defining module (toolpath.gouges, toolpath.resample)'`; the three tunable patches now patch `toolpath.gouges` / `toolpath.resample` | PASS |
+
+### Non-normative checks
+
+| Check | Evidence | Status |
+| :--- | :--- | :--- |
+| No source module > 700 lines, no test file > 900 | `size_violations(ROOT) == []` (largest source `server.py` 655; largest test `tests/test_server_api.py` 723) | PASS |
+| Test-count invariant | 242 before → 252 after in both default and heavy tiers (the +10 is `tests/test_module_structure.py`); node 46 → 53 (+6 studio, +1 studio-wide trig guard) | PASS |
+| ESLint clean | `npm run test:node` runs `eslint .` first; no errors | PASS |
+| Manual "Studio sanity" check (`tests.md`) | Left to the maintainer — it needs a real browser over the tunnel | DEFERRED |
+
+## 10. Line-count table (before → after)
+
+| File | Before | After | Budget |
+| :--- | ---: | ---: | ---: |
+| `toolpath_sim.py` | 2,759 | 100 (facade) | 700 |
+| `toolpath/` (13 files) | — | 2,867 (largest `finishing.py` 527) | 700 each |
+| `tests/test_carver_sim.py` | 3,066 | — (split into 10 files) | 900 |
+| `tests/test_*.py` area files (10) | — | 3,246 (largest `test_server_api.py` 723) | 900 each |
+| `static/app.js` | 1,645 | 85 (entry) | 700 |
+| `static/studio/` (10 files) | — | 1,670 (largest `shell.js` 243) | 700 each |
+| `kinematics.py` | 837 | 577 | 700 |
+| `machine_config.py` | — | 199 | 700 |
+| `diagnostics.py` | — | 99 | 700 |
+| `server.py` | 755 | 655 | 700 |
+| `server_support/` (4 files) | — | 176 (largest 63) | 700 each |
+| `static/wax_sdf_core.js` | 1,014 | 1,014 | exempt (reason in the test) |
+| `tests/test_module_structure.py` | — | 386 | 900 |
+| `tests/test_studio_modules.mjs` | — | 241 | 900 |
+| `scripts/check_moves.py` | — | 288 (dev-only tool) | — |
+
+No file grew: every original monolith is under its budget and the new modules are all far
+below it. `toolpath_sim.py`'s 100 lines are the docstring, 36 re-exported names and
+`__all__`.
+
+## 11. Resolved assumptions & empirical proof
+
+| Assumption (research.md) | Outcome | Evidence |
+| :--- | :--- | :--- |
+| No moved toolpath function relies on `toolpath_sim`'s module globals beyond the listed constants | **Confirmed.** Each `toolpath.*` module imports on its own in a fresh `python -I`, and the AST check found no name changes. The only shared mutable object, `RESAMPLE_STATS`, is mutated in place by `toolpath.resample`, so the facade re-export is the same dict (`tests/_probe_shim` reads it) | `IsolationTest`, `check_moves.py` |
+| Splitting `app.js` needs no circular imports once callbacks are registered by the entry | **Confirmed with two seams beyond the D3 example.** `status` ⇄ `transport` and `transport` ⇄ `simulation` are the real cycles; both are cut by `context.hooks` (`hooks.pause`/`hooks.updateRigAt`/`hooks.updateStatusCells` and `hooks.sculptAndSimulate`). `shell` reaches everything upward through hooks as well | `tests/test_studio_modules.mjs` (acyclic), browser smoke tests |
+| Heavy goldens still match after every phase | **Confirmed** after phases 1, 2 and 4 and on the final tree | the three golden tests in each heavy run |
+| ESLint `no-undef` from `ui-client-hardening` catches every missed client import | **Confirmed — it caught four.** The first generated split missed `listFormats` (a template-literal expression the identifier scan had stripped), a spread (`...previewGroup` read as a property access), `RAD_TO_DEG` inside a template literal, and `DEFAULT_LIMITS` in a spread | `npx eslint .` output during phase 3 |
+| (new) A facade patch in the tests would silently no-op | **Confirmed.** `patch.multiple(toolpath_sim, build_roughing=…)` stopped affecting the pipeline the moment `generate_synthetic_carve_path` imported the name directly, and three tunable patches stopped applying. Fixed by qualifying the calls in `toolpath.pipeline` and moving the patches to the defining modules | `check_moves.py` (`allowed` line), `TestProgressWeights` |
+| (new) `check_moves.py`'s body comparison is enough | **Refuted for statements.** It compares function/class bodies only; it missed a dropped `for`-loop body in `context.js` (ESLint caught it) and four dropped `app.mount(...)` blocks in `server.py` (the server UI tests caught them). Both were restored verbatim, and the statement-level comparison is now part of the per-phase evidence | §5, §6 |
+
+## 12. Nomenclature & code symbol audit
+
+| Glossary term (research.md) | Where it appears in the code | Match |
+| :--- | :--- | :--- |
+| move-only | `scripts/check_moves.py` (docstring, report), this file | yes |
+| facade | `toolpath_sim.py` (docstring: "re-export"), `kinematics.py` (`# Re-exported so every existing ``kinematics`` importer keeps working (D4).`) | yes |
+| defining module | `tests/test_module_structure.py` (`patch the defining module (toolpath.gouges, toolpath.resample)`) | yes |
+| studio client | `static/app.js` docstring ("the studio client in `./studio/`"), `tests/test_studio_modules.mjs`, `tests/test_xp_ui_lint.mjs` (`studioSources`) | yes |
+| size budget | `tests/test_module_structure.py` (`SOURCE_BUDGET`, `TEST_BUDGET`, `EXEMPTIONS`) | yes |
+
+Public names: every function, class and constant kept its name. The only new names are the
+modules themselves (`toolpath.*`, `machine_config`, `diagnostics`, `server_support.*`,
+`static/studio/*.js`), the two new objects `context.view` and `context.hooks`, and
+`scripts/check_moves.py`. No test was renamed; the ten area files keep their class names.
+
+## 13. Open items for the maintainer
+
+1. **`npm ci` fails `EINTEGRITY` on `three@0.187.0`** in this container: the registry
+   tarball hash differs from `package-lock.json`. `node_modules` was copied from the merged
+   `ui-client-hardening` worktree, so the node lane runs against the same tree as
+   `origin/main`. The lockfile entry was **not** edited and `--force`/`--no-package-lock`
+   were not used. A maintainer needs to re-resolve that one entry (or pin the registry)
+   before a clean CI install can succeed.
+2. **Manual "Studio sanity"** (`tests.md`): open the studio over the tunnel, generate a
+   toolpath on load, exercise playback, scrub, menus, tabs, help, upload refusal and the
+   collision log; confirm the network panel loads each `static/studio/*.js` once. Not
+   performed here (no browser over the tunnel in this session); the automated browser smoke
+   test covers load, slider replay and the client-error path.
+
+## 14. Quick re-verification (60-second audit)
+
+```bash
+# 1. the move is mechanical (about 2 s)
+.venv/bin/python scripts/check_moves.py --base 406fc3248f9e3acad8e854ea5539433a19c44be9
+
+# 2. structure guards: facade, isolation, size, patch rule, server placement (about 7 s)
+scripts/safe-test.sh tests/test_module_structure.py
+
+# 3. the node lane: ESLint, studio graph, decode/jobs units, UI guards, browser smoke (about 85 s)
+scripts/safe-test.sh --node
+```
+
+Expected: `check-moves: OK` with `unchanged=201 allowed=24`, `Ran 10 tests … OK`, and
+`# pass 52 / # fail 0` with one skipped benchmark.
+
+## 15. Phase status
+
+| Phase | Commit | Default tier | Heavy tier | Node lane |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 — `toolpath/` package + facade (+ group-1 scaffolding) | `27294a5` | 252, 2 expected guard failures | 252, goldens ok, size guard red | red (studio missing, by design) |
+| 2 — test split | `2fafafb` | 252, size guard only | 252, goldens ok, size guard only | — |
+| 3 — studio client | `073d3c5` | 252, size guard only | — | 53, 0 fail |
+| 4 — `machine_config`/`diagnostics`/`server_support` | `78519aa` | 252, **OK** | 252, **OK**, goldens ok | — |
+| 5 — guard proof | `b1fd69a` | 252, **OK** | 252, **OK** | 53, 0 fail |
