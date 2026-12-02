@@ -16,10 +16,10 @@ Prerequisite: `ui-client-hardening` is merged (ESLint `no-undef` and the browser
 
 ## 3. Phase 2: test split
 
-- [ ] 3.1 Split `tests/test_carver_sim.py` per D6, moving shared preamble helpers to `tests/_fixtures.py`; keep class names
+- [x] 3.1 Split `tests/test_carver_sim.py` per D6, moving shared preamble helpers to `tests/_fixtures.py`; keep class names
 - [x] 3.2 Move the three tunable patches to their defining modules (`toolpath.gouges`, `toolpath.resample`) — landed with phase 1 so that commit is green (a facade patch became a silent no-op)
-- [ ] 3.3 Update `TestTiers` imports and AGENTS.md's targeted-run example (`tests/test_carver_sim.py` → a new area file)
-- [ ] 3.4 Run the default and heavy tiers: identical test counts, all pass, goldens match
+- [x] 3.3 Update `TestTiers` imports and AGENTS.md's targeted-run example (`tests/test_carver_sim.py` → a new area file)
+- [x] 3.4 Run the default and heavy tiers: identical test counts, all pass, goldens match
 
 ## 4. Phase 3: studio client
 
