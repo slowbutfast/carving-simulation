@@ -207,7 +207,9 @@ class TestRuntimeNeverDependsOnOcp(unittest.TestCase):
                     self.assertFalse(node.module.split(".")[0] == "OCP", name)
 
     def test_static_js_does_not_reference_the_step_file(self):
-        for path in (ROOT / "static").glob("*.js"):
+        sources = [*sorted((ROOT / "static").glob("*.js")),
+                   *sorted((ROOT / "static" / "studio").glob("*.js"))]
+        for path in sources:
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(".stp", text, path.name)
 

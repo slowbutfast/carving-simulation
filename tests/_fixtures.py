@@ -11,6 +11,7 @@ bring back the "never freed" problem this change removes.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Mapping
 
 import numpy as np
@@ -18,6 +19,10 @@ import trimesh
 
 import face_sculpt
 import kinematics
+
+ROOT = Path(__file__).resolve().parents[1]
+#: Committed golden digests and hardware fixtures live beside this module.
+GOLDEN_DIR = ROOT / "tests" / "fixtures"
 
 SHORT_STOCK_H_MM = 40.0
 #: Keep the scaled crown below the stock top so no cutter pose clips it.
@@ -79,3 +84,48 @@ def short_stock_target(
     return trimesh.Trimesh(
         vertices=vertices, faces=np.asarray(sculpted.faces).copy(), process=False
     )
+
+
+def load_config(**overrides):
+    cfg = kinematics.load_config()
+    for dotted, value in overrides.items():
+        node = cfg
+        parts = dotted.split(".")
+        for part in parts[:-1]:
+            node = node[part]
+        node[parts[-1]] = value
+    return cfg
+
+
+class _FakeNeedle(trimesh.Trimesh):
+    """Probe mesh: a vertical spike whose side panels share the section plane.
+
+    Only planar slicing sees the spike; an azimuthal vertex wedge (the old
+    implementation) would miss it entirely.
+    """
+
+    @classmethod
+    def build(cls) -> "_FakeNeedle":
+        body = trimesh.creation.box(extents=(30.0, 30.0, 40.0))
+        body.apply_translation([0.0, 0.0, 30.0])
+        needle = trimesh.creation.box(extents=(1.6, 1.6, 16.0))
+        needle.apply_translation([20.0, 0.0, 48.0])
+        mesh = trimesh.util.concatenate([body, needle])
+        mesh = cls(vertices=mesh.vertices, faces=mesh.faces, process=False)
+        return mesh
+
+
+# ---------------------------------------------------------------------------
+# toolpath-performance: equivalence with the pre-optimisation implementations
+# ---------------------------------------------------------------------------
+
+SLIDERS_DEMO = {"nose": 1.0, "chin": 0.6, "brow": 0.4}
+
+
+def _demo_params(config):
+    params = dict(config["toolpath"])
+    params.update(config["presets"]["demo"])
+    params["rapid_clearance_mm"] = float(
+        config["stock"].get("retract_clearance_mm", params.get("rapid_clearance_mm", 6.0))
+    )
+    return params

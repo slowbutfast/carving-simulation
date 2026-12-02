@@ -511,8 +511,12 @@ test('truncateRuns clamps a straddling run and drops later ones', () => {
   );
 });
 
-test('CAD rig and app contain no kinematic trig', () => {
-  for (const rel of ['static/cad_rig.js', 'static/app.js']) {
+test('CAD rig and the studio contain no kinematic trig', () => {
+  const studio = ['static/app.js'];
+  for (const name of fs.readdirSync(path.join(ROOT, 'static', 'studio')).sort()) {
+    if (name.endsWith('.js')) studio.push(`static/studio/${name}`);
+  }
+  for (const rel of ['static/cad_rig.js', ...studio]) {
     const source = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.equal(
       /Math\.(sin|cos)\s*\(/.test(source),

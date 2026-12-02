@@ -10,7 +10,7 @@ RSS. Do not run tests any other way.
 Run only the files you touched, in the foreground:
 
 ```bash
-scripts/safe-test.sh tests/test_carver_sim.py
+scripts/safe-test.sh tests/test_toolpath_pipeline.py
 scripts/safe-test.sh tests/test_tool_model.py tests/test_machine_cad.py
 ```
 

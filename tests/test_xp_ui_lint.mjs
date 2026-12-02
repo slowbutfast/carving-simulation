@@ -17,6 +17,19 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 
+// The studio client is `static/app.js` (the entry) plus `static/studio/*.js`.
+// Every file-scoped guard below iterates all of them, so a module that moves
+// out of app.js stays covered.
+const studioFiles = () => {
+  const files = ['static/app.js'];
+  for (const name of fs.readdirSync(path.join(ROOT, 'static', 'studio')).sort()) {
+    if (name.endsWith('.js')) files.push(`static/studio/${name}`);
+  }
+  return files;
+};
+const studioSources = () => studioFiles().map((relative) => [relative, read(relative)]);
+const studioText = () => studioSources().map(([, source]) => source).join('\n');
+
 const hasClass = (source, name) =>
   new RegExp(`class="[^"]*\\b${name}\\b[^"]*"`).test(source);
 
@@ -107,8 +120,8 @@ test('xp.css defines XP chrome, transport dock and 3D material tokens', () => {
   assert.match(css, /--cutter-hot\s*:\s*#f97316/);
 });
 
-test('app.js wires ResizeObserver, the CAD rig, gallery scene and simulation API', () => {
-  const app = read('static/app.js');
+test('the studio wires ResizeObserver, the CAD rig, gallery scene and simulation API', () => {
+  const studio = studioText();
   for (const needle of [
     'ResizeObserver',
     'CadCarverRig',
@@ -120,14 +133,24 @@ test('app.js wires ResizeObserver, the CAD rig, gallery scene and simulation API
     'Provenance',
     'Unassigned',
   ]) {
-    assert.ok(app.includes(needle), `app.js must contain ${needle}`);
+    assert.ok(studio.includes(needle), `the studio must contain ${needle}`);
   }
-  assert.ok(app.includes('/api/sculpt-and-sim'), 'app.js must POST to /api/sculpt-and-sim');
-  assert.ok(/\bPOST\b/.test(app), 'app.js must use POST');
+  assert.ok(
+    studio.includes('/api/sculpt-and-sim'),
+    'the studio must POST to /api/sculpt-and-sim'
+  );
+  assert.ok(/\bPOST\b/.test(studio), 'the studio must use POST');
+});
 
-  assert.ok(!app.includes('camera.up.set(0, 0, 1)'), 'app.js must not flip the up axis');
-  assert.ok(!app.includes('Math.sin'), 'app.js must contain zero Math.sin');
-  assert.ok(!app.includes('Math.cos'), 'app.js must contain zero Math.cos');
+test('every studio file keeps +Y up and zero JavaScript trig', () => {
+  for (const [relative, source] of studioSources()) {
+    assert.ok(!source.includes('Math.sin'), `${relative} must contain zero Math.sin`);
+    assert.ok(!source.includes('Math.cos'), `${relative} must contain zero Math.cos`);
+    assert.ok(
+      !source.includes('camera.up.set(0, 0, 1)'),
+      `${relative} must not flip the up axis`
+    );
+  }
 });
 
 test('cad_rig.js keeps +Y up and zero JavaScript trig', () => {
@@ -138,12 +161,12 @@ test('cad_rig.js keeps +Y up and zero JavaScript trig', () => {
 });
 
 test('UI sources are free of Unicode emoji', () => {
-  for (const relative of [
-    'static/index.html',
-    'static/xp.css',
-    'static/app.js',
-  ]) {
-    const source = read(relative);
+  const sources = [
+    ['static/index.html', read('static/index.html')],
+    ['static/xp.css', read('static/xp.css')],
+    ...studioSources(),
+  ];
+  for (const [relative, source] of sources) {
     const match = source.match(EMOJI);
     assert.equal(
       match,
@@ -221,8 +244,8 @@ test('xp.css styles the segmented XP Luna progress bar', () => {
   assert.match(css, /#progress-elapsed[^{]*\{[^}]*var\(--font-code\)/);
 });
 
-test('app.js polls the async toolpath job API and cleans up on unload', () => {
-  const app = read('static/app.js');
+test('the studio polls the async toolpath job API and cleans up on unload', () => {
+  const studio = studioText();
 
   for (const needle of [
     '/api/sculpt-and-sim/jobs',
@@ -234,17 +257,20 @@ test('app.js polls the async toolpath job API and cleans up on unload', () => {
     'Feed check',
     'Previous generation is stopping',
   ]) {
-    assert.ok(app.includes(needle), `app.js must contain ${needle}`);
+    assert.ok(studio.includes(needle), `the studio must contain ${needle}`);
   }
 
-  assert.match(app, /POLL_INTERVAL_MS\s*=\s*500/);
-  assert.match(app, /MAX_TRANSIENT_FAILURES\s*=\s*3/);
-  assert.match(app, /method:\s*'DELETE'/);
-  assert.match(app, /\/api\/sculpt-and-sim\/jobs[\s\S]{0,300}?method:\s*'POST'/);
-  assert.match(app, /detail\?\.diagnostics|detail\.diagnostics/);
-  assert.ok(!app.includes('setInterval('), 'polling must chain setTimeout, not setInterval');
+  assert.match(studio, /POLL_INTERVAL_MS\s*=\s*500/);
+  assert.match(studio, /MAX_TRANSIENT_FAILURES\s*=\s*3/);
+  assert.match(studio, /method:\s*'DELETE'/);
+  assert.match(studio, /\/api\/sculpt-and-sim\/jobs[\s\S]{0,300}?method:\s*'POST'/);
+  assert.match(studio, /detail\?\.diagnostics|detail\.diagnostics/);
   assert.ok(
-    !app.includes("requestJson('Sculpt & Simulate', '/api/sculpt-and-sim'"),
+    !studio.includes('setInterval('),
+    'polling must chain setTimeout, not setInterval'
+  );
+  assert.ok(
+    !studio.includes("requestJson('Sculpt & Simulate', '/api/sculpt-and-sim'"),
     'sculptAndSimulate must no longer POST the synchronous endpoint'
   );
 });
@@ -288,10 +314,12 @@ test('DESIGN.md has YAML front matter and the ordered design sections', () => {
 // statically (`eslint.config.js`), so the interim regex test is retired; the
 // targeted `applySlidersEnabled` test below stays.
 test('applySlidersEnabled iterates SLIDER_IDS and drives the note with [hidden]', () => {
-  const app = read('static/app.js');
-  const start = app.indexOf('function applySlidersEnabled()');
-  assert.ok(start >= 0, 'applySlidersEnabled must exist');
-  const body = app.slice(start, app.indexOf('\n}\n', start));
+  const [relative, source] = studioSources().find(([, text]) =>
+    text.includes('function applySlidersEnabled()')
+  ) || [];
+  assert.ok(relative, 'applySlidersEnabled must exist in the studio');
+  const start = source.indexOf('function applySlidersEnabled()');
+  const body = source.slice(start, source.indexOf('\n}\n', start));
   assert.match(body, /for \(const id of SLIDER_IDS\)/);
   // #sliderNote starts with the `hidden` attribute and xp.css has no `.hidden`
   // class rule, so toggling a class would never show the note.
