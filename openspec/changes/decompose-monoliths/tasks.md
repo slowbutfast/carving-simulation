@@ -36,7 +36,7 @@ Prerequisite: `ui-client-hardening` is merged (ESLint `no-undef` and the browser
 
 ## 6. Phase 5: guards
 
-- [ ] 6.1 Run `tests/test_module_structure.py` and `tests/test_studio_modules.mjs` on the final tree (they pass now); confirm each guard's negative case (over-budget file, facade patch, injected cycle) fails as specified
+- [x] 6.1 Run `tests/test_module_structure.py` and `tests/test_studio_modules.mjs` on the final tree (they pass now); confirm each guard's negative case (over-budget file, facade patch, injected cycle) fails as specified
 
 ## 7. Verification & Empirical Audit
 

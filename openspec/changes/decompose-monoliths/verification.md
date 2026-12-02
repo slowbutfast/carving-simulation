@@ -1337,3 +1337,40 @@ allowed    wireEvents: static/app.js -> static/studio/shell.js (view./hooks. rew
 check-moves: unchanged=201 allowed=24 mismatched=0 missing=0 added=0 duplicated=0
 check-moves: OK
 ```
+
+## 7. Phase 5 — the guards, and their negative cases (task 6.1)
+
+Commit: _pending_.
+
+Both structure guards run green on the final tree:
+
+```
+scripts/safe-test.sh tests/test_module_structure.py
+Ran 10 tests in 6.946s
+OK
+safe-test: status=0 peak_rss_mb=88 wall_s=7 tier=default
+```
+
+```
+scripts/safe-test.sh --node
+# tests 53
+# pass 52
+# fail 0
+# skipped 1
+```
+
+Each negative case was then demonstrated on the real tree (probe files created, the guard
+run, the probe deleted):
+
+| Negative case | Probe | Guard output |
+| :--- | :--- | :--- |
+| Over-budget file | `static/studio/zz_oversize_probe.js` with 702 lines | `FAIL: test_no_module_or_test_file_is_over_budget` → `'static/studio/zz_oversize_probe.js: 702 lines (source budget 700)'` |
+| Facade patch | `tests/test_zz_probe_facade_patch.py` with `patch.object(toolpath_sim, 'GOUGE_CHUNK_POSES', 7)` | `FAIL: test_tests_patch_defining_modules` → `'tests/test_zz_probe_facade_patch.py:8 patches a toolpath_sim attribute; patch the defining module (toolpath.gouges, toolpath.resample)'` |
+| Injected cycle | `static/studio/zz_cycle_a.js` ⇄ `zz_cycle_b.js` | `not ok 10 - the studio import graph is acyclic` → `['static/studio/zz_cycle_a.js', 'static/studio/zz_cycle_b.js', 'static/studio/zz_cycle_a.js']` |
+
+After deleting the probes both guards are green again (`Ran 10 tests … OK`, `# fail 0`).
+
+The suite also carries the same three negative cases as permanent tests
+(`test_an_over_budget_file_is_named_with_its_line_count`,
+`test_a_facade_patch_is_rejected`, `an injected cycle is reported`), so a regression in the
+detector itself fails the tier.
