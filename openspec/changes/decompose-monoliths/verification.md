@@ -1561,6 +1561,13 @@ both are fixed on the branch and re-verified.
    with `module 'unittest' has no attribute 'mock'`. Explicit `import unittest.mock` was
    added to `test_gouges.py`, `test_resample.py`, `test_server_api.py`, `test_tiers.py` and
    `test_toolpath_pipeline.py`.
+3. **The patching guard was line-based and missed multi-line patches.** It is now `ast`-based:
+   it flags `patch.object(<facade>, "<UPPER_CASE>")` and
+   `patch("<facade>.<UPPER_CASE>")` for `toolpath_sim` and `kinematics` wherever the line
+   breaks fall, while still allowing facade *functions* the server looks up through the
+   facade (the six `patch.object(toolpath_sim, "generate_synthetic_carve_path", …)` sites).
+   The delta spec and the synced `module-structure` spec were narrowed to match, and the
+   negative case now includes a multi-line patch.
 
 Standalone targeted runs after the fix (each file alone):
 
@@ -1600,3 +1607,9 @@ check-moves: OK
 
 The goldens remain unchanged (`git log … -- tests/fixtures/golden_*.json` is empty; the
 heavy tier's golden tests pass).
+
+**Known limitation of `check_moves.py`'s Python rule:** it collapses every `a.b` to `b`
+before comparing, so it is broader than the docstring's "module-qualified names only" (it
+would also accept `np.sum` → `other.sum`). The 24 allowed differences are listed verbatim in
+Appendix A; every one is module qualification or the D3 `view.`/`hooks.` rewrite, but a
+reviewer still has to read that list.

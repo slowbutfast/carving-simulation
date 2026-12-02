@@ -83,9 +83,19 @@ dependencies SHALL go through callbacks registered by the entry module.
 
 ### Requirement: Tests patch defining modules
 Tests SHALL patch tunables (for example `GOUGE_CHUNK_POSES`, `RESAMPLE_CHUNK_SEGMENTS`) on
-the module that defines them, never on `toolpath_sim` or another facade. A structure test
-SHALL reject `patch.object(toolpath_sim, …)` and `patch("toolpath_sim.…")` in `tests/`.
+the module that defines them, never on a facade such as `toolpath_sim` or `kinematics`.
+Facade functions that callers look up through the facade at call time (for example
+`toolpath_sim.generate_synthetic_carve_path`) MAY still be patched on the facade. A
+structure test SHALL reject, wherever the source line breaks fall,
+`patch.object(toolpath_sim, "<UPPER_CASE>")` / `patch.object(kinematics, "<UPPER_CASE>")`
+and `patch("toolpath_sim.<UPPER_CASE>")` / `patch("kinematics.<UPPER_CASE>")` in `tests/`.
 
-#### Scenario: A facade patch is rejected
-- **WHEN** a test contains `patch.object(toolpath_sim, "GOUGE_CHUNK_POSES", 7)`
+#### Scenario: A facade tunable patch is rejected
+- **WHEN** a test contains `patch.object(toolpath_sim, "GOUGE_CHUNK_POSES", 7)`, even when
+  the call is written across several lines
 - **THEN** `tests/test_module_structure.py` fails, naming the file and line
+
+#### Scenario: A facade function patch is allowed
+- **WHEN** a test patches `toolpath_sim.generate_synthetic_carve_path` because the server
+  looks the function up on the facade at call time
+- **THEN** the structure test does not report it

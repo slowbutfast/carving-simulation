@@ -148,6 +148,9 @@ def install() -> Iterator[None]:
 
     patch(trimesh.proximity.ProximityQuery, "signed_distance", counting_signed)
 
+    # Only the pre-PR #7 "before" captures lack ``RESAMPLE_STATS``: there the whole
+    # implementation still lived in ``toolpath_sim``, so these private helpers are
+    # correctly patched on the facade.  The "after" runs skip this branch.
     if not hasattr(toolpath_sim, "RESAMPLE_STATS"):
         original_subdivide = toolpath_sim._subdivide_segment
         original_frame_pose = toolpath_sim._frame_pose

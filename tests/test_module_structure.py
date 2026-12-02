@@ -10,7 +10,8 @@ can be proved:
   ``server_support.*`` module imports on its own in a fresh ``python -I``.
 * **Size budget.** 700 lines per source module, 900 per test file, with named
   exemptions.
-* **Patching rule.** No test patches a ``toolpath_sim`` attribute.
+* **Patching rule.** No test patches a *tunable* on a facade; facade functions
+  that callers look up through the facade at call time stay patchable.
 * **Server placement.** ``server.py`` keeps ``_GEN_SEMAPHORE``, the job store and
   every ``@app`` route.
 """
@@ -47,10 +48,10 @@ EXEMPTIONS: Mapping[str, str] = {
 ISOLATED_PACKAGES = ("toolpath", "server_support")
 ISOLATED_MODULES = ("machine_config", "diagnostics")
 
-PATCH_PATTERNS = (
-    re.compile(r"patch\.object\(\s*toolpath_sim\b"),
-    re.compile(r"""patch\(\s*["']toolpath_sim\."""),
-)
+#: Facades whose tunables must be patched on the defining module instead.
+FACADES = ("toolpath_sim", "kinematics")
+#: A tunable: an UPPER_CASE module constant such as ``GOUGE_CHUNK_POSES``.
+TUNABLE = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 
 
 def load_inventory(path: Path = INVENTORY_PATH) -> dict[str, Any]:
@@ -231,19 +232,73 @@ def import_failures(root: Path, timeout: int = 180) -> list[str]:
 # -- patching rule ------------------------------------------------------------
 
 
+def _is_tunable(value: object) -> bool:
+    return isinstance(value, str) and TUNABLE.fullmatch(value) is not None
+
+
+def _call_tail(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Name):
+        return node.id
+    return None
+
+
+def _facade_patch(node: ast.Call) -> tuple[str, str] | None:
+    """A facade tunable patched by ``patch.object`` or a ``patch("facade.NAME")`` string.
+
+    The call is matched through the AST, so a patch written across several lines is
+    found just like a one-line patch.  A facade *function* (lower-case name) stays
+    allowed: the server looks such functions up on the facade at call time.
+    """
+    function = node.func
+
+    # ``patch.object(<facade>, "<UPPER_CASE>", ...)`` (``unittest.mock`` prefix optional).
+    if isinstance(function, ast.Attribute) and function.attr == "object":
+        if len(node.args) >= 2 and isinstance(node.args[0], ast.Name):
+            facade = node.args[0].id
+            target = node.args[1]
+            if (
+                facade in FACADES
+                and isinstance(target, ast.Constant)
+                and _is_tunable(target.value)
+            ):
+                return facade, target.value
+
+    # ``patch("<facade>.<UPPER_CASE>", ...)`` (``unittest.mock`` prefix optional).
+    if _call_tail(function) == "patch" and node.args:
+        first = node.args[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            for facade in FACADES:
+                prefix = f"{facade}."
+                if first.value.startswith(prefix):
+                    name = first.value[len(prefix):]
+                    if _is_tunable(name):
+                        return facade, name
+    return None
+
+
 def patch_violations(root: Path) -> list[str]:
-    problems: list[str] = []
+    """Every facade-tunable patch under ``tests/``, in source order."""
+    found: list[tuple[str, int, str]] = []
     for path in sorted((root / "tests").glob("**/*.py")):
-        for number, line in enumerate(
-            path.read_text(encoding="utf-8").splitlines(), start=1
-        ):
-            if any(pattern.search(line) for pattern in PATCH_PATTERNS):
-                relative = path.relative_to(root).as_posix()
-                problems.append(
-                    f"{relative}:{number} patches a toolpath_sim attribute; "
-                    "patch the defining module (toolpath.gouges, toolpath.resample)"
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        relative = path.relative_to(root).as_posix()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            hit = _facade_patch(node)
+            if hit:
+                facade, name = hit
+                found.append(
+                    (
+                        relative,
+                        node.lineno,
+                        f"{relative}:{node.lineno} patches {facade}.{name} on the facade; "
+                        "patch the defining module (toolpath.gouges, toolpath.resample)",
+                    )
                 )
-    return problems
+    return [message for _, _, message in sorted(found)]
 
 
 # -- server placement ---------------------------------------------------------
@@ -360,21 +415,42 @@ class PatchRuleTest(unittest.TestCase):
         # The violating text is assembled at run time so this file does not trip
         # its own scanner (the fixture below is the only facade patch in tests/).
         facade = "toolpath" + "_sim"
+        source = "\n".join(
+            [
+                "import unittest.mock",
+                "from unittest.mock import patch",
+                f"import {facade}",
+                "import kinematics",
+                # 5: one-line tunable patch
+                f"patch.object({facade}, 'GOUGE_CHUNK_POSES', 7)",
+                # 6-10: the same violation written across several lines
+                "patch.object(",
+                "    kinematics,",
+                "    'RESAMPLE_CHUNK_SEGMENTS',",
+                "    8,",
+                ")",
+                # 11-14: a string patch written across several lines
+                "patch(",
+                f"    '{facade}.RESAMPLE_STATS',",
+                "    9,",
+                ")",
+                # 15-16: facade functions and defining-module tunables stay allowed
+                f"patch.object({facade}, 'generate_synthetic_carve_path')",
+                "patch.object(toolpath.gouges, 'GOUGE_CHUNK_POSES', 5)",
+                "",
+            ]
+        )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "tests").mkdir()
             (root / "tests" / "test_facade_patch.py").write_text(
-                "import unittest.mock\n"
-                "from unittest.mock import patch\n"
-                f"import {facade}\n"
-                f"patch.object({facade}, 'GOUGE_CHUNK_POSES', 7)\n"
-                f"patch('{facade}.RESAMPLE_CHUNK_SEGMENTS', 8)\n",
-                encoding="utf-8",
+                source, encoding="utf-8"
             )
             problems = patch_violations(root)
-        self.assertEqual(len(problems), 2, problems)
-        self.assertIn("test_facade_patch.py:4", problems[0])
-        self.assertIn("test_facade_patch.py:5", problems[1])
+        self.assertEqual(len(problems), 3, problems)
+        self.assertIn("test_facade_patch.py:5", problems[0])
+        self.assertIn("test_facade_patch.py:6", problems[1])
+        self.assertIn("test_facade_patch.py:11", problems[2])
 
 
 class ServerPlacementTest(unittest.TestCase):
