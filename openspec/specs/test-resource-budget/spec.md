@@ -2,9 +2,7 @@
 
 ## Purpose
 Define tiered Python test execution, per-run RSS and wall-time budgets, fixture cleanup, early frame-cap failure during resampling, and a serialised memory-guarded test runner.
-
 ## Requirements
-
 ### Requirement: Default and heavy test tiers
 The Python suite SHALL have two tiers. Any test that performs a **full generation** (`toolpath_sim.generate_synthetic_carve_path` on a real target with the `demo` or `standard` preset, directly or through `POST /api/sculpt-and-sim` without a stubbed generator) SHALL be decorated with the `heavy` decorator from `tests/_tiers.py` and SHALL be skipped unless `RUN_HEAVY_TESTS=1`. A full-generation test SHALL NOT run in the default tier.
 
@@ -50,7 +48,7 @@ Every test class that stores a toolpath result, a sculpted or loaded mesh, or a 
 ### Requirement: Serialised, memory-guarded test runner
 `scripts/safe-test.sh` SHALL be executable and SHALL:
 1. take an exclusive `flock` on `/tmp/carving-sim-test.lock` (override `SAFE_TEST_LOCK`), waiting up to `SAFE_TEST_LOCK_WAIT_S` (default 3600) and printing a waiting message, then exit 75 if it never gets the lock;
-2. after acquiring the lock, compute available memory as cgroup v1 (`memory.limit_in_bytes − (memory.usage_in_bytes − total_inactive_file)`), else cgroup v2 (`memory.max − (memory.current − inactive_file)`), else `/proc/meminfo` `MemAvailable`, taking the minimum with `MemAvailable` when a cgroup limit exists, and refuse to start (exit 75) below `SAFE_TEST_MIN_AVAIL_MB` (default 4608);
+2. after acquiring the lock, compute available memory as `limit − (usage − reclaimable)`, where `reclaimable = inactive_file + max(0, active_file − mapped_file)`: cgroup v1 uses `memory.limit_in_bytes`, `memory.usage_in_bytes`, `total_inactive_file`, `total_active_file` and `total_mapped_file`; cgroup v2 uses `memory.max`, `memory.current`, `inactive_file`, `active_file` and `file_mapped`; a missing `memory.stat` key counts as 0. Without a cgroup limit, fall back to `/proc/meminfo` `MemAvailable`. Take the minimum with `MemAvailable` when a cgroup limit exists, and refuse to start (exit 75) below `SAFE_TEST_MIN_AVAIL_MB` (default 4608);
 3. run Python tests with `ulimit -v ${SAFE_TEST_AS_KB:-4194304}`, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1` and `MALLOC_ARENA_MAX=2`, through `.venv/bin/python -m unittest`;
 4. accept zero or more test targets: `tests/<file>.py` paths become dotted module names, and dotted `module.Class.test` names pass through; with no targets it discovers `tests/`;
 5. accept `--node` to run `npm run test:node` under the same lock and memory check, without `ulimit -v` and with `NODE_OPTIONS=--max-old-space-size=2048`;
@@ -68,6 +66,15 @@ Every test class that stores a toolpath result, a sculpted or loaded mesh, or a 
 - **WHEN** a cgroup v1 fixture reports `limit = 12 GiB`, `usage = 9 GiB` and `total_inactive_file = 6 GiB`
 - **THEN** available memory is computed as 9 GiB, not 3 GiB
 
+#### Scenario: Unmapped active file cache is not counted as used
+- **WHEN** a cgroup v1 fixture reports `limit = 12 GiB`, `usage = 11 GiB`, `total_inactive_file = 1 GiB`, `total_active_file = 4 GiB` and `total_mapped_file = 1 GiB`
+- **THEN** available memory is computed as 5 GiB (`12 − (11 − (1 + 3))`), not 2 GiB
+- **AND** the same figures under cgroup v2 (`inactive_file`, `active_file`, `file_mapped`) also give 5 GiB
+
+#### Scenario: Mapped pages exceeding active pages credit nothing extra
+- **WHEN** a cgroup v1 fixture reports `total_active_file = 1 GiB` and `total_mapped_file = 2 GiB`
+- **THEN** the active term contributes 0 and only `total_inactive_file` is credited
+
 #### Scenario: A runaway allocation fails the test, not the container
 - **WHEN** a Python test allocates past `SAFE_TEST_AS_KB`
 - **THEN** that test errors with `MemoryError`, the runner exits non-zero, and no process outside the runner is OOM-killed
@@ -82,3 +89,4 @@ The repo SHALL have an `AGENTS.md` and a `CLAUDE.md` that imports it (`@AGENTS.m
 #### Scenario: Policy is discoverable
 - **WHEN** `AGENTS.md` is read
 - **THEN** it contains the `scripts/safe-test.sh` usage for a targeted file, the default tier and the heavy tier, and forbids raw `unittest discover` and detached test runs
+
