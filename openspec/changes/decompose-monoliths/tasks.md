@@ -23,10 +23,10 @@ Prerequisite: `ui-client-hardening` is merged (ESLint `no-undef` and the browser
 
 ## 4. Phase 3: studio client
 
-- [ ] 4.1 Create `static/studio/context.js` (`state`, `dom`, constants, `view`, `hooks`) and rewrite `let renderer/scene/camera/controls/rig/wax` uses to `view.*` (the only non-import edit)
-- [ ] 4.2 Move the D3 sections into `scene`, `decode`, `api`, `model_panel`, `jobs`, `simulation`, `transport`, `status` and `shell`; register upward callbacks in `app.js`
-- [ ] 4.3 Widen the emoji, zero-trig and `+Y`-up guards in `tests/test_xp_ui_lint.mjs` to every studio module
-- [ ] 4.4 Run `scripts/safe-test.sh --node`: ESLint clean, browser smoke test, studio module tests and all UI lint tests pass
+- [x] 4.1 Create `static/studio/context.js` (`state`, `dom`, constants, `view`, `hooks`) and rewrite `let renderer/scene/camera/controls/rig/wax` uses to `view.*` (the only non-import edit)
+- [x] 4.2 Move the D3 sections into `scene`, `decode`, `api`, `model_panel`, `jobs`, `simulation`, `transport`, `status` and `shell`; register upward callbacks in `app.js`
+- [x] 4.3 Widen the emoji, zero-trig and `+Y`-up guards in `tests/test_xp_ui_lint.mjs` to every studio module
+- [x] 4.4 Run `scripts/safe-test.sh --node`: ESLint clean, browser smoke test, studio module tests and all UI lint tests pass
 
 ## 5. Phase 4: kinematics and server helpers
 

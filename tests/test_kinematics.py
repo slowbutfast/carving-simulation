@@ -93,16 +93,19 @@ class TestConfigAndForwardKinematics(unittest.TestCase):
             self.assertNotIn(key, self.config["tool"])
 
     def test_toolpath_module_has_no_cone_geometry(self):
-        text = Path(toolpath_sim.__file__).read_text(encoding="utf-8")
-        for token in (
-            "cone_half_angle_deg",
-            "tip_radius_mm",
-            "engaged_length_mm",
-            "tip_width_mm",
-            "shank_radius_mm",
-            "shank_length_mm",
-        ):
-            self.assertNotIn(token, text, f"toolpath_sim still references {token}")
+        sources = [Path(toolpath_sim.__file__)]
+        sources.extend(sorted((ROOT / "toolpath").glob("*.py")))
+        for path in sources:
+            text = path.read_text(encoding="utf-8")
+            for token in (
+                "cone_half_angle_deg",
+                "tip_radius_mm",
+                "engaged_length_mm",
+                "tip_width_mm",
+                "shank_radius_mm",
+                "shank_length_mm",
+            ):
+                self.assertNotIn(token, text, f"{path.name} still references {token}")
 
     def test_cad_reference_pose_reproduces_the_cad_reference_point(self):
         pose = self.config["cad_reference_pose"]

@@ -1,0 +1,241 @@
+/** Sculpt-and-simulate request and the loaded simulation. */
+
+import * as THREE from 'three';
+
+import {
+  DEFAULT_CONFIG,
+  FATAL_CODES,
+  WARNING_CODES,
+  SLIDER_IDS,
+  JOB_STOPPING_MESSAGE,
+  state,
+  dom,
+  view,
+} from './context.js';
+import { decodeBase64, decodeColumns } from './decode.js';
+import {
+  acknowledgeJob,
+  attachPageHide,
+  detachPageHide,
+  hideProcessingOverlay,
+  jobErrorText,
+  jobFailureMessage,
+  jobRequest,
+  pollJob,
+  reportJobFailure,
+  showProcessingOverlay,
+} from './jobs.js';
+import { updateProvenance, updateUnassignedNote } from './scene.js';
+import {
+  appendDiagnostic,
+  applySlidersEnabled,
+  renderCollisionLog,
+  renderDiagnostics,
+  setStatusState,
+  setStatusText,
+  showFault,
+} from './status.js';
+import { updateRigAt } from './transport.js';
+
+/**
+ * A failure while loading a finished job's payload (not a job, network or
+ * validation failure), so it gets its own diagnostic and a console stack.
+ */
+export class ClientLoadError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.name = 'ClientLoadError';
+  }
+}
+
+/** A payload that failed to load is not a server failure: keep it separate. */
+export function reportClientLoadFailure(error) {
+  const message = String(error && error.message ? error.message : error);
+  if (dom['sculpt-hint']) dom['sculpt-hint'].textContent = 'error';
+  setStatusState('ERROR', 'collision');
+  setStatusText(`The viewer could not load the toolpath: ${message}`);
+  appendDiagnostic({
+    code: 'CLIENT_ERROR',
+    severity: 'error',
+    message,
+    count: 1,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Simulation
+// ---------------------------------------------------------------------------
+
+export function stockPresetValue() {
+  const checked = document.querySelector('input[name="stock-preset"]:checked');
+  return checked ? checked.value : 'demo';
+}
+
+export async function sculptAndSimulate() {
+  if (state.generating) return;
+  state.generating = true;
+  setStatusState('CARVING', '');
+  setStatusText('Generating toolpath...');
+  if (dom['simulate-button']) dom['simulate-button'].disabled = true;
+  if (dom['sculpt-hint']) dom['sculpt-hint'].textContent = 'generating...';
+  showProcessingOverlay();
+
+  let job = null;
+  let clientLoadFailure = null;
+  try {
+    const sliders = {};
+    for (const id of SLIDER_IDS) {
+      const input = document.getElementById(id);
+      sliders[id] = Number(input ? input.value : 0);
+    }
+    const stockConfig = {
+      R_stock_mm: Number(dom['R_stock']?.value) || DEFAULT_CONFIG.stock.R_stock_mm,
+      H_stock_mm: Number(dom['H_stock']?.value) || DEFAULT_CONFIG.stock.H_stock_mm,
+    };
+    const started = await jobRequest('/api/sculpt-and-sim/jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sliders,
+        preset: stockPresetValue(),
+        stock_cfg: stockConfig,
+      }),
+    });
+
+    if (started.status === 429) {
+      reportJobFailure(JOB_STOPPING_MESSAGE);
+      return;
+    }
+    if (!started.ok) {
+      reportJobFailure(
+        started.status === 422
+          ? jobErrorText(started.body) || 'The sculpt request is not valid.'
+          : jobFailureMessage(started)
+      );
+      return;
+    }
+    if (!started.body || !started.body.job_id) {
+      reportJobFailure('The server did not return a toolpath job id.');
+      return;
+    }
+
+    job = {
+      id: started.body.job_id,
+      startedAt: Date.now(),
+      timer: null,
+      wake: null,
+      transientFailures: 0,
+      onPageHide: null,
+    };
+    view.activeJob = job;
+    attachPageHide(job);
+
+    const payload = await pollJob(job);
+    if (!payload) return;
+    try {
+      loadSimulation(payload);
+    } catch (error) {
+      console.error('[carver] loadSimulation failed', error);
+      throw new ClientLoadError('The viewer could not load the toolpath', { cause: error });
+    }
+    acknowledgeJob(job.id);
+  } catch (error) {
+    if (error instanceof ClientLoadError) {
+      clientLoadFailure = error.cause;
+      reportClientLoadFailure(clientLoadFailure);
+    } else {
+      reportJobFailure(String(error.message || error));
+    }
+  } finally {
+    if (job) {
+      if (job.timer) window.clearTimeout(job.timer);
+      job.timer = null;
+      job.wake = null;
+      detachPageHide(job);
+    }
+    view.activeJob = null;
+    hideProcessingOverlay();
+    state.generating = false;
+    if (dom['simulate-button']) dom['simulate-button'].disabled = false;
+  }
+  // Reach the page's error handlers (the click handler does not await this).
+  if (clientLoadFailure) throw clientLoadFailure;
+}
+
+export function loadSimulation(body) {
+  state.data = body;
+  state.diagnostics = body.diagnostics || [];
+  state.faultFrame = null;
+  state.faultCode = null;
+  state.slidersEnabled = body.sliders_enabled !== false;
+  state.collisionLog = { backend: body.collision_log ?? null, worker: [] };
+  applySlidersEnabled();
+  renderCollisionLog();
+
+  if (body.config) {
+    view.rig.configure(body.config);
+    updateUnassignedNote();
+    updateProvenance();
+  }
+
+  const columns = decodeColumns(body.trajectory);
+  state.frames = columns;
+  state.frameCount = body.trajectory.frame_count;
+  state.index = 0;
+  state.playing = false;
+  state.accumulator = 0;
+  state.carvingToEnd = false;
+  state.totalTime = columns.t[state.frameCount - 1] || 0;
+
+  const mesh = body.target_mesh;
+  const vertices = decodeBase64(mesh.vertices_b64, Float32Array);
+  const faces = decodeBase64(mesh.faces_b64, Uint32Array);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+  geometry.setIndex(new THREE.BufferAttribute(faces, 1));
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  view.rig.setTargetMesh(geometry);
+  view.rig.setTargetVisible(Boolean(dom.showGhost ? dom.showGhost.checked : true));
+
+  view.wax.setPath(columns, state.frameCount);
+  view.wax.setAuditAll(state.auditAll);
+  view.wax.seek(0);
+
+  if (dom['sim-scrubber']) {
+    dom['sim-scrubber'].max = '1000';
+    dom['sim-scrubber'].value = '0';
+  }
+  if (dom['sculpt-hint']) {
+    dom['sculpt-hint'].textContent =
+      `${state.frameCount.toLocaleString()} frames · ${body.preset} · ` +
+      `${Number(body.summary?.generation_ms || 0).toFixed(0)} ms backend`;
+  }
+  for (const button of ['playBtn', 'nextBtn', 'prevBtn', 'endBtn']) {
+    if (dom[button]) dom[button].disabled = false;
+  }
+  if (dom['sim-scrubber']) dom['sim-scrubber'].disabled = false;
+  setStatusText(`Ready · ${state.frameCount.toLocaleString()} frames`);
+  renderDiagnostics();
+
+  const fatal = state.diagnostics.find(
+    (diagnostic) => FATAL_CODES.has(diagnostic.code) && diagnostic.severity === 'error'
+  );
+  if (fatal) {
+    state.faultCode = fatal.code;
+    state.faultFrame = typeof fatal.frame === 'number' ? fatal.frame : 0;
+    showFault(fatal.code);
+  } else {
+    const warning = state.diagnostics.find((diagnostic) => WARNING_CODES.has(diagnostic.code));
+    if (warning) {
+      setStatusState('WARNING', 'warning');
+      setStatusText(warning.code);
+      view.rig.setFault(warning.code);
+    } else {
+      view.rig.setFault(null);
+      setStatusState('READY', '');
+    }
+  }
+
+  updateRigAt(0);
+}

@@ -204,6 +204,7 @@ def normalise_js(body: str) -> tuple[str, str]:
     """(whitespace-collapsed body, body with the D3 prefixes erased)."""
 
     collapsed = re.sub(r"\s+", " ", body).strip()
+    collapsed = re.sub(r"^export\s+", "", collapsed)
     return collapsed, _PREFIX.sub(r"\1", collapsed)
 
 
