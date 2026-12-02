@@ -280,3 +280,22 @@ test('DESIGN.md has YAML front matter and the ordered design sections', () => {
     "Do's and Don'ts",
   ]);
 });
+
+// A rename that misses one use ships a ReferenceError: `202c0fb` renamed
+// `sliderIds` to `SLIDER_IDS` but left `applySlidersEnabled` on the old name, so
+// every generation threw inside `loadSimulation` before the trajectory, target
+// mesh or rig configuration loaded.  ESLint's `no-undef` now covers this
+// statically (`eslint.config.js`), so the interim regex test is retired; the
+// targeted `applySlidersEnabled` test below stays.
+test('applySlidersEnabled iterates SLIDER_IDS and drives the note with [hidden]', () => {
+  const app = read('static/app.js');
+  const start = app.indexOf('function applySlidersEnabled()');
+  assert.ok(start >= 0, 'applySlidersEnabled must exist');
+  const body = app.slice(start, app.indexOf('\n}\n', start));
+  assert.match(body, /for \(const id of SLIDER_IDS\)/);
+  // #sliderNote starts with the `hidden` attribute and xp.css has no `.hidden`
+  // class rule, so toggling a class would never show the note.
+  assert.match(body, /dom\.sliderNote\.hidden = enabled/);
+  assert.doesNotMatch(body, /classList\.toggle\('hidden'/);
+  assert.match(elementTag(read('static/index.html'), 'sliderNote'), /\bhidden\b/);
+});

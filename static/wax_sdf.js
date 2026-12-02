@@ -34,7 +34,6 @@ export class VolumetricWaxGrid {
     });
     this.worker.onmessage = (event) => this._handleMessage(event.data);
     this.worker.onerror = (error) => {
-      // eslint-disable-next-line no-console
       console.error('[wax-worker]', error.message || error);
       this.onStatus({ type: 'worker-error', message: String(error.message || error) });
     };

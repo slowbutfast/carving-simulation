@@ -8,10 +8,16 @@
     "node": ">=20"
   },
   "scripts": {
-    "test:node": "node --experimental-vm-modules --test tests/test_wax_sdf.mjs tests/test_wax_worker.mjs tests/test_cad_rig.mjs tests/test_xp_ui_lint.mjs",
+    "test:node": "eslint . && node --experimental-vm-modules --test tests/test_wax_sdf.mjs tests/test_wax_worker.mjs tests/test_cad_rig.mjs tests/test_xp_ui_lint.mjs tests/test_browser_smoke.mjs",
+    "lint": "eslint .",
     "bench:sdf": "BENCH=1 node --experimental-vm-modules --test tests/test_wax_sdf.mjs"
   },
   "dependencies": {
     "three": "0.187.0"
+  },
+  "devDependencies": {
+    "eslint": "10.16.0",
+    "globals": "17.15.0",
+    "playwright-core": "1.65.1"
   }
 }

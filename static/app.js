@@ -758,6 +758,31 @@ function reportJobFailure(message) {
   });
 }
 
+/**
+ * A failure while loading a finished job's payload (not a job, network or
+ * validation failure), so it gets its own diagnostic and a console stack.
+ */
+class ClientLoadError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.name = 'ClientLoadError';
+  }
+}
+
+/** A payload that failed to load is not a server failure: keep it separate. */
+function reportClientLoadFailure(error) {
+  const message = String(error && error.message ? error.message : error);
+  if (dom['sculpt-hint']) dom['sculpt-hint'].textContent = 'error';
+  setStatusState('ERROR', 'collision');
+  setStatusText(`The viewer could not load the toolpath: ${message}`);
+  appendDiagnostic({
+    code: 'CLIENT_ERROR',
+    severity: 'error',
+    message,
+    count: 1,
+  });
+}
+
 /** Chain the next tick with `setTimeout`; `visibilitychange` can resolve it early. */
 function waitForNextPoll(job) {
   return new Promise((resolve) => {
@@ -874,6 +899,7 @@ async function sculptAndSimulate() {
   showProcessingOverlay();
 
   let job = null;
+  let clientLoadFailure = null;
   try {
     const sliders = {};
     for (const id of SLIDER_IDS) {
@@ -924,10 +950,20 @@ async function sculptAndSimulate() {
 
     const payload = await pollJob(job);
     if (!payload) return;
-    loadSimulation(payload);
+    try {
+      loadSimulation(payload);
+    } catch (error) {
+      console.error('[carver] loadSimulation failed', error);
+      throw new ClientLoadError('The viewer could not load the toolpath', { cause: error });
+    }
     acknowledgeJob(job.id);
   } catch (error) {
-    reportJobFailure(String(error.message || error));
+    if (error instanceof ClientLoadError) {
+      clientLoadFailure = error.cause;
+      reportClientLoadFailure(clientLoadFailure);
+    } else {
+      reportJobFailure(String(error.message || error));
+    }
   } finally {
     if (job) {
       if (job.timer) window.clearTimeout(job.timer);
@@ -940,6 +976,8 @@ async function sculptAndSimulate() {
     state.generating = false;
     if (dom['simulate-button']) dom['simulate-button'].disabled = false;
   }
+  // Reach the page's error handlers (the click handler does not await this).
+  if (clientLoadFailure) throw clientLoadFailure;
 }
 
 function loadSimulation(body) {
@@ -1168,7 +1206,7 @@ function showFault(code, body = null) {
 
 function applySlidersEnabled() {
   const enabled = state.slidersEnabled;
-  for (const id of sliderIds) {
+  for (const id of SLIDER_IDS) {
     const input = document.getElementById(id);
     const output = document.getElementById(`${id}-value`);
     const row = input ? input.closest('.slider-row') : null;
@@ -1181,7 +1219,9 @@ function applySlidersEnabled() {
     if (output) output.classList.toggle('disabled', !enabled);
     if (row) row.classList.toggle('disabled', !enabled);
   }
-  if (dom.sliderNote) dom.sliderNote.classList.toggle('hidden', enabled);
+  // The note is hidden with the `hidden` attribute (index.html), like every other
+  // note in the shell; there is no `.hidden` class rule in xp.css.
+  if (dom.sliderNote) dom.sliderNote.hidden = enabled;
 }
 
 // ---------------------------------------------------------------------------
@@ -1358,7 +1398,7 @@ if (dom.auditAll) {
     if (wax && wax.setAuditAll) wax.setAuditAll(state.auditAll);
     state.index = 0;
     updateRigAt(0);
-    updateTelemetry(true);
+    updateStatusCells(frameAt(0), true);
     if (state.frames) setStatusState(state.auditAll ? 'AUDITING' : 'READY', '');
   });
 }
