@@ -130,7 +130,13 @@ class TestSyntheticToolpaths(ReleasesClassFixtures, unittest.TestCase):
         # Switching the signed-r branch must happen above H_stock, never at a
         # cutting level; otherwise the blade sweeps through the head.
         height = float(self.config["stock"]["H_stock_mm"])
-        stages = ("roughing", "finishing", "roughing_link", "finishing_link")
+        stages = (
+            "tilt_check",
+            "roughing",
+            "finishing",
+            "roughing_link",
+            "finishing_link",
+        )
         for prev, cur in zip(self.result.frames, self.result.frames[1:]):
             if cur["is_rapid"] or cur["stage"] not in stages:
                 continue
@@ -266,6 +272,124 @@ class TestSyntheticToolpaths(ReleasesClassFixtures, unittest.TestCase):
             "no negative-r_s cutting frames: the back-side azimuths are uncovered",
         )
 
+    # -- tilt-check sweep (tilt-check-sweep) -------------------------------
+
+    def _tilt_check_frames(self):
+        """The leading ``tilt_check`` run, in frame order."""
+
+        frames = []
+        for frame in self.result.frames:
+            if frame["stage"] != "tilt_check":
+                break
+            frames.append(frame)
+        return frames
+
+    def test_trajectory_opens_with_the_tilt_check_sweep(self):
+        sweep = self._tilt_check_frames()
+        self.assertGreater(len(sweep), 20, "the sweep is missing from the path")
+        for key in ("r", "theta", "h"):
+            values = {frame[key] for frame in sweep}
+            self.assertEqual(
+                len(values), 1, f"{key} changes during the sweep: {sorted(values)}"
+            )
+        self.assertEqual({frame["theta"] for frame in sweep}, {0.0})
+        lo, hi = (
+            math.radians(float(value))
+            for value in self.config["limits"]["phi_limits_deg"]
+        )
+        phis = [frame["phi"] for frame in sweep]
+        self.assertEqual(phis[0], 0.0)
+        self.assertEqual(phis[-1], 0.0)
+        self.assertAlmostEqual(min(phis), lo, places=12)
+        self.assertAlmostEqual(max(phis), hi, places=12)
+        step = math.radians(float(self.config["toolpath"]["tilt_check_step_deg"]))
+        steps = [second - first for first, second in zip(phis, phis[1:])]
+        self.assertTrue(all(abs(value) <= step + 1e-9 for value in steps), steps)
+        self.assertFalse(any(frame["is_rapid"] for frame in sweep))
+
+        # The roughing home pose follows the sweep's final phi = 0 pose.
+        rest = self.result.frames[len(sweep) :]
+        self.assertTrue(rest)
+        self.assertTrue(rest[0]["is_rapid"], "the transition to the home pose is a rapid")
+        height = float(self.config["stock"]["H_stock_mm"])
+        home = next(
+            frame
+            for frame in rest
+            if frame["stage"] == "roughing_link"
+            and abs(float(frame["z_s"]) - height) <= 1e-9
+        )
+        self.assertAlmostEqual(float(home["r_s"]), float(sweep[0]["r"]), places=9)
+        self.assertEqual(home["theta"], 0.0)
+        self.assertEqual(home["phi"], 0.0)
+
+    def test_tilt_check_frames_stay_clear_of_the_stock(self):
+        sweep = self._tilt_check_frames()
+        self.assertTrue(sweep)
+        stock = self.config["stock"]
+        height = float(stock["H_stock_mm"])
+        clearance = float(stock["retract_clearance_mm"])
+        cylinder = trimesh.creation.cylinder(
+            radius=float(stock["R_stock_mm"]), height=height, sections=96
+        )
+        cylinder.apply_translation([0.0, 0.0, height / 2.0])
+        poses = [
+            tool_model.tool_pose(
+                frame["tip_xyz_wax"], frame["theta_s"], frame["phi"], self.config
+            )
+            for frame in sweep
+        ]
+        self.assertFalse(tool_model.body_penetrates(cylinder, poses, self.config).any())
+        for frame, pose in zip(sweep, poses):
+            samples = toolpath.gouges._heated_gouge_samples(pose, self.config)
+            inside = (
+                (np.hypot(samples[:, 0], samples[:, 1]) <= float(stock["R_stock_mm"]))
+                & (samples[:, 2] >= 0.0)
+                & (samples[:, 2] <= height)
+            )
+            self.assertFalse(bool(inside.any()), frame["phi"])
+            self.assertGreaterEqual(float(frame["z_s"]), height + clearance - 1e-9)
+
+    def test_tilt_check_can_be_disabled(self):
+        if self.golden_name != "short_stock":
+            self.skipTest("the disabled-path equivalence runs on the short-stock fixture")
+        config = short_stock_config(**{"toolpath.tilt_check": False})
+        disabled = toolpath_sim.generate_synthetic_carve_path(
+            self.sculpt, config, preset="demo"
+        )
+        self.assertEqual(
+            [frame for frame in disabled.frames if frame["stage"] == "tilt_check"], []
+        )
+        first = disabled.frames[0]
+        self.assertEqual(first["stage"], "roughing_link")
+        self.assertAlmostEqual(
+            float(first["r_s"]),
+            float(self.config["stock"]["R_stock_mm"])
+            + float(self.config["stock"]["retract_clearance_mm"])
+            + float(tool_model.radial_support_extent(0.0, self.config)),
+            places=9,
+        )
+        self.assertEqual(first["theta"], 0.0)
+        self.assertEqual(first["phi"], 0.0)
+        self.assertAlmostEqual(
+            float(first["z_s"]), float(self.config["stock"]["H_stock_mm"]), places=9
+        )
+        # Apart from the sweep prefix, the joint path is unchanged.
+        enabled = [
+            (frame["r"], frame["theta"], frame["h"], frame["phi"])
+            for frame in self.result.frames
+        ]
+        start = enabled.index(
+            (first["r"], first["theta"], first["h"], first["phi"])
+        )
+        self.assertEqual(
+            enabled[start:],
+            [(frame["r"], frame["theta"], frame["h"], frame["phi"]) for frame in disabled.frames],
+        )
+        self.assertEqual(
+            [frame["stage"] for frame in self.result.frames[start:]],
+            [frame["stage"] for frame in disabled.frames],
+        )
+
     def test_standard_preset_produces_denser_path(self):
         standard = toolpath_sim.generate_synthetic_carve_path(
             self.sculpt, self.config, preset="standard"
@@ -346,6 +470,9 @@ class TestProgressWeights(unittest.TestCase):
         isolate the single weight table from the phase implementations.
         """
         config = load_config()
+        # The tilt-check sweep is exercised by TestSyntheticToolpaths on a real
+        # path; this unit test isolates the weight table and the phase calls.
+        config["toolpath"]["tilt_check"] = False
         joints = [
             {"r": 30.0, "theta": 0.0, "h": 100.0, "phi": 0.0},
             {"r": 30.0, "theta": 0.1, "h": 100.0, "phi": 0.0},

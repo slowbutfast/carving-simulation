@@ -172,6 +172,24 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
         lo, hi = (float(v) for v in value)
         if not (math.isfinite(lo) and math.isfinite(hi)) or lo > hi:
             raise ConfigError(f"config.limits.{key} is not an ordered finite range")
+    toolpath = config.get("toolpath")
+    if toolpath is not None:
+        if not isinstance(toolpath, Mapping):
+            raise ConfigError("config.toolpath must be an object")
+        tilt_check = toolpath.get("tilt_check", True)
+        if not isinstance(tilt_check, bool):
+            raise ConfigError("config.toolpath.tilt_check must be a boolean")
+        step = toolpath.get("tilt_check_step_deg", 5.0)
+        try:
+            step_value = float(step)
+        except (TypeError, ValueError):
+            raise ConfigError(
+                "config.toolpath.tilt_check_step_deg must be a positive finite number"
+            ) from None
+        if not math.isfinite(step_value) or step_value <= 0.0:
+            raise ConfigError(
+                "config.toolpath.tilt_check_step_deg must be a positive finite number"
+            )
     logging_config = config.get("logging")
     if logging_config is not None:
         if not isinstance(logging_config, Mapping):

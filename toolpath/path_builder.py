@@ -9,7 +9,7 @@ import numpy as np
 
 import kinematics
 
-from .joints import _joint, _tip_joint
+from .joints import _joint, _tip_joint, validate_joint
 
 
 class PathBuilder:
@@ -71,6 +71,33 @@ class PathBuilder:
         rs = float(tip[0]) * cos_t + float(tip[1]) * sin_t
         self._append(joint, theta=theta, rs=rs, stage=stage, rapid=rapid)
         return joint
+
+    def move_joint(
+        self,
+        joint: Mapping[str, float],
+        *,
+        stage: str,
+        rapid: bool,
+    ) -> dict[str, float]:
+        """Validate and append one raw machine joint; returns the appended copy.
+
+        ``move`` and ``move_tip`` take wax poses; a caller that already holds a
+        machine joint (the tilt-check sweep holds one pose and varies only
+        ``phi``) passes it here. It is validated through the shared collector
+        exactly like :func:`_joint`, with no wax-pose conversion.
+        """
+
+        copied = {key: float(joint[key]) for key in ("r", "theta", "h", "phi")}
+        if self.collector is not None:
+            self.collector.extend(validate_joint(self.collector, copied, self.config))
+        self._append(
+            copied,
+            theta=copied["theta"],
+            rs=self._wax_rs(copied),
+            stage=stage,
+            rapid=rapid,
+        )
+        return copied
 
     def extend_joints(
         self,

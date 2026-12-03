@@ -16,7 +16,7 @@ from .errors import FrameCapExceededError
 from .progress import _PHASE_WEIGHTS, _local_reporter
 from .results import ToolpathResult
 from . import collision_log as collision_log_module
-from . import finishing, gouges, resample, roughing
+from . import finishing, gouges, resample, roughing, tilt_check
 
 
 # ---------------------------------------------------------------------------
@@ -111,6 +111,17 @@ def generate_synthetic_carve_path(
     log = CollisionEventLog(_max_events_per_code(cfg))
     collector = DiagnosticCollector()
 
+    # The path opens with an open-air tilt sweep when `toolpath.tilt_check` is
+    # on (the default). It holds one pose above the stock and only steps phi,
+    # so the transition into roughing is a plain descent at phi = 0 and the
+    # sweep neither cuts nor moves theta for the serpentine state below.
+    if cfg["toolpath"].get("tilt_check", True):
+        tilt_joints, tilt_rapid, tilt_stage = tilt_check.build_tilt_check(
+            cfg, collector
+        ).as_lists()
+    else:
+        tilt_joints, tilt_rapid, tilt_stage = [], [], []
+
     rough_joints, rough_rapid, rough_stage, rough_last_theta = roughing.build_roughing(
         mesh, cfg, params, collector, on_progress=phase_sink("roughing")
     )
@@ -131,9 +142,9 @@ def generate_synthetic_carve_path(
         on_progress=phase_sink("finishing"),
     )
 
-    joints = rough_joints + finish_joints
-    rapid_flags = rough_rapid + finish_rapid
-    stages = rough_stage + finish_stage
+    joints = tilt_joints + rough_joints + finish_joints
+    rapid_flags = tilt_rapid + rough_rapid + finish_rapid
+    stages = tilt_stage + rough_stage + finish_stage
 
     if any(diag.severity == "error" for diag in collector.as_list()):
         # An out-of-bounds joint or stock already makes the path unproducible;
@@ -216,7 +227,8 @@ def generate_synthetic_carve_path(
         log.add_run(event["code"], event, weight=event["depth_mm"])
 
     # Feed-direction diagnostics over every cutting segment (roughing theta
-    # passes and finishing cuts). Link moves and rapids are not cuts.
+    # passes and finishing cuts). Link moves, the tilt-check sweep and rapids
+    # are not cuts.
     broadside_length = 0.0
     cutting_length = 0.0
     first_offending: int | None = None

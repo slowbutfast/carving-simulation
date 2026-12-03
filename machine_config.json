@@ -68,7 +68,9 @@
     "rapid_clearance_mm": 6.0,
     "finish_standoff_mm": 4.0,
     "broadside_threshold_deg": 45.0,
-    "finish_phi_search_step_deg": 5.0
+    "finish_phi_search_step_deg": 5.0,
+    "tilt_check": true,
+    "tilt_check_step_deg": 5.0
   },
   "presets": {
     "demo": {
