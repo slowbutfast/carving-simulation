@@ -172,6 +172,13 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
         lo, hi = (float(v) for v in value)
         if not (math.isfinite(lo) and math.isfinite(hi)) or lo > hi:
             raise ConfigError(f"config.limits.{key} is not an ordered finite range")
+    logging_config = config.get("logging")
+    if logging_config is not None:
+        if not isinstance(logging_config, Mapping):
+            raise ConfigError("config.logging must be an object")
+        verbose_errors = logging_config.get("verbose_errors", True)
+        if not isinstance(verbose_errors, bool):
+            raise ConfigError("config.logging.verbose_errors must be a boolean")
     return dict(config)
 
 

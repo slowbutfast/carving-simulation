@@ -226,6 +226,11 @@ class TestSyntheticToolpaths(ReleasesClassFixtures, unittest.TestCase):
         self.assertAlmostEqual(finishing[0], 0.02)
         self.assertAlmostEqual(finishing[-1], 0.77)
 
+    def test_success_path_diagnostics_have_no_context(self):
+        self.assertTrue(self.result.diagnostics, "the fixture reports diagnostics")
+        for diagnostic in self.result.diagnostics:
+            self.assertNotIn("context", diagnostic.as_dict())
+
     def test_gouge_detection_flags_tool_inside_target(self):
         # Construct a deliberately bad CL pose that buries the tool in the target.
         centre = np.asarray(self.mesh.bounds, dtype=float).mean(axis=0)
@@ -523,6 +528,107 @@ class TestProgressWeights(unittest.TestCase):
         self.assertNotIn("resample", seen)
         self.assertNotIn("gouges", seen)
         self.assertNotIn("feed_class", seen)
+
+
+class TestSoftLimitDiagnostics(ReleasesClassFixtures, unittest.TestCase):
+    """A generation-time soft limit names its stage, joint range and pose."""
+
+    _class_fixtures = ("config", "mesh", "result", "joints", "stages")
+
+    #: Above the copy of the short stock the generator can reach (its floor is
+    #: ``h_min - pivot_to_tip``), so finishing joints fail while the rest runs.
+    H_LIMIT_LOW_MM = 120.0
+
+    @classmethod
+    def setUpClass(cls):
+        cls.config = short_stock_config(
+            **{"limits.h_limits_mm": [cls.H_LIMIT_LOW_MM, 231.0]}
+        )
+        cls.mesh = short_stock_target(
+            cls.config, {"nose": 1.0, "chin": 0.6, "brow": 0.4}
+        )
+        captured: list[tuple[list[dict], list[str]]] = []
+        original = toolpath.collision_log.soft_limit_joint_runs
+
+        def spy(joints, stages, config):
+            captured.append((joints, stages))
+            return original(joints, stages, config)
+
+        with unittest.mock.patch.object(
+            toolpath.collision_log, "soft_limit_joint_runs", side_effect=spy
+        ):
+            cls.result = toolpath_sim.generate_synthetic_carve_path(
+                cls.mesh, cls.config, preset="demo"
+            )
+        cls.joints, cls.stages = captured[0]
+
+    def _h_diagnostic(self):
+        matches = [
+            diagnostic
+            for diagnostic in self.result.diagnostics
+            if diagnostic.code == "SOFT_LIMIT_EXCEEDED" and diagnostic.axis == "h"
+        ]
+        self.assertEqual(len(matches), 1, "one top-level diagnostic per axis")
+        return matches[0]
+
+    def test_generation_returns_no_frames_and_one_diagnostic_per_axis(self):
+        self.assertEqual(self.result.frames, [])
+        soft = [d for d in self.result.diagnostics if d.code == "SOFT_LIMIT_EXCEEDED"]
+        self.assertEqual([d.axis for d in soft], ["h"])
+
+    def test_the_diagnostic_names_the_stage_and_the_worst_pose(self):
+        diagnostic = self._h_diagnostic()
+        context = diagnostic.as_dict()["context"]
+        self.assertIn(context["stage"], set(self.stages))
+        first, last = context["joint_range"]
+        self.assertLessEqual(first, last)
+        self.assertGreaterEqual(context["runs"], 1)
+        self.assertGreater(context["worst"]["overshoot"], 0.0)
+        self.assertLess(context["worst"]["joints"]["h_mm"], self.H_LIMIT_LOW_MM)
+        self.assertEqual(context["worst"]["bound"], self.H_LIMIT_LOW_MM)
+        self.assertIn(context["stage"], diagnostic.message)
+        self.assertIn("worst at", diagnostic.message)
+
+    def test_the_post_pass_agrees_with_validate_joints(self):
+        # `count` keeps the source validator's meaning: every violating joint,
+        # not every run.
+        expected = sum(
+            1
+            for joint in self.joints
+            if any(
+                diag.axis == "h"
+                for diag in kinematics.validate_joints(
+                    joint["r"], joint["theta"], joint["h"], joint["phi"], self.config
+                )
+            )
+        )
+        self.assertGreater(expected, 0)
+        self.assertEqual(self._h_diagnostic().count, expected)
+
+    def test_the_collision_log_carries_the_located_runs(self):
+        events = [
+            event
+            for event in self.result.collision_log["events"]
+            if event["code"] == "SOFT_LIMIT_EXCEEDED"
+        ]
+        self.assertTrue(events)
+        for event in events:
+            self.assertEqual(event["axis"], "h")
+            self.assertIsNone(event["frame_range"])
+            self.assertIn(event["stage"], set(self.stages))
+            self.assertIn(event["side"], ("low", "high"))
+            self.assertEqual(event["limits"], [self.H_LIMIT_LOW_MM, 231.0])
+            self.assertGreater(event["overshoot"], 0.0)
+            self.assertEqual(
+                set(event["joints"]), {"r_mm", "theta_deg", "h_mm", "phi_deg"}
+            )
+            self.assertEqual(set(event["wax"]), {"r_s_mm", "z_s_mm"})
+            first, last = event["joint_range"]
+            self.assertLessEqual(first, last)
+        self.assertTrue(
+            any(event["side"] == "low" for event in events),
+            "raising the h floor is a low-side violation",
+        )
 
 
 @heavy

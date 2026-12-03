@@ -49,6 +49,27 @@ The system SHALL solve joint coordinates $(r, \theta, h, \phi)$ from target tool
 - **WHEN** a CAD-derived travel limit is `null` and the machine configuration supplies no fallback limit for that axis
 - **THEN** configuration validation rejects toolpath generation and identifies the missing limit rather than treating the axis as unlimited
 
+### Requirement: Generation-time soft-limit diagnostics carry location context
+When toolpath generation produces any `SOFT_LIMIT_EXCEEDED` diagnostic, the result SHALL, for each violating axis, carry one top-level `SOFT_LIMIT_EXCEEDED` diagnostic whose:
+- `message` names the axis, the worst value, the violated bound, the stage and joint index range of the worst run, and the worst joint pose `(r mm, θ deg, h mm, φ deg)`
+- `context` object contains:
+  - `stage`
+  - `joint_range` `[first, last]` of the worst run
+  - `runs`, the number of violation runs for that axis
+  - `worst`, which holds `joint_index`, `value`, `bound`, `overshoot`, `joints` (`r_mm`, `theta_deg`, `h_mm`, `phi_deg`) and `wax` (`r_s_mm`, `z_s_mm`)
+
+`count` SHALL keep its existing meaning: the total number of violating joint validations.
+
+#### Scenario: An h-limit violation names stage and pose
+- **WHEN** a configuration whose `h_limits_mm` lower bound is raised above the lowest roughing level is generated
+- **THEN** the result has a `SOFT_LIMIT_EXCEEDED` diagnostic with `axis: "h"`
+- **AND** its `context.stage` is one of the generated stage names, `context.joint_range` is `[i, j]` with `i ≤ j`, `context.worst.overshoot > 0`, and `context.worst.joints.h_mm` lies below the configured lower bound
+- **AND** its `message` contains the stage name and the substring `worst at`
+
+#### Scenario: Context is absent on a successful generation
+- **WHEN** a configuration produces no error diagnostics
+- **THEN** no diagnostic in the result carries a `context` key
+
 ### Requirement: Relative tip speed, timing model, and axis singularity detection
 The system SHALL compute segment timestamps $t$ from configured feed rates (`feed_cut_mm_s`, `feed_rapid_mm_s`) and per-axis velocity limits (`v_max_r_mm_s`, `v_max_theta_rad_s`, `v_max_h_mm_s`, `v_max_phi_deg_s`) via $\Delta t = \max(\Delta s / \text{feed}, \max_i |\Delta q_i| / v_{\text{max}, i})$. Using unwrapped $\theta$ (`rad`), the system SHALL compute relative tip speed in the wax frame $v_{\text{tip}} = \sqrt{\dot{r}_s^2 + (r_s \dot{\theta}_s)^2 + \dot{z}_s^2}$. It SHALL emit a `SINGULARITY_HIGH_THETA_DOT` warning whenever $|r_s| < r_{s,\min}$ (configured `r_s_min_mm`, default `2.0 mm`) and $|\dot{\theta}_s| > \dot{\theta}_{\text{warn}}$ (configured `theta_dot_warn_rad_s`, default `3.0 rad/s`), limiting segment speed to `v_max_theta_rad_s`. Because the orbit ring carries the column, arm and counterweight, `v_max_theta_rad_s` SHALL default to a value no greater than `1.0 rad/s` until measured.
 

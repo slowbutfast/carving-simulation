@@ -89,6 +89,7 @@
   },
   "logging": {
     "collision_log_path": "logs/last_collision_report.json",
-    "max_events_per_code": 200
+    "max_events_per_code": 200,
+    "verbose_errors": true
   }
 }

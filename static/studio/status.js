@@ -78,7 +78,8 @@ export function enrichCollisionRun(message) {
     theta_deg: frame ? frame.theta_s * RAD_TO_DEG : null,
     h: frame ? frame.h : null,
     phi_deg: frame ? frame.phi * RAD_TO_DEG : null,
-    stage: frame ? (frame.is_rapid ? 'rapid' : 'cut') : null,
+    stage: frame ? (frame.stage ?? (frame.is_rapid ? 'rapid' : 'cut')) : null,
+    sdf_mm: typeof message.sdf === 'number' ? message.sdf : null,
     is_rapid: frame ? frame.is_rapid : null,
   };
 }
@@ -145,12 +146,22 @@ export function handleCollision(message) {
   hooks.pause();
   state.faultFrame = message.index;
   showFault(message.code, message.body || null);
+  const frame = frameAt(message.index);
+  const details = [];
+  if (frame && frame.stage) details.push(String(frame.stage));
+  if (frame) {
+    details.push(
+      `r ${frame.r.toFixed(2)} θ ${(frame.theta_s * RAD_TO_DEG).toFixed(2)} ` +
+        `h ${frame.h.toFixed(2)} φ ${(frame.phi * RAD_TO_DEG).toFixed(2)}`
+    );
+  }
+  if (typeof message.sdf === 'number') details.push(`sdf ${message.sdf.toFixed(2)}`);
   appendDiagnostic({
     code: message.code,
     severity: 'error',
     message: `Worker SDF collision at frame ${message.index}${
       message.body ? ` (${message.body})` : ''
-    }`,
+    }${details.length ? ` · ${details.join(' · ')}` : ''}`,
     count: 1,
     frame: message.index,
   });
@@ -207,13 +218,47 @@ export function renderDiagnostics() {
   for (const diagnostic of diagnostics) appendDiagnostic(diagnostic);
 }
 
+/** The optional second row of a diagnostic: stage, joint range and worst pose. */
+function diagnosticContext(context) {
+  if (!context || typeof context !== 'object') return '';
+  const parts = [];
+  if (context.stage) parts.push(String(context.stage));
+  const range = Array.isArray(context.joint_range) ? context.joint_range : null;
+  if (range && range.length >= 2) parts.push(`joints ${range[0]}–${range[1]}`);
+  const joints = (context.worst && context.worst.joints) || {};
+  const pose = [];
+  if (typeof joints.r_mm === 'number') pose.push(`r ${joints.r_mm.toFixed(2)}`);
+  if (typeof joints.theta_deg === 'number') pose.push(`θ ${joints.theta_deg.toFixed(2)}`);
+  if (typeof joints.h_mm === 'number') pose.push(`h ${joints.h_mm.toFixed(2)}`);
+  if (typeof joints.phi_deg === 'number') pose.push(`φ ${joints.phi_deg.toFixed(2)}`);
+  if (pose.length) parts.push(pose.join(' '));
+  return parts.join(' · ');
+}
+
 export function appendDiagnostic(diagnostic) {
   if (!dom.diagnostics) return;
   const div = document.createElement('div');
   div.className = `diag ${diagnostic.severity || 'info'}`;
+  const code = document.createElement('code');
   const count = diagnostic.count && diagnostic.count > 1 ? ` x${diagnostic.count}` : '';
+  code.textContent = `${diagnostic.code}${count}`;
+  div.appendChild(code);
+  div.appendChild(document.createElement('br'));
   const value = typeof diagnostic.value === 'number' ? ` · ${diagnostic.value.toFixed(2)}` : '';
-  div.innerHTML = `<code>${diagnostic.code}${count}</code><br>${diagnostic.message || ''}${value}`;
+  div.appendChild(document.createTextNode(`${diagnostic.message || ''}${value}`));
+  const context = diagnosticContext(diagnostic.context);
+  if (context) {
+    const line = document.createElement('div');
+    line.className = 'diag-context';
+    line.textContent = context;
+    div.appendChild(line);
+  }
+  if (Array.isArray(diagnostic.traceback) && diagnostic.traceback.length) {
+    const trace = document.createElement('pre');
+    trace.className = 'diag-trace';
+    trace.textContent = diagnostic.traceback.join('\n');
+    div.appendChild(trace);
+  }
   dom.diagnostics.appendChild(div);
   if (dom['diag-count']) dom['diag-count'].textContent = String(dom.diagnostics.children.length);
 }

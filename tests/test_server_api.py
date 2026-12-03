@@ -27,7 +27,12 @@ from fastapi.testclient import TestClient  # noqa: E402
 from tests._tiers import ReleasesClassFixtures  # noqa: E402
 from tests._tiers import heavy  # noqa: E402
 
-from tests._fixtures import _FakeNeedle, load_config  # noqa: E402
+from tests._fixtures import (  # noqa: E402
+    _FakeNeedle,
+    load_config,
+    short_stock_config,
+    short_stock_target,
+)
 
 
 def _stub_toolpath_result(config, *, frames_count: int = 60):
@@ -125,6 +130,33 @@ class TestSimulationAPI(ReleasesClassFixtures, unittest.TestCase):
 
         expanded = body["diagnostics"]
         self.assertIsInstance(expanded, list)
+
+    def test_trajectory_carries_a_stage_column_that_round_trips(self):
+        config = kinematics.load_config()
+        stub = _stub_toolpath_result(config)
+        stub.frames[0]["stage"] = "roughing"
+        for frame in stub.frames[1:]:
+            frame["stage"] = "finishing"
+
+        with unittest.mock.patch.object(
+            toolpath_sim, "generate_synthetic_carve_path", return_value=stub
+        ):
+            response = self.client.post(
+                "/api/sculpt-and-sim", json={"sliders": {}, "preset": "demo"}
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        trajectory = response.json()["trajectory"]
+
+        self.assertEqual(trajectory["stage_names"], ["roughing", "finishing"])
+        column = trajectory["columns"]["stage"]
+        self.assertEqual(column["dtype"], "uint8")
+        self.assertEqual(column["length"], trajectory["frame_count"])
+        indices = np.frombuffer(base64.b64decode(column["b64"]), dtype=np.uint8)
+        self.assertEqual(indices.shape[0], trajectory["frame_count"])
+        self.assertEqual(
+            [trajectory["stage_names"][int(index)] for index in indices],
+            [frame["stage"] for frame in stub.frames],
+        )
 
     @heavy
     def test_demo_post_end_to_end_generates_the_real_target(self):
@@ -422,11 +454,11 @@ class TestSimulationJobs(ReleasesClassFixtures, unittest.TestCase):
         )
         self.assertTrue(self._semaphore_free())
 
-    def test_unexpected_error_reports_a_safe_500(self):
+    def test_unexpected_error_exposes_the_exception_and_traceback(self):
         job_id, request = self._start_job()
 
         def explode(*args, **kwargs):
-            raise RuntimeError("boom: /home/secret/path")
+            raise ValueError("boom")
 
         with self.assertLogs(server.LOGGER, level="ERROR") as records:
             self._run_worker(job_id, request, explode)
@@ -439,13 +471,45 @@ class TestSimulationJobs(ReleasesClassFixtures, unittest.TestCase):
         self.assertEqual(body["status"], "error")
         self.assertEqual(body["error_kind"], "internal")
         self.assertEqual(body["http_status"], 500)
-        self.assertIn("generation failed", body["detail"]["message"])
-        encoded = json.dumps(body)
-        self.assertNotIn("secret", encoded)
-        self.assertNotIn("Traceback", encoded)
+        detail = body["detail"]
+        self.assertIn("generation failed", detail["message"])
+        self.assertEqual(
+            detail["exception"], {"type": "ValueError", "message": "boom"}
+        )
+        self.assertIsInstance(detail["traceback"], list)
+        self.assertGreaterEqual(len(detail["traceback"]), 1)
+        self.assertLessEqual(len(detail["traceback"]), 15)
+        self.assertIn("ValueError: boom", "\n".join(detail["traceback"]))
         self.assertEqual(
             self.client.get(f"/api/sculpt-and-sim/jobs/{job_id}/result").status_code, 404
         )
+        self.assertTrue(self._semaphore_free())
+
+    def test_internal_error_without_verbose_errors_omits_the_traceback(self):
+        job_id, request = self._start_job()
+        config = load_config()
+        config["logging"]["verbose_errors"] = False
+
+        def explode(*args, **kwargs):
+            raise ValueError("boom")
+
+        with unittest.mock.patch.object(
+            kinematics,
+            "load_config",
+            side_effect=lambda *args, **kwargs: copy.deepcopy(config),
+        ), self.assertLogs(server.LOGGER, level="ERROR") as records:
+            self._run_worker(job_id, request, explode)
+        self.assertTrue(
+            any("Traceback" in line for line in records.output),
+            "the traceback is still logged server-side when the flag is off",
+        )
+
+        detail = self.client.get(f"/api/sculpt-and-sim/jobs/{job_id}").json()["detail"]
+        self.assertEqual(
+            detail["exception"], {"type": "ValueError", "message": "boom"}
+        )
+        self.assertNotIn("traceback", detail)
+        self.assertNotIn("Traceback", json.dumps(detail))
         self.assertTrue(self._semaphore_free())
 
     def test_run_sculpt_and_sim_emits_sculpt_and_encode_bounds(self):
@@ -608,6 +672,7 @@ class TestCollisionLogAPI(ReleasesClassFixtures, unittest.TestCase):
             kinematics, "load_config", side_effect=lambda *a, **k: copy.deepcopy(config)
         )
         patcher.start()
+        self.load_config_patcher = patcher
         self.addCleanup(patcher.stop)
 
     def _stub(self, *, error: bool = False, events: list | None = None):
@@ -679,6 +744,57 @@ class TestCollisionLogAPI(ReleasesClassFixtures, unittest.TestCase):
         )
         written = json.loads(self.log_path.read_text(encoding="utf-8"))
         self.assertEqual(written, detail["collision_log"])
+
+    def test_soft_limit_422_log_contains_located_runs(self):
+        # A real pipeline failure (short-stock fixture, raised h floor) so the
+        # events are the ones the joint post-pass produces, not hand-written.
+        # The class-wide config patch must be lifted while the fixture builds
+        # its own short-stock configuration.
+        self.load_config_patcher.stop()
+        try:
+            failing_config = short_stock_config(
+                **{"limits.h_limits_mm": [120.0, 231.0], "target_mesh": None}
+            )
+            mesh = short_stock_target(
+                failing_config, {"nose": 1.0, "chin": 0.6, "brow": 0.4}
+            )
+            failing = toolpath_sim.generate_synthetic_carve_path(
+                mesh, failing_config, preset="demo"
+            )
+        finally:
+            self.load_config_patcher.start()
+        self.assertEqual(failing.frames, [])
+        self.assertTrue(failing.collision_log["events"])
+
+        response = self._post({"preset": "demo"}, failing)
+        self.assertEqual(response.status_code, 422, response.text)
+        detail = response.json()["detail"]
+        events = [
+            event
+            for event in detail["collision_log"]["events"]
+            if event["code"] == "SOFT_LIMIT_EXCEEDED"
+        ]
+        self.assertTrue(events)
+        for event in events:
+            self.assertIsNone(event["frame_range"])
+            self.assertIn(event["side"], ("low", "high"))
+            self.assertIn("stage", event)
+            first, last = event["joint_range"]
+            self.assertLessEqual(first, last)
+            self.assertEqual(event["bound"], 120.0)
+            self.assertGreater(event["overshoot"], 0.0)
+            self.assertEqual(
+                set(event["joints"]), {"r_mm", "theta_deg", "h_mm", "phi_deg"}
+            )
+            self.assertEqual(set(event["wax"]), {"r_s_mm", "z_s_mm"})
+        written = json.loads(self.log_path.read_text(encoding="utf-8"))
+        self.assertEqual(written, detail["collision_log"])
+        self.assertTrue(
+            any(
+                event["code"] == "SOFT_LIMIT_EXCEEDED"
+                for event in written["events"]
+            )
+        )
 
     def test_non_trajectory_422_returns_a_null_collision_log(self):
         response = self.client.post(

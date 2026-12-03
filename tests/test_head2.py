@@ -120,7 +120,7 @@ class TestHead2Target(ReleasesClassFixtures, unittest.TestCase):
 
     # -- early returns -----------------------------------------------------
 
-    def test_early_return_paths_report_no_collision_events(self):
+    def test_early_return_paths_report_only_located_soft_limit_runs(self):
         config = copy.deepcopy(self.config)
         config["stock"]["H_stock_mm"] = 300.0
         block = trimesh.creation.box(extents=(30.0, 30.0, 40.0))
@@ -129,8 +129,18 @@ class TestHead2Target(ReleasesClassFixtures, unittest.TestCase):
             block, config, preset="demo"
         )
         self.assertEqual(result.frames, [])
-        self.assertEqual(result.collision_events, [])
         self.assertTrue(any(d.severity == "error" for d in result.diagnostics))
+        # No trajectory exists, so the only events an early return can carry are
+        # the located SOFT_LIMIT_EXCEEDED joint runs (verbose-generation-errors).
+        self.assertTrue(result.collision_events)
+        self.assertEqual(
+            {event["code"] for event in result.collision_events},
+            {"SOFT_LIMIT_EXCEEDED"},
+        )
+        for event in result.collision_events:
+            self.assertIsNone(event["frame_range"])
+            self.assertIn("joint_range", event)
+            self.assertIn("stage", event)
 
 @heavy
 class TestHead2ToolpathBaseline(ReleasesClassFixtures, unittest.TestCase):

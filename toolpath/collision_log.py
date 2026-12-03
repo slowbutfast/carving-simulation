@@ -7,6 +7,8 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+import kinematics
+
 
 # ---------------------------------------------------------------------------
 # Structured collision event log
@@ -142,10 +144,99 @@ def _degrees_wrapped(radians: np.ndarray) -> np.ndarray:
     return np.mod(degrees + 180.0, 360.0) - 180.0
 
 
+#: Limited axes in reporting order, with the ``config["limits"]`` key of each.
+_AXIS_LIMITS = (
+    ("r", "r_limits_mm"),
+    ("h", "h_limits_mm"),
+    ("phi", "phi_limits_deg"),
+    ("theta", "theta_limits_deg"),
+)
+
+
+def _limit_columns(items: Sequence[Mapping[str, Any]]) -> dict[str, np.ndarray]:
+    """One float column per limited axis, in the unit its limit uses."""
+
+    count = len(items)
+    return {
+        "r": np.fromiter((float(item["r"]) for item in items), np.float64, count),
+        "h": np.fromiter((float(item["h"]) for item in items), np.float64, count),
+        "phi": np.degrees(
+            np.fromiter((float(item["phi"]) for item in items), np.float64, count)
+        ),
+        "theta": _degrees_wrapped(
+            np.fromiter((float(item["theta"]) for item in items), np.float64, count)
+        ),
+    }
+
+
+def _group_keys(labels: Sequence[Any] | None) -> np.ndarray | None:
+    """Integer keys that split a run wherever its stage (or any label) changes."""
+
+    if labels is None:
+        return None
+    keys: dict[Any, int] = {}
+    values = np.empty(len(labels), dtype=np.int64)
+    for index, label in enumerate(labels):
+        key = keys.get(label)
+        if key is None:
+            key = len(keys)
+            keys[label] = key
+        values[index] = key
+    return values
+
+
+def _split_on_key(
+    start: int, stop: int, keys: np.ndarray | None
+) -> list[tuple[int, int]]:
+    """Cut one ``[start, stop)`` violation range at each key change."""
+
+    if keys is None or stop - start <= 1:
+        return [(start, stop)]
+    segment = keys[start:stop]
+    breaks = (np.flatnonzero(segment[1:] != segment[:-1]) + start + 1).tolist()
+    bounds = [start, *breaks, stop]
+    return list(zip(bounds[:-1], bounds[1:]))
+
+
+def _violation_runs(
+    columns: Mapping[str, np.ndarray],
+    limits: Mapping[str, Any],
+    keys: np.ndarray | None = None,
+):
+    """Yield one tuple per maximal violation run, side by side.
+
+    Each tuple is ``(axis, side, low, high, bound, start, stop, exceed)`` where
+    ``side`` is the violated bound (``"low"``/``"high"``), ``start``/``stop`` are
+    the half-open index range, and ``exceed`` is the overshoot column so the
+    caller can pick the worst member.  Runs are split where ``keys`` changes.
+    """
+
+    for axis, limit_key in _AXIS_LIMITS:
+        bounds = limits.get(limit_key)
+        if bounds is None:
+            continue
+        low, high = (float(value) for value in bounds)
+        column = columns[axis]
+        for side, bound, exceed in (
+            ("low", low, low - column),
+            ("high", high, column - high),
+        ):
+            mask = exceed > 1e-9
+            if not bool(mask.any()):
+                continue
+            padded = np.concatenate(([False], mask, [False]))
+            edges = np.flatnonzero(padded[1:] != padded[:-1])
+            for run_start, run_stop in zip(edges[::2], edges[1::2]):
+                for start, stop in _split_on_key(
+                    int(run_start), int(run_stop), keys
+                ):
+                    yield axis, side, low, high, bound, start, stop, exceed
+
+
 def soft_limit_runs(
     frames: Sequence[Mapping[str, Any]], config: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
-    """``SOFT_LIMIT_EXCEEDED`` runs, from one vectorised pass over all frames.
+    """``SOFT_LIMIT_EXCEEDED`` runs over emitted frames (success path).
 
     ``kinematics.build_trajectory`` only validates the joints it builds, and
     ``DiagnosticCollector`` collapses repeats into one ``code:axis`` entry.  This
@@ -154,51 +245,83 @@ def soft_limit_runs(
     frame ranges for an agent to replay.
     """
 
-    count = len(frames)
+    if len(frames) == 0:
+        return []
+    columns = _limit_columns(frames)
+    keys = _group_keys([frame.get("stage") for frame in frames])
+    events: list[dict[str, Any]] = []
+    for axis, side, low, high, _bound, start, stop, exceed in _violation_runs(
+        columns, config["limits"], keys
+    ):
+        window = exceed[start:stop]
+        worst = start + int(np.argmax(window))
+        frame = frames[worst]
+        event: dict[str, Any] = {
+            "code": "SOFT_LIMIT_EXCEEDED",
+            "axis": axis,
+            "side": side,
+            "frame_range": [start, stop - 1],
+            "value": round(float(window.max()), 4),
+            "limit": [low, high],
+            "joints": _joints_of(frame),
+        }
+        stage = frame.get("stage")
+        if stage is not None:
+            event["stage"] = str(stage)
+        events.append(event)
+    return events
+
+
+def soft_limit_joint_runs(
+    joints: Sequence[Mapping[str, Any]],
+    stages: Sequence[str],
+    config: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """``SOFT_LIMIT_EXCEEDED`` runs over the pre-resample joints (error path).
+
+    On a generation error no frames exist, so ``soft_limit_runs`` has nothing to
+    look at.  This pass re-validates the joint list the generators built and
+    reports contiguous runs by ``(axis, stage, side)``, with the worst run
+    member's pose and wax-frame position, so a rerun names the failure exactly.
+    """
+
+    count = len(joints)
     if count == 0:
         return []
-    values = {
-        "r": np.fromiter((float(f["r"]) for f in frames), np.float64, count),
-        "h": np.fromiter((float(f["h"]) for f in frames), np.float64, count),
-        "phi": np.degrees(
-            np.fromiter((float(f["phi"]) for f in frames), np.float64, count)
-        ),
-        "theta": _degrees_wrapped(
-            np.fromiter((float(f["theta"]) for f in frames), np.float64, count)
-        ),
-    }
-    limits = config["limits"]
-    checks = (
-        ("r", values["r"], limits["r_limits_mm"]),
-        ("h", values["h"], limits["h_limits_mm"]),
-        ("phi", values["phi"], limits["phi_limits_deg"]),
-        ("theta", values["theta"], limits.get("theta_limits_deg")),
-    )
+    columns = _limit_columns(joints)
+    keys = _group_keys(stages)
     events: list[dict[str, Any]] = []
-    for axis, column, bounds in checks:
-        if bounds is None:
-            continue
-        low, high = (float(v) for v in bounds)
-        exceed = np.maximum(low - column, column - high)
-        mask = exceed > 1e-9
-        if not bool(mask.any()):
-            continue
-        padded = np.concatenate(([False], mask, [False]))
-        edges = np.flatnonzero(padded[1:] != padded[:-1])
-        for start, stop in zip(edges[::2], edges[1::2]):
-            window = exceed[int(start) : int(stop)]
-            worst = int(start) + int(np.argmax(window))
-            frame = frames[worst]
-            event: dict[str, Any] = {
+    for axis, side, low, high, bound, start, stop, exceed in _violation_runs(
+        columns, config["limits"], keys
+    ):
+        window = exceed[start:stop]
+        worst = start + int(np.argmax(window))
+        joint = joints[worst]
+        fk = kinematics.forward_kinematics(
+            float(joint["r"]),
+            float(joint["theta"]),
+            float(joint["h"]),
+            float(joint["phi"]),
+            config,
+        )
+        events.append(
+            {
                 "code": "SOFT_LIMIT_EXCEEDED",
                 "axis": axis,
-                "frame_range": [int(start), int(stop) - 1],
-                "value": round(float(window.max()), 4),
-                "limit": [low, high],
-                "joints": _joints_of(frame),
+                "stage": str(stages[worst]),
+                "side": side,
+                "frame_range": None,
+                "joint_range": [start, stop - 1],
+                "joint_index": worst,
+                "bound": bound,
+                "limits": [low, high],
+                "value": round(float(columns[axis][worst]), 4),
+                "overshoot": round(float(window.max()), 4),
+                "joints": _joints_of(joint),
+                "wax": {
+                    "r_s_mm": round(float(fk.r_s), 4),
+                    "z_s_mm": round(float(fk.z_s), 4),
+                },
             }
-            stage = frame.get("stage")
-            if stage is not None:
-                event["stage"] = str(stage)
-            events.append(event)
+        )
     return events
