@@ -23,10 +23,12 @@ This is the first of four changes. Later changes (`toolpath-path-builder`, `tilt
 flowchart LR
   R[roughing.build_roughing] -->|joints, stages| P[pipeline]
   F[finishing.build_finishing] -->|joints, stages| P
-  P -->|collector.has_error| SL[soft_limit_runs post-pass]
-  SL -->|runs| CL[CollisionEventLog]
-  SL -->|context + message| C[DiagnosticCollector top diag per axis]
+  P -->|collector.has_error| SJ[soft_limit_joint_runs post-pass]
+  SJ -->|runs| CL[CollisionEventLog]
+  SJ -->|context + message| C[DiagnosticCollector top diag per axis]
   P -->|ok| RS[resample → trajectory → frames+stage]
+  RS --> SF[soft_limit_runs frame post-pass]
+  SF -->|runs| CL
   RS --> ENC[encoding: + stage column, stage_names]
   CL --> SRV[server 422 detail + atomic log]
   EXC[uncaught Exception] --> SRV2[server internal: exception + traceback?]
@@ -47,19 +49,22 @@ flowchart LR
 - Threading stage context through each `_joint` call (`toolpath-path-builder` does that).
 - Fixing whatever failure the rerun reveals.
 - Changing `DiagnosticCollector` dedup semantics for other codes.
+- Replacing or removing the existing frame-index soft-limit post-pass.
 
 ## Technical Decisions
 
-1. **Re-validate the pre-resample joints in a post-pass, only on the error path.**
-   - New `collision_log.soft_limit_runs(joints, stages, config) -> list[run]`. It uses vectorised numpy comparisons of the `r`, `h`, `phi`(deg) and wrapped `theta`(deg) arrays against the limits.
-   - Runs are maximal stretches of consecutive indices with the same (axis, stage, side).
+1. **Re-validate the pre-resample joints in a new post-pass on the error path, and keep the frame post-pass.**
+   - `collision_log.soft_limit_runs(frames, config)` keeps its signature and its success-path call. It remains the final emitted-frame check; θ wrapping can slip through resampling.
+   - New `collision_log.soft_limit_joint_runs(joints, stages, config) -> list[run]`, over the pre-resample joints. It runs only when the collector has an error, before the early return.
+   - Pull the vectorised mask and contiguous-run grouping into a shared private helper in `toolpath/collision_log.py`. Both functions use the same `1e-9` tolerance and `_wrap_deg` as `kinematics.validate_joints`; they differ only in input and index field (`frame_range` vs `joint_range`).
+   - Runs are maximal stretches of consecutive indices with the same (axis, stage, side), where `side` is the violated bound (`low`/`high`).
    - Within a run, the worst member has the largest overshoot.
    - *Alternative considered:* record the context inside `validate_joint`. That needs the joint index and stage at ~25 call sites, so it is deferred to change 2.
    - *Why the pre-resample joints:* the early return happens before resampling, and a joint index maps straight back to generator code.
 2. **`Diagnostic.context: dict | None = None`.**
    - `as_dict` emits it only when it is not `None`, so success payloads and golden canonicalisation are unchanged.
-   - After the post-pass, the pipeline replaces each `SOFT_LIMIT_EXCEEDED:<axis>` entry's `message` and `context`, using a new `DiagnosticCollector.annotate(code, axis, message, context)`. `count` is unchanged.
-3. **Collision-log events** go through the existing `CollisionEventLog.add_run`, so the per-code cap and truncation behave exactly as they do for `GOUGE`. `frame_range: null`.
+   - After the joint post-pass, the pipeline replaces each `SOFT_LIMIT_EXCEEDED:<axis>` entry's `message` and `context`, using a new `DiagnosticCollector.annotate(code, axis, message, context)`. `count` is unchanged.
+3. **Collision-log events** go through the existing `CollisionEventLog.add_run`, so the per-code cap and truncation behave exactly as they do for `GOUGE`. Joint-run events use `frame_range: null` and are added with `weight=event["overshoot"]`; the existing frame-run path keeps its `value` (already the overshoot).
 4. **Internal errors.**
    - `server._run_job`'s `except Exception as error` builds `detail.exception` from `type(error).__name__` and `str(error)`.
    - It adds `detail.traceback = traceback.format_exception(error)[-15:]` (split into lines, last 15) when `config["logging"].get("verbose_errors", True)` is true.
@@ -73,7 +78,7 @@ flowchart LR
 ## Risks / Trade-offs
 
 - [A traceback on a public tunnel leaks server paths] → It is behind `logging.verbose_errors`, which defaults to `true` for local debugging. When the flag is true, `scripts/tunnel.sh` prints this warning before starting the tunnel: `WARNING: logging.verbose_errors is true; failed generations will expose Python tracebacks (server file paths) to anyone with the tunnel URL. Set "verbose_errors": false under "logging" in machine_config.json and restart the server to disable.` The exception type and message are still sent without the flag; they carry no paths that the generator code adds itself.
-- [The post-pass disagrees with `validate_joint` at a boundary] → Both use the same `1e-9` tolerance and the same `_wrap_deg`. A test compares their counts on a forced-failure config.
+- [The post-passes disagree with `validate_joint` at a boundary] → Both share the same mask helper, `1e-9` tolerance and `_wrap_deg`. A test compares their counts on a forced-failure config.
 - [The goldens change by accident] → `context` defaults to `None`, and the stage column is encoding-only. The golden tests (default-tier short-stock) gate this.
 - [The diagnostics panel grows long] → It is already scrollable (`max-height: 140px`). See design.md.
 

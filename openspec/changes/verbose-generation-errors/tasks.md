@@ -1,6 +1,6 @@
 ## 1. Test Scaffolding (TDD)
 
-- [ ] 1.1 Write failing tests in `tests/test_collision_log.py` for `soft_limit_runs`: grouping by (axis, stage, side), splitting on a stage change, choosing the worst overshoot, θ wrapping, and the per-code cap
+- [ ] 1.1 Write failing tests in `tests/test_collision_log.py` for the shared limit-run helper and `soft_limit_joint_runs`: grouping by (axis, stage, side), splitting on a stage change, choosing the worst overshoot, θ wrapping, the per-code cap, `joint_range`, and the wax pose. Keep the existing `soft_limit_runs(frames, config)` tests passing and add the side cases there too.
 - [ ] 1.2 Write failing tests in `tests/test_toolpath_pipeline.py` for "Generation-time soft-limit diagnostics carry location context": a forced h-limit config on the short-stock fixture, plus `context` absent on success
 - [ ] 1.3 Write failing tests in `tests/test_server_api.py` for "Internal error exposes the exception" (with the flag on and off), "Soft-limit error log contains located runs", and "Stage column round-trips"
 - [ ] 1.4 Write failing tests in `tests/test_studio_modules.mjs` for "Failed jobs report every diagnostic with its context" (all three scenarios) and "Playback-fault rows carry pose context"
@@ -8,9 +8,9 @@
 ## 2. Backend diagnostics
 
 - [ ] 2.1 Add `context: dict | None = None` to `Diagnostic` (emitted in `as_dict` only when set) and add `DiagnosticCollector.annotate(code, axis, message, context)` in `diagnostics.py`
-- [ ] 2.2 Implement `soft_limit_runs(joints, stages, config)` in `toolpath/collision_log.py` with vectorised numpy, reusing `_joints_of`-style keys and the `validate_joints` tolerance and θ wrap
-- [ ] 2.3 In the error branch of `toolpath/pipeline.py`, run the post-pass, add the runs to `CollisionEventLog`, annotate the top diagnostic per axis, and keep the early return
-- [ ] 2.4 Confirm `toolpath_sim` facade inventory needs no change, or update `tests/fixtures/facade_inventory.json` if a new name is exported
+- [ ] 2.2 In `toolpath/collision_log.py`, extract the vectorised mask and contiguous-run grouping into a shared private helper; keep `soft_limit_runs(frames, config)` and its success-path call; add `soft_limit_joint_runs(joints, stages, config)` over the pre-resample joints. Both reuse `_joints_of`-style keys and the `validate_joints` tolerance and θ wrap.
+- [ ] 2.3 In the error branch of `toolpath/pipeline.py`, run `soft_limit_joint_runs`, add each run to `CollisionEventLog` with `weight=event["overshoot"]`, annotate the top diagnostic per axis, and keep the early return. Leave the success-path `soft_limit_runs(frames, cfg)` call in place.
+- [ ] 2.4 Keep the `toolpath_sim` facade as is: `soft_limit_runs` remains exported, and `soft_limit_joint_runs` stays internal to `toolpath.collision_log` (the pipeline and tests import it there). Update `tests/fixtures/facade_inventory.json` only if you decide to export the new name.
 
 ## 3. Server and payload
 

@@ -18,11 +18,13 @@ The encoded trajectory SHALL include:
 - `GOUGE` events SHALL group consecutive **sampled** frames (accounting for `GOUGE_FINISHING_STRIDE = 4` and `GOUGE_LINK_STRIDE = 50`) and include `frame_range`, `stage`, worst-frame `joints` (`r_mm`, `theta_deg`, `h_mm`, `phi_deg`), `pose` (`tip_xyz_wax`, `tool_axis_wax`), `deepest_sample_xyz_wax`, `surface_point_xyz_wax`, `depth_mm`, and `excess_mm`.
 - `BLADE_BROADSIDE_FEED` events SHALL group contiguous broadside cutting frames with `frame_range`, `stage`, and `length_mm`.
 - `UNREACHABLE_UNDERCUT_AREA` SHALL emit summary angle/z/theta ranges.
-- `SOFT_LIMIT_EXCEEDED` SHALL be collected by an O(N) post-pass over the **pre-resample joint list and its stages**, run only when the collector holds an error, before the early return. Violations SHALL be grouped into runs of consecutive joint indices sharing (axis, stage). Each event SHALL carry:
-  - `axis`, `stage`, `joint_range`, `bound` and `limits`
-  - the worst run member's `value`, `overshoot`, `joints` (`r_mm`, `theta_deg`, `h_mm`, `phi_deg`) and `wax` (`r_s_mm`, `z_s_mm`)
+- `SOFT_LIMIT_EXCEEDED` SHALL be collected by two post-passes that share one limit-check implementation:
+  - `soft_limit_runs(frames, config)` SHALL keep its existing frame-index semantics and success-path call. It reports contiguous emitted-frame runs with `frame_range`.
+  - `soft_limit_joint_runs(joints, stages, config)` SHALL run over the **pre-resample joint list and its stages**, only when the collector holds an error and before the early return. It reports contiguous joint-index runs with `joint_range`.
+  - Both SHALL group violations by (axis, stage, side), where `side` is the violated bound (`low` or `high`), and use the same `1e-9` tolerance and θ wrap as `validate_joints`.
+  - Each joint-run event SHALL carry `axis`, `stage`, `side`, `joint_range`, `bound`, `limits`, and the worst run member's `value`, `overshoot`, `joints` (`r_mm`, `theta_deg`, `h_mm`, `phi_deg`) and `wax` (`r_s_mm`, `z_s_mm`).
 
-  `frame_range` SHALL be `null`, because no frames exist on this path.
+  `frame_range` SHALL be `null` for joint-run events, because no frames exist on that path.
 
 `server.py` SHALL handle the four HTTP `422` paths explicitly:
 - Tool/stock config validation, sculpt fatal (`STOCK_BOUNDS_EXCEEDED`), and `FrameCapExceededError` SHALL include `collision_log: null` in `detail`.
@@ -43,7 +45,7 @@ An uncaught exception in a generation job SHALL finish the job with `error_kind:
 
 #### Scenario: Soft-limit error log contains located runs
 - **WHEN** generation fails with `SOFT_LIMIT_EXCEEDED`
-- **THEN** the written collision log contains at least one `SOFT_LIMIT_EXCEEDED` event with `axis`, `stage`, `joint_range`, `bound`, `overshoot > 0`, `joints` and `wax`
+- **THEN** the written collision log contains at least one `SOFT_LIMIT_EXCEEDED` event with `axis`, `stage`, `side`, `joint_range`, `bound`, `overshoot > 0`, `joints` and `wax`
 
 #### Scenario: Internal error exposes the exception
 - **WHEN** generation raises `ValueError("boom")` inside the job worker

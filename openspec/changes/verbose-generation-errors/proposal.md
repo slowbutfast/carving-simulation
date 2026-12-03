@@ -12,9 +12,10 @@ Without these fixes, a rerun can't pinpoint the failure (research.md, Verified f
 ## What Changes
 
 - **Generation errors**
-  - When the joint list contains errors, the pipeline re-validates it against the limits and groups violations into **violation runs** by (axis, stage).
-  - Each run records the joint index range, the worst value, the violated bound, and the worst joint and wax pose.
+  - When the joint list contains errors, the pipeline re-validates it against the limits and groups violations into **violation runs** by (axis, stage, side), where `side` is the violated bound (`low` or `high`).
+  - Each run records the joint index range, the worst value, the violated bound and side, and the worst joint and wax pose.
   - The runs go into the collision log as `SOFT_LIMIT_EXCEEDED` events.
+  - The existing frame-index post-pass, `soft_limit_runs(frames, config)`, stays in place on the success path. A new joint-index post-pass, `soft_limit_joint_runs(joints, stages, config)`, covers the error path; both share one limit-check implementation.
   - The top diagnostic per axis gains a `context` object and a message naming the stage and worst pose.
 - **`Diagnostic` gains an optional `context`**, serialised only when set. Success-path output stays byte-identical.
 - **Internal errors**
@@ -33,7 +34,7 @@ Without these fixes, a rerun can't pinpoint the failure (research.md, Verified f
 
 ### Modified Capabilities
 - `face-sculpt-sim`: the `CollisionEventLog` requirement:
-  - `SOFT_LIMIT_EXCEEDED` events are produced from joint-level violation runs on the error path, carrying stage, index range and worst pose.
+  - `SOFT_LIMIT_EXCEEDED` events are produced from joint-level violation runs on the error path, carrying stage, side, index range and worst pose; the existing frame-level post-pass is retained.
   - Internal job errors carry exception details.
 - `carver-kinematics`: the soft-limit requirement. A `SOFT_LIMIT_EXCEEDED` raised during toolpath generation names the stage, the joint index range, and the worst pose as well as the axis and value.
 - `xp-studio-ui`: job failure reporting lists every diagnostic with its context, plus exception details. Playback-fault rows carry pose context.

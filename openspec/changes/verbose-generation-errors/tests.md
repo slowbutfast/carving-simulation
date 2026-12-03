@@ -4,11 +4,13 @@
   - A forced h-limit config (raise `h_limits_mm[0]` above the lowest roughing level on the short-stock fixture) fails with one `SOFT_LIMIT_EXCEEDED` per violating axis.
   - Each failing diagnostic has `context.stage` among the generated stage names, a `joint_range [i, j]` with `i ≤ j`, `worst.overshoot > 0`, `worst.joints.h_mm` below the bound, and a message containing the stage and `worst at`.
   - `count` equals the number of per-joint violations that `validate_joint` reports (the post-pass agrees with the source validator).
-  - `collision_log.events` has `SOFT_LIMIT_EXCEEDED` runs with `frame_range: null`, `axis`, `stage`, `joint_range`, `bound`, `joints` and `wax`.
+  - `collision_log.events` has `SOFT_LIMIT_EXCEEDED` runs with `frame_range: null`, `axis`, `stage`, `side`, `joint_range`, `bound`, `overshoot`, `joints` and `wax`.
   - No diagnostic carries `context` on a successful generation.
 - `scripts/safe-test.sh tests/test_collision_log.py`:
-  - `soft_limit_runs` groups consecutive same-(axis, stage, side) violations, splits runs on a stage change, picks the largest overshoot as worst, and wraps θ the same way `validate_joints` does.
-  - The per-code cap and truncation apply to the new events.
+  - `soft_limit_joint_runs` groups consecutive same-(axis, stage, side) violations, splits runs on a stage change, picks the largest overshoot as worst, and wraps θ the same way `validate_joints` does.
+  - A low-side run and a high-side run on the same axis and stage stay separate.
+  - The existing `soft_limit_runs(frames, config)` frame tests stay green.
+  - The per-code cap and truncation apply to the new events, ranked by `overshoot`.
 - `scripts/safe-test.sh tests/test_server_api.py`:
   - A job whose generator raises `ValueError("boom")` ends `error`/`internal` with `detail.exception == {"type": "ValueError", "message": "boom"}`.
   - `detail.traceback` is a list of 1–15 strings when `logging.verbose_errors` is true and absent when it is false.
