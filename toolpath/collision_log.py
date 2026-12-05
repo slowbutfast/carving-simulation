@@ -102,12 +102,17 @@ def _max_events_per_code(config: Mapping[str, Any]) -> int:
 
 
 def _collision_log_header(
-    log: CollisionEventLog, preset: str, frames: int
+    log: CollisionEventLog,
+    preset: str,
+    frames: int,
+    target_placement: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The toolpath's collision log payload (the HTTP envelope is the server's)."""
 
     payload = log.as_dict()
     payload.update({"preset": preset, "frames": int(frames)})
+    if target_placement is not None:
+        payload["target_placement"] = dict(target_placement)
     return payload
 
 

@@ -3,3 +3,6 @@
 cadquery-ocp==8.0.1.1.0
 numpy>=1.24
 trimesh>=4.0
+# Offline STL decimation in scripts/import_head_mesh.py only; the runtime and
+# test lanes never import it (the committed preset makes that unnecessary).
+fast_simplification>=0.2

@@ -21,7 +21,23 @@ from tests import _golden  # noqa: E402
 from tests._tiers import ReleasesClassFixtures  # noqa: E402
 from tests._tiers import heavy  # noqa: E402
 
-from tests._fixtures import GOLDEN_DIR, legacy_cylinder_config, load_config  # noqa: E402
+from tests._fixtures import (  # noqa: E402
+    GOLDEN_DIR,
+    box_stock,
+    legacy_cylinder_config,
+    load_config,
+)
+
+
+def _demo_head_config():
+    """The committed face-up bust placed on the 100 x 120 x 56 box stock."""
+
+    config = legacy_cylinder_config()
+    target = dict(config.get("target_mesh") or {})
+    target["path"] = "presets/demo_head.stl"
+    config["target_mesh"] = target
+    config["stock"] = box_stock()
+    return config
 
 
 class TestHead2Target(ReleasesClassFixtures, unittest.TestCase):
@@ -141,6 +157,67 @@ class TestHead2Target(ReleasesClassFixtures, unittest.TestCase):
             self.assertIsNone(event["frame_range"])
             self.assertIn("joint_range", event)
             self.assertIn("stage", event)
+
+
+class TestDemoHeadTarget(ReleasesClassFixtures, unittest.TestCase):
+    """The committed `demo_head` bust: normalized preset + placed target."""
+
+    _class_fixtures = ("config", "mesh", "landmarks")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.config = _demo_head_config()
+        cls.mesh = face_sculpt.load_base_head(cls.config)
+        cls.landmarks = face_sculpt.load_landmarks(cls.config)
+
+    def test_committed_preset_is_valid_bounded_and_normalised(self):
+        preset = trimesh.load(ROOT / "presets" / "demo_head.stl", force="mesh")
+        self.assertTrue(preset.is_watertight)
+        self.assertTrue(preset.is_winding_consistent)
+        self.assertGreater(float(preset.volume), 0.0)
+        self.assertLessEqual(len(preset.faces), 10_000)
+        self.assertAlmostEqual(float(preset.bounds[0][2]), 0.0, delta=1e-6)
+        centre = (preset.bounds[0][:2] + preset.bounds[1][:2]) / 2.0
+        np.testing.assert_allclose(centre, [0.0, 0.0], atol=1e-6)
+
+    def test_the_target_is_top_anchored_on_the_box(self):
+        placed = self.mesh
+        report = placed.metadata.get("target_placement")
+        self.assertIsNotNone(report)
+        self.assertAlmostEqual(report["z_top"], 55.5, places=6)
+        self.assertAlmostEqual(report["z_floor"], 20.5, places=6)
+        self.assertAlmostEqual(report["scale"], 0.630, delta=0.005)
+        self.assertTrue(placed.is_watertight)
+        self.assertGreater(float(placed.volume), 0.0)
+        self.assertLessEqual(float(np.abs(placed.vertices[:, 0]).max()), 48.5 + 1e-6)
+        self.assertLessEqual(float(np.abs(placed.vertices[:, 1]).max()), 58.5 + 1e-6)
+
+    def test_sidecar_records_source_decimation_and_placement(self):
+        sidecar = json.loads(
+            (ROOT / "presets" / "demo_head.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(sidecar["mesh"], "demo_head.stl")
+        self.assertEqual(len(sidecar["source"]["sha256"]), 64)
+        self.assertEqual(sidecar["source"]["licence"], "unverified")
+        self.assertLessEqual(sidecar["decimation"]["hausdorff_max_mm"], 0.3)
+        self.assertEqual(sidecar["placement"]["mode"], "top_anchored")
+        self.assertEqual(sidecar["placement"]["relief_depth_mm"], 35)
+
+    def test_demo_head_has_no_landmarks_and_ignores_sliders(self):
+        self.assertIsNone(self.landmarks)
+        self.assertFalse(face_sculpt.sliders_enabled(self.config))
+        result = face_sculpt.apply_facial_modifications(
+            self.mesh, {"nose": 0.8}, self.config
+        )
+        self.assertEqual(result.max_displacement_mm, 0.0)
+        self.assertTrue(result.ok, [d.as_dict() for d in result.diagnostics])
+        np.testing.assert_array_equal(result.mesh.vertices, self.mesh.vertices)
+        diag = next(
+            d for d in result.diagnostics if d.code == "SCULPT_SLIDERS_IGNORED"
+        )
+        self.assertEqual(diag.severity, "info")
+        self.assertIn("demo_head", diag.message)
+
 
 @heavy
 class TestHead2ToolpathBaseline(ReleasesClassFixtures, unittest.TestCase):

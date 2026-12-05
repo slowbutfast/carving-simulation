@@ -16,9 +16,10 @@ if str(ROOT) not in sys.path:
 
 import face_sculpt  # noqa: E402
 import kinematics  # noqa: E402
+import target_placement  # noqa: E402
 from tests._tiers import ReleasesClassFixtures  # noqa: E402
 
-from tests._fixtures import legacy_cylinder_config  # noqa: E402
+from tests._fixtures import box_stock, legacy_cylinder_config  # noqa: E402
 
 
 class TestFacialSculpting(ReleasesClassFixtures, unittest.TestCase):
@@ -159,6 +160,35 @@ class TestBoxStockContainment(unittest.TestCase):
         self.assertTrue(exceeded, [d.as_dict() for d in result.diagnostics])
         self.assertEqual(exceeded[0].axis, "x")
         self.assertFalse(result.ok)
+
+
+class TestDemoHeadPlacementInSculpt(unittest.TestCase):
+    """`load_base_head` places the bust before sculpting, and rejects a bad floor."""
+
+    @staticmethod
+    def _config(**placement):
+        config = legacy_cylinder_config()
+        target = dict(config.get("target_mesh") or {})
+        target["path"] = "presets/demo_head.stl"
+        if placement:
+            target["placement"] = placement
+        config["target_mesh"] = target
+        config["stock"] = box_stock()
+        return config
+
+    def test_the_placed_mesh_is_inside_the_box_stock(self):
+        config = self._config()
+        mesh = face_sculpt.load_base_head(config)
+        self.assertTrue(mesh.is_watertight)
+        self.assertEqual(face_sculpt.stock_violations(mesh, config), [])
+        result = face_sculpt.apply_facial_modifications(mesh, {}, config)
+        self.assertTrue(result.ok, [d.as_dict() for d in result.diagnostics])
+
+    def test_a_floor_below_the_plinth_raises_placement_invalid(self):
+        config = self._config(relief_depth_mm=50.0)
+        with self.assertRaises(target_placement.PlacementInvalid) as caught:
+            face_sculpt.load_base_head(config)
+        self.assertIn("z_floor = 5.5 < z_plinth = 10", str(caught.exception))
 
 
 class TestSignedDistanceConvention(unittest.TestCase):

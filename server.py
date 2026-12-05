@@ -46,6 +46,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import face_sculpt
 import kinematics
 import stock_geometry
+import target_placement
 import toolpath_sim
 from server_support import ROOT, SERVICE_NAME, VERSION
 from server_support.collision_report import _collision_report, _write_collision_log
@@ -75,7 +76,7 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 ACCEPTED_FORMATS = [".stl", ".obj", ".3mf"]
 
 
-PRESET_LABELS = {"base_head": "Base Head"}
+PRESET_LABELS = {"base_head": "Base Head", "demo_head": "Demo Head (face-up)"}
 
 
 app = FastAPI(title="Carving Studio API", version=VERSION)
@@ -276,7 +277,10 @@ def _run_sculpt_and_sim(
             on_progress(phase, fraction, message)
 
     emit("sculpt", 0.0, "Sculpting")
-    base_mesh = face_sculpt.load_base_head(config)
+    try:
+        base_mesh = face_sculpt.load_base_head(config)
+    except target_placement.PlacementInvalid as error:
+        raise _validation_error([error.diagnostic.as_dict()]) from error
     sliders_enabled = face_sculpt.sliders_enabled(config)
     sculpt = face_sculpt.apply_facial_modifications(base_mesh, request.sliders, config)
     fatal = [d for d in sculpt.diagnostics if d.severity == "error"]
@@ -295,6 +299,8 @@ def _run_sculpt_and_sim(
         # No trajectory was produced, so there is nothing to log.
         raise _validation_error([error.diagnostic().as_dict()]) from error
 
+    if (placement := config.get("target_placement")) is not None:
+        path.collision_log = {**(path.collision_log or {}), "target_placement": placement}
     errors = [d for d in path.diagnostics if d.severity == "error"]
     if errors:
         # SOFT_LIMIT_EXCEEDED and friends: the trajectory is not producible, but

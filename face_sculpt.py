@@ -22,6 +22,7 @@ from scipy.spatial import cKDTree
 
 import kinematics
 import stock_geometry
+import target_placement
 from kinematics import Diagnostic, DiagnosticCollector
 
 ROOT = Path(__file__).resolve().parent
@@ -158,8 +159,42 @@ def sliders_enabled(config: Mapping[str, Any] | None = None) -> bool:
     return landmarks_path(config).exists()
 
 
+def placement_block(
+    config: Mapping[str, Any] | None = None,
+    mesh_path: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """The top-anchored placement block for the active mesh, or ``None``.
+
+    The defaults live with the mesh (``presets/<stem>.json``) so selecting the
+    preset through ``mesh_path`` picks them up; ``config.target_mesh.placement``
+    overrides them key by key (a different ``mode`` disables placement).
+    """
+
+    mesh = Path(mesh_path) if mesh_path is not None else resolve_mesh_path(config)
+    block: dict[str, Any] = {}
+    sidecar = mesh.with_suffix(".json")
+    if sidecar.exists():
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        found = payload.get("placement") if isinstance(payload, Mapping) else None
+        if isinstance(found, Mapping):
+            block.update(found)
+    target = config.get("target_mesh") if isinstance(config, Mapping) else None
+    override = target.get("placement") if isinstance(target, Mapping) else None
+    if isinstance(override, Mapping):
+        block.update(override)
+    if str(block.get("mode", "")) != target_placement.PLACEMENT_MODE_TOP_ANCHORED:
+        return None
+    return block
+
+
 def load_base_head(config: Mapping[str, Any] | None = None) -> trimesh.Trimesh:
-    """Load the configured target mesh, generating the preset if it is missing."""
+    """Load the configured target mesh, applying top-anchored placement.
+
+    A mesh whose sidecar (or ``config.target_mesh.placement``) carries a
+    ``top_anchored`` block is placed for the configured stock and the report is
+    attached as ``mesh.metadata["target_placement"]``; meshes without a block
+    (``head_2``, ``base_head``) are returned exactly as the file stores them.
+    """
 
     path = resolve_mesh_path(config)
     if path == BASE_STL and not path.exists():
@@ -172,6 +207,18 @@ def load_base_head(config: Mapping[str, Any] | None = None) -> trimesh.Trimesh:
     mesh = trimesh.load(path, force="mesh")
     if not isinstance(mesh, trimesh.Trimesh):  # pragma: no cover - defensive
         raise TypeError(f"{path.name} did not load as a single Trimesh")
+    block = placement_block(config, path)
+    if block is not None:
+        stock = config.get("stock") if isinstance(config, Mapping) else None
+        if not isinstance(stock, Mapping):
+            raise ValueError("target placement requires config.stock")
+        mesh, report = target_placement.place_target(mesh, stock, block)
+        if mesh.metadata is None:
+            mesh.metadata = {}
+        mesh.metadata["target_placement"] = report
+        if isinstance(config, dict):
+            # The server payload and the collision-log header carry this report.
+            config["target_placement"] = report
     return mesh
 
 

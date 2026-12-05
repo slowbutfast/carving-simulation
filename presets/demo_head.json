@@ -1,0 +1,31 @@
+{
+  "mesh": "demo_head.stl",
+  "source": {
+    "path": "assets/demo_head.stl",
+    "sha256": "4a00f71cd6ba1696bf7865b4a1fcca506bbcdc8af084b788c879217f5fe137e5",
+    "licence": "unverified"
+  },
+  "decimation": {
+    "faces_before": 77886,
+    "faces_after": 10000,
+    "hausdorff_max_mm": 0.218791,
+    "hausdorff_mean_mm": 0.005685
+  },
+  "transform": {
+    "translation_mm": [
+      -1.456062,
+      -2.202999,
+      0.0
+    ]
+  },
+  "placement": {
+    "mode": "top_anchored",
+    "relief_depth_mm": 35,
+    "top_margin_mm": 0.5,
+    "axis_xy_mm": [
+      0,
+      0
+    ],
+    "fit_margin_mm": null
+  }
+}
