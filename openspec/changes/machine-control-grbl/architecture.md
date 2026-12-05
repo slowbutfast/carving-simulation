@@ -79,11 +79,22 @@ flowchart LR
 
 6. **Homing order and directions.**
    - `$23` homes r toward max (outer rail stop), h toward max (`Z_Home_Switch`, top, clear of the stock) and θ toward min (the stop block).
-   - The GRBL homing cycle is configured in `config.h` to do Z first, so the cutter lifts before anything else moves, then X and Y.
-   - After `$H`, `G10 L20 P1 X<r_home> Y<θ_home°> Z<h_home>` makes work coordinates equal joint values. The post-processor therefore emits raw joint values, and GRBL soft limits (`$130–$132`, machine space) still apply.
+   - `config.h` sets three separate homing cycles: `HOMING_CYCLE_0 = Z`, `HOMING_CYCLE_1 = X`, `HOMING_CYCLE_2 = Y`. Z goes first so the cutter lifts before anything else moves. θ homes alone, so r's motion and any supply sag can't false-trigger its StallGuard.
+   - GRBL 1.1 has one `$24/$25/$26/$27` for all axes. The config holds them as shared `machine.homing` scalars, and `pull_off` is mm on r and h but degrees on θ.
+   - After `$H`, `G10 L20 P1 X<r_max − pull_off> Y<θ_min + pull_off> Z<h_max − pull_off>` makes work coordinates equal joint values. The post-processor therefore emits raw joint values, and GRBL soft limits (`$130–$132`, machine space) still apply.
+   - **The sender checks before it moves.** It reads `$$` and the verified state of `$100–$102` *before* `$H`. GRBL answers `$$` in the alarm state, and homing is the first motion. A wrong `$23`, `$5` or steps/unit would otherwise be discovered by driving into a stop.
 
 7. **Stall homing is host-orchestrated.**
-   - `SGTHRS` is volatile, so before `$H` the sender opens the second (USB-UART) port and writes `GCONF` (StealthChop on, `pdn_disable`, `mstep_reg_select`), `IHOLD_IRUN` (homing current), `TCOOLTHRS` and `SGTHRS`. It verifies each write against `IFCNT`.
+   - `SGTHRS` is volatile, so before `$H` the sender opens the second (USB-UART) port and writes:
+     - `GCONF`: `pdn_disable = 1`, `en_SpreadCycle = 0` (StealthChop, which StallGuard4 needs), and `mstep_reg_select = 0`
+     - `IHOLD_IRUN` (homing current)
+     - `TCOOLTHRS`
+     - `SGTHRS`
+
+     It verifies each write against the 8-bit `IFCNT`, expecting `(before + 1) & 0xFF`.
+   - **Microstepping stays on the MS1/MS2 pins.** With `mstep_reg_select = 1`, the driver reads `CHOPCONF.MRES`, which resets to 256 microsteps. θ would then run 16× slow against `$101`.
+     - *Alternative rejected:* also writing `CHOPCONF`. It needs a valid `toff`/`hstrt`/`hend` set we haven't measured, and it adds a second source of truth for microstepping.
+   - **Single-wire UART echo.** The reader discards its own echoed bytes before parsing the 8-byte reply, and checks the reply's CRC.
    - DIAG is wired to the θ limit pin, so GRBL treats a stall as a switch.
    - After homing the sender restores run current.
    - With `homing.theta.method: "switch"`, the UART step is skipped. That's the fallback if the board lacks PDN_UART/DIAG or no adapter is available.
@@ -105,14 +116,28 @@ flowchart LR
     - `tests/test_module_structure.py` adds it to the scanned packages (isolation import, 700-line budget).
     - No `machine` module imports `toolpath`. The post-processor takes plain frame dicts, so the machine layer can't drag generation code into the sender.
 
-12. **Golden re-capture.** The `v_max.h_mm_s` change alters `t` on h-dominated segments, so all goldens are re-captured, with `--change machine-control-grbl --reason "v_max.h_mm_s 60→15 (step-rate ceiling)"`. That's the only behavioural change to generation.
+12. **Golden re-capture.** The `v_max.h_mm_s` change alters `t` on h-dominated segments, so the goldens on `main` at implementation time are re-captured, with `--change machine-control-grbl --reason "v_max.h_mm_s 60→15 (step-rate ceiling)"`. That's the only behavioural change to generation.
+    - Whichever of this change and `fixed-wrist-3dof` merges second rebases and re-captures. `fixed-wrist-3dof` task 5.3 re-captures every golden anyway, so it picks up `v_max.h_mm_s = 15` automatically. The only textual conflict is the one `v_max` line.
+
+13. **Servo PWM runs in spindle mode (`$32=0`).** GRBL 1.1's laser mode forces PWM to zero on `G0`, during `G4` and at idle. That would drop the servo signal on every rapid, and the preamble's `M3 S<neutral>` + `G4` would never reach neutral. In spindle mode the 50 Hz signal holds through every motion type.
+    - *Cost:* an `S` change synchronises the planner (a short stop). That's irrelevant while φ = 0, and it's revisited in `nostril-tilt`.
+
+14. **The post-processor takes float64 frames, never `/result`.**
+    - The server's columnar `/result` stores `t` as float32. At t ≈ 4,000 s the float32 spacing is ~0.24 ms, against frame `dt`s of a few ms, so G93 feeds derived from it would be off by several percent.
+    - `scripts/export_frames.py` (a script, so it may import the generator) writes the float64 frames as JSON. `machine.postprocess` reads only that format, and refuses a payload with `columns`.
+
+15. **No straight line from home.**
+    - The sender ends homing at the top of h. The program's approach is `G0` on X/Y at that height, then `G0` on Z down to `frames[0]`. `frames[0]` must be above the stock, or the post-processor refuses.
+    - A non-rapid frame with no axis change becomes `G4 P<dt>`, never a word-less `G1` (GRBL `error:26`). That keeps the time the iron dwells there.
+
+16. **Tests don't depend on the toolpath branch.** Post-processor and sender tests build φ = 0 trajectories from synthetic joints through `kinematics.build_trajectory` (tests may import the generator; `machine/` may not). The golden fixtures hold digests, not frames, and the default path on `main` still tilts. So sections 1–5 can be implemented on today's `main`, whether or not `fixed-wrist-3dof` has merged.
 
 ## Risks / Trade-offs
 
 - **GRBL accelerates; the simulator doesn't.** On short, dense segments the real run is slower than `G93` requests. GRBL plans to the requested feed but caps on acceleration, so the duration is a lower bound, not exact.
   - Mitigation: `--dry-run` reports planned time. A logged real run records the actual time. Revisit the timing model if the ratio is large.
 - **Microstepping and step angle are unverified.** A wrong `$100–$102` scales every move.
-  - Mitigation: the settings carry `verified: false`. Calibration measures travel (r, h) and the θ ratio before any carve. The sender refuses to stream if any `$100–$102` source is still unverified, unless `--allow-unverified`. That flag exists for the first calibration jog only, and calibration doesn't stream programs.
+  - Mitigation: the settings carry `verified: false`. Calibration measures travel (r, h) and the θ ratio before any carve. Step-angle and microstepping mistakes are discrete (×2, ×4, ×16), so calibration compares measured travel with the CAD travel and stops on a ratio outside 0.9–1.1, naming the likely factor. The sender refuses to stream if any `$100–$102` source is still unverified, unless `--allow-unverified`. That flag exists for the first calibration jog only, and calibration doesn't stream programs.
 - **Stall homing may not stop before the stop block or drum is damaged.**
   - Mitigation: start at `homing_irun` 8/31 with a slow `$25`. Calibration logs `SG_RESULT` and raises `SGTHRS` stepwise from a conservative default. The CAD's `Orbit_Limit_Switches` give a one-key fallback (`method: "switch"`).
 - **NO switches can't detect a broken wire.** A cut lead means no limit.
