@@ -55,4 +55,4 @@
 - **Root Cause**: see the summary (#1 confirmed by code reading; #2–#4 decided by P01.2–P01.5).
 - **Target Files**: `toolpath/roughing.py`, `toolpath/finishing.py`, `toolpath/stock_model.py`, `tests/test_stock_model.py`, `tests/test_roughing_relief.py`, `tests/test_finishing_polar.py`, `tests/test_browser_smoke.mjs`, `toolpath/links.py` | `tests/test_path_builder.py`, `server.py` | `tests/test_fixed_wrist_defaults.py`, `openspec/changes/fixed-wrist-3dof/{verification,research,tasks,patch}.md`
 - **Resolution Strategy**: as above; the full protocol is in `handoff-patch.md`.
-- **Status**: PENDING
+- **Status**: RESOLVED (see verification.md, "PATCH-01 resolution"; segment gating was superseded by the clearance sign fix plus `shaft_lateral_margin_mm`)

@@ -173,22 +173,20 @@ class Heightmap:
         r_flat = r_a.reshape(-1)
         theta_flat = theta_a.reshape(-1)
         result = np.empty(r_flat.shape[0], dtype=np.float64)
-        samples = self.silhouette
-        chunk = max(1, int(HEIGHTMAP_CHUNK_POSITIONS))
+        a_n = self.silhouette[:, 0][None, :]
+        a_w = self.silhouette[:, 1][None, :]
+        z_off = self.silhouette[:, 2][None, :]
+        # Vectorised over the silhouette samples as well; bound the (positions x
+        # samples) working set so a large chunk setting cannot balloon memory.
+        chunk = max(1, min(int(HEIGHTMAP_CHUNK_POSITIONS), 2_000_000 // max(1, a_n.size)))
         for start in range(0, r_flat.size, chunk):
             stop = min(start + chunk, r_flat.size)
-            r_chunk = r_flat[start:stop]
-            theta_chunk = theta_flat[start:stop]
-            cos_t = np.cos(theta_chunk)
-            sin_t = np.sin(theta_chunk)
-            best = np.full(r_chunk.shape[0], -np.inf)
-            for a_n, a_w, z_offset in samples:
-                radial = r_chunk - a_n
-                xs = radial * cos_t - a_w * sin_t
-                ys = radial * sin_t + a_w * cos_t
-                height = self.sample(xs, ys) - z_offset
-                np.maximum(best, height, out=best)
-            result[start:stop] = best
+            cos_t = np.cos(theta_flat[start:stop])[:, None]
+            sin_t = np.sin(theta_flat[start:stop])[:, None]
+            radial = r_flat[start:stop, None] - a_n
+            xs = radial * cos_t - a_w * sin_t
+            ys = radial * sin_t + a_w * cos_t
+            result[start:stop] = (self.sample(xs, ys) - z_off).max(axis=1)
         return result.reshape(shape)
 
 

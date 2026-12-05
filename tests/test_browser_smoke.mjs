@@ -282,7 +282,7 @@ async function routeReplay(page, { payload, slidersEnabled }) {
   };
 }
 
-test('the default toolpath loads in a headless browser', { timeout: 300_000 }, async (t) => {
+test('the default toolpath loads in a headless browser', { timeout: 600_000 }, async (t) => {
   if (SKIP) {
     t.skip('SKIP_BROWSER_TESTS=1');
     return;

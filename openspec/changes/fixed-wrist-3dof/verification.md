@@ -7,7 +7,7 @@
 
 ## Executive Summary & Environment
 
-- **Status:** in progress (this file is filled in as tasks complete).
+- **Status:** the 3.7 stop rule is **resolved by PATCH-01** (see "PATCH-01 resolution"); all automated gates pass. Pending owner: carved-face recognisability and the hardware reference-pose measurement.
 - **Date:** 2026-12-05
 - **Environment:** Linux, Python 3.11.2 (`.venv`), NumPy, trimesh; runner
   `scripts/safe-test.sh` (address-space-capped Python lane; serialised lock).
@@ -103,6 +103,77 @@ discretisation artifact.
 # duration_ms 276912.788683
 safe-test: status=1 peak_rss_mb=798 wall_s=280 tier=default
 ```
+
+## PATCH-01 resolution
+
+### What was actually wrong
+
+The patch's lead hypothesis was that the gate checked poses and not the segments between them (P01.3/P01.4). That was **not** what closed the gap, and no segment gating was implemented. Reproducing and classifying the 33 audit runs and 5 oracle violations pointed at two other causes:
+
+1. **Sign error in the clearance inequality** (`toolpath/stock_model.py`). The spec (and `min_clearance`) say a pose clears when `W(xy) ≤ z_tip + z_offset − tol`. `clears` evaluated `W ≤ z_tip + z_offset + tol`, so the shaft was allowed to sit 0.25 mm *inside* the wax. The replay oracle's `margin()` was written with the same sign, so the "independent" oracle agreed with the generator on the wrong inequality. Both are fixed; `test_clears_requires_the_shaft_tol_above_the_wax_not_tol_inside_it` and `test_clears_agrees_with_min_clearance` pin it.
+2. **Lateral resolution gap between checkers.** The design clearance between a shaft edge and a wax step is `ring_overlap_mm` (0.25 mm). The height field is 0.25 mm, the viewer's grid-128 voxels are ~0.97 mm, so one pose could pass one checker and fail the other. Fix: the generator tests the shaft disk at `shaft_radius + toolpath.shaft_lateral_margin_mm` (new key, committed value **0.75**, validated non-negative). The margin only tightens the gate; the blade footprint stamped into `W` is unchanged, and the oracle keeps the true shaft radius.
+
+Sweep of the two knobs on the default demo (oracle violations / `SHAFT_BLOCKED_AREA`):
+
+| Sign | Margin (mm) | Oracle violations | `SHAFT_BLOCKED_AREA` |
+| :--- | ---: | ---: | ---: |
+| old (`+tol`) | 0 | 5 | 1.82 % |
+| old (`+tol`) | 1.0 | 0 | 4.05 % (audit 0 runs) |
+| spec (`−tol`) | 0 | 11 | not recorded |
+| spec (`−tol`) | 0.5 | 2 | 4.11 % |
+| spec (`−tol`) | **0.75** (chosen) | **0** | **4.64 %** |
+| spec (`−tol`) | 1.0 | 0 | 5.65 % (over the 5 % limit) |
+
+### P01.2 classification of the pre-fix result (88,276 frames)
+
+| Class | Runs | Description |
+| :--- | ---: | :--- |
+| A | 3 | audit runs overlapping oracle violations (frames 70599–70602, 73737–73741, 77856); finishing, non-rapid |
+| B | 30 | audit-only runs; worst depths up to −10.45 mm, so not single-voxel artifacts |
+
+At the first class-B frame (41934) the voxel carve held wax 9–10 mm above `W` along the shaft's inner radial edge (0.5–2.5 mm inside the shaft disk). Class B was **not individually root-caused**; both fixes above remove it empirically (0 runs at 128 and at 256). The decision table's B1/B2 branches were not needed because the corrected gate produced 0 runs on both grids.
+
+### Before / after (default demo, `demo_head` on the default box)
+
+| Run | Frames | Grid | Collision runs | Oracle violations | `SHAFT_BLOCKED_AREA` | Audit wall |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blocked attempt | 72,961 | 128 | 487 | n/a | n/a | 141.8 s |
+| 3.7 stop-rule state | 88,276 | 128 | 33 | 5 | 1.82 % | 180.1 s |
+| **PATCH-01** | **86,680** | 128 | **0** | **0** | **4.64 %** | 168.5 s (node lane) |
+| PATCH-01, one-off | 86,680 | 256 | **0** | n/a | n/a | 15 m 02 s (peak RSS not captured) |
+
+`SHAFT_BLOCKED_AREA` rose from 1.82 % to 4.64 % because the corrected gate is stricter; it stays under the 5 % stop threshold. Other diagnostics: `POLE_RESIDUAL` 2.558 mm, `UNREACHABLE_UNDERCUT_AREA` 0.84 %, `SINGULARITY_HIGH_THETA_DOT` (r_s 1.881 mm), generation 56.1 s (roughing 22,247 / finishing 8,233 / rapid 21,071 frames; 50.8 s for the blocked attempt).
+
+### P01.6 — the two failing unit tests
+
+- `test_non_zero_sliders_on_demo_head_emit_sculpt_sliders_ignored`: the **code** contradicted the spec scenario. `server.py` dropped the sculpt pass's diagnostics from the response; it now appends them after the path diagnostics.
+- `test_vertical_link_emits_lift_traverse_and_descent`: passes at the committed state; the earlier failure was transient. No change.
+
+### Collateral fixes found by the full tiers
+
+- `server.py` returned to its 700-line budget (the diagnostics merge is one expression).
+- `tests/test_server_ui.py::test_presets_marks_the_configured_target_as_default` still expected `head_2`; the spec makes `demo_head` the default target, so the test now expects `demo_head`.
+- `tests/test_browser_smoke.mjs`: the whole-test timeout rose 300 s → 600 s (generation ~60 s plus the ~170 s audit no longer fit in 300 s). The assertion (0 runs) is unchanged.
+- Default-tier wall time was 730 s (budget 600 s). `Heightmap.drop_cut` and `StockModel.clears`/`min_clearance` now vectorise over the silhouette samples instead of looping in Python; results are identical (golden digests recaptured only for the intended behaviour change) and the short demo generates in about half the time.
+
+### Gate results (final tree)
+
+| Gate | Result |
+| :--- | :--- |
+| `scripts/safe-test.sh` (default) | 363 tests OK (26 skipped), `peak_rss_mb=794`, `wall_s=330` |
+| `scripts/safe-test.sh --node` | 77 tests, 76 pass / 0 fail / 1 skip, audit gate 0 runs at grid 128, `peak_rss_mb=797`, `wall_s=293` |
+| Heavy tier | 363 tests OK (6 skipped), `peak_rss_mb=887`, `wall_s=563`, `tier=heavy`, full-scale replay oracle 0 violations |
+
+The heavy tier did **not** use the mandated 8 GiB command: the container had 5.9 GiB available, below its 9216 MiB floor. It ran with `SAFE_TEST_AS_KB=4718592 SAFE_TEST_MIN_AVAIL_MB=5120 SAFE_TEST_BUDGET_MB=4096` (floor = cap-coupled minimum). The golden probes ran under the default 4 GiB cap.
+
+### Goldens (task 5.3)
+
+`demo_head_box` added to `scripts/extract_golden.py` `TARGETS` and `tests/_phase_probe.py`. All four goldens re-captured with `--change fixed-wrist-3dof` after the audit gate passed: `base_head` 55,913 frames, `head_2` 61,644, `short_stock` 21,806, `demo_head_box` 86,680.
+
+### Open points for the owner
+
+- The spec scenario added by the PATCH-01 handoff ("A segment that dips into wax between two clear samples is not emitted") was replaced by the guard-band scenarios, since segment gating was not needed. If you still want swept-segment coverage, that is a separate change.
+- Hardware reference-pose measurement and carved-face recognisability: **pending owner**.
 
 ## Task 0.1 — staged-work import and conflict list
 

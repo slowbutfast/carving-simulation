@@ -206,6 +206,6 @@ Until `GET /api/presets` settles, no generation SHALL start from any trigger (`#
 ### Requirement: Presets API marks the configured target as default
 `GET /api/presets` SHALL mark the entry whose stem equals the stem of the configured `target_mesh.path` with `default: true`, and every other entry with `default: false`; with no configured target, no entry is marked.
 
-#### Scenario: head_2 is marked under the current default configuration
+#### Scenario: demo_head is marked as the default
 - **WHEN** `/api/presets` is requested with the default configuration
-- **THEN** exactly one entry has `default: true`, and its id is `head_2`
+- **THEN** exactly one entry has `default: true`, and its id is `demo_head`, with the label `Demo Head (face-up)`

@@ -311,6 +311,7 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
             toolpath, "ring_overlap_mm", "toolpath", ring_overlap
         )
         _non_negative(toolpath, "shaft_clearance_tol_mm", "toolpath", 0.25)
+        _non_negative(toolpath, "shaft_lateral_margin_mm", "toolpath", 0.0)
     if toolpath is not None:
         if not isinstance(toolpath, Mapping):
             raise ConfigError("config.toolpath must be an object")

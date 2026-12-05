@@ -5,23 +5,6 @@ Define the concern-separated module layout for the carving simulator: the `toolp
 
 ## Requirements
 
-### Requirement: Toolpath package behind the toolpath_sim facade
-The toolpath generator SHALL live in a `toolpath/` package of single-concern modules.
-`toolpath_sim.py` SHALL contain no function or class definitions of its own, and SHALL
-re-export, under the same names, every name that `server.py`, `scripts/`, `tests/` and the
-`tests/_*.py` tools import from it at the start of this change, including the private
-helpers tests use. Spec statements that place behaviour "in" or "inside" `toolpath_sim.py`
-SHALL be read as applying to the `toolpath_sim` public API and the `toolpath` package that
-implements it.
-
-#### Scenario: Existing importers are untouched
-- **WHEN** the change is complete
-- **THEN** `server.py`, `scripts/sweep_path.py` and `tests/_reference.py`, `_profile_probe.py`, `_probe_shim.py` and `_phase_probe.py` import `toolpath_sim` exactly as before, and every name they use resolves
-
-#### Scenario: The facade defines nothing
-- **WHEN** `toolpath_sim.py` is parsed
-- **THEN** it contains only imports, `__all__` and a module docstring
-
 ### Requirement: Studio client split into ES modules behind the app.js entry
 `static/app.js` SHALL remain the single `<script type="module">` entry (`/app.js`).
 Application code SHALL live in `static/studio/*.js` modules loaded through native
@@ -116,20 +99,23 @@ and `patch("toolpath_sim.<UPPER_CASE>")` / `patch("kinematics.<UPPER_CASE>")` in
 - **WHEN** a `PathBuilder` receives `move(…, stage="roughing", rapid=False)` followed by `move_tip(…, stage="roughing_link", rapid=True)`
 - **THEN** `as_lists()` returns two joints whose `r`, `theta`, `h` and `phi` equal `_joint` / `_tip_joint` for the same inputs, rapid flags `[False, True]` and stages `["roughing", "roughing_link"]`
 
-### Requirement: Clearance link moves live in `toolpath.links`
-`entry_moves`, `exit_moves`, `_safe_radius` and their private helpers SHALL be defined in `toolpath/links.py`, with ASTs identical to their pre-change definitions apart from qualified names. `toolpath.finishing` SHALL re-export them under the same names, and `toolpath_sim` SHALL keep exporting `exit_moves`. `toolpath.links` SHALL NOT import `toolpath.roughing` or `toolpath.finishing`.
-
-#### Scenario: Moved helpers are move-only
-- **WHEN** the verification script compares each moved definition with its pre-change version
-- **THEN** every `ast.dump` pair is equal, or differs only in qualified names
-
-#### Scenario: Import graph stays acyclic
-- **WHEN** the acyclic-import test runs
-- **THEN** it passes with `links` imported by `finishing` (and later `roughing`) and importing neither
-
 ### Requirement: Path-builder refactor is byte-identical
 After this change, the toolpath output SHALL match the committed golden digests exactly: short-stock in the default tier, `base_head` and `head_2` in the heavy tier. The golden fixture files SHALL NOT be modified by this change.
 
 #### Scenario: Goldens unchanged
 - **WHEN** the default and heavy tiers run
 - **THEN** all three canonical SHA-256 digests equal the committed values, and `git diff` shows no change under `tests/fixtures/golden_*.json`
+
+### Requirement: Vertical links live in `toolpath.links`
+`toolpath/links.py` SHALL define the vertical link builder: `vertical_link(builder, start, end, *, z_safe, stage)` appends lift (rapid), traverse (rapid) and descend (non-rapid) moves through `PathBuilder`. Roughing and finishing SHALL build every transition with it. `toolpath.links` SHALL NOT import `toolpath.roughing` or `toolpath.finishing`, and SHALL contain no radial-retract or pitch logic.
+
+#### Scenario: One link builder
+- **WHEN** `toolpath/` is scanned
+- **THEN** `entry_moves`, `exit_moves` and `_safe_radius` are not defined anywhere, and every `*_link` stage joint emitted by roughing and finishing comes from `vertical_link`
+
+### Requirement: Toolpath facade exports the recorded inventory
+The toolpath generator SHALL live in the `toolpath/` package. `toolpath_sim.py` SHALL contain only imports, `__all__` and a docstring, and SHALL re-export exactly the names listed in `tests/fixtures/facade_inventory.json`. The names removed with the wrist axis (`finishing_phi`, `cutter_location`, `tool_body_penetrates`, `section_polylines`, `section_contour`, `exit_moves`) SHALL be removed from both the facade and the inventory in the same change, and no importer in `server.py`, `scripts/` or `tests/` SHALL reference them.
+
+#### Scenario: Inventory and facade agree
+- **WHEN** the facade test runs
+- **THEN** every inventory name resolves on `toolpath_sim`, the facade exports nothing outside the inventory, and none of the removed names appear in either

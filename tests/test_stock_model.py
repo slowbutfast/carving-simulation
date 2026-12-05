@@ -109,7 +109,7 @@ class _ReplayField:
         return self.grid[i, j]
 
     def margin(self, rs: float, theta: float, z_tip: float, samples) -> float:
-        """max over the unheated samples of ``W - (z_tip + z_offset) - tol``."""
+        """max over the unheated samples of ``W - (z_tip + z_offset) + tol`` (> 0 violates W <= z_tip + z_offset - tol)."""
 
         cos_t, sin_t = math.cos(theta), math.sin(theta)
         a_n = samples[:, 0]
@@ -118,7 +118,7 @@ class _ReplayField:
         xs = radial * cos_t - a_w * sin_t
         ys = radial * sin_t + a_w * cos_t
         wax = self.sample(xs, ys)
-        return float(np.max(wax - (z_tip + samples[:, 2]) - self.tol))
+        return float(np.max(wax - (z_tip + samples[:, 2]) + self.tol))
 
     def stamp(self, rs: float, theta: float, z_tip: float) -> None:
         cos_t, sin_t = math.cos(theta), math.sin(theta)
@@ -276,7 +276,9 @@ class TestStockModelClears(unittest.TestCase):
         cls.hm = _empty_heightmap(cls.config, span=16.0, z_floor=5.0)
 
     def test_clears_before_and_after_neighbour_stamps(self):
-        model = stock_model.build(self.config, self.hm)
+        # Pin the guard band off: this test is about the bare 5 mm shaft disk.
+        config = {**self.config, "toolpath": {**self.config["toolpath"], "shaft_lateral_margin_mm": 0.0}}
+        model = stock_model.build(config, self.hm)
         # Tip z = 5 -> the shaft bottom sits at 19, below H_stock = 40: blocked.
         before = model.clears([8.0], [0.0], [5.0])
         self.assertFalse(bool(np.all(before)))
@@ -285,6 +287,65 @@ class TestStockModelClears(unittest.TestCase):
             model.stamp(radius, 0.0, 5.0)
         after = model.clears([8.0], [0.0], [5.0])
         self.assertTrue(bool(np.all(after)))
+
+    def _strip_field(self, margin):
+        """``W`` with rings 8/10/12 stamped to z = 5 over a wide arc; the wax edge
+        lies 0.5 mm outside the 2.5 mm shaft disk around r = 10 (radial 7.0..13.0)."""
+
+        config = _frame_config()
+        config["toolpath"] = {**config["toolpath"], "shaft_lateral_margin_mm": margin}
+        model = stock_model.build(config, self.hm)
+        for radius in (8.0, 10.0, 12.0):
+            for theta in np.linspace(-0.8, 0.8, 33):
+                model.stamp(radius, float(theta), 5.0)
+        return model
+
+    def test_without_a_guard_band_a_shaft_edge_0_5_mm_from_the_wax_clears(self):
+        model = self._strip_field(0.0)
+        self.assertTrue(bool(np.all(model.clears([10.0], [0.0], [5.0]))))
+
+    def test_a_guard_band_blocks_a_shaft_edge_closer_than_the_margin(self):
+        # The 1.0 mm band inflates the 2.5 mm shaft to 3.5 mm, past the wax edge.
+        model = self._strip_field(1.0)
+        self.assertFalse(bool(np.any(model.clears([10.0], [0.0], [5.0]))))
+
+    def test_clears_requires_the_shaft_tol_above_the_wax_not_tol_inside_it(self):
+        # W <= z_tip + z_offset - tol: a wax top 0.1 mm below the lowest shaft
+        # sample is inside the 0.25 mm tolerance and must NOT clear.
+        model = self._strip_field(0.0)
+        z_tip = 5.0
+        lowest = float(np.min(model.silhouette[:, 2]))
+        model.grid[:] = np.where(np.isfinite(model.grid), z_tip + lowest - 0.1, model.grid)
+        self.assertFalse(bool(np.any(model.clears([10.0], [0.0], [z_tip]))))
+        model.grid[:] = np.where(np.isfinite(model.grid), z_tip + lowest - 0.4, model.grid)
+        self.assertTrue(bool(np.all(model.clears([10.0], [0.0], [z_tip]))))
+
+    def test_clears_agrees_with_min_clearance(self):
+        model = self._strip_field(0.0)
+        rng = np.random.default_rng(11)
+        rs = rng.uniform(6.0, 14.0, 80)
+        thetas = rng.uniform(-0.9, 0.9, 80)
+        zs = rng.uniform(3.0, 12.0, 80)
+        np.testing.assert_array_equal(
+            model.clears(rs, thetas, zs),
+            model.min_clearance(rs, thetas, zs) >= -1e-9,
+        )
+
+    def test_the_guard_band_leaves_the_blade_stamp_alone(self):
+        plain = self._strip_field(0.0)
+        banded = self._strip_field(1.0)
+        np.testing.assert_array_equal(plain.grid, banded.grid)
+
+    def test_committed_config_carries_the_guard_band(self):
+        config = load_config()
+        self.assertEqual(float(config["toolpath"]["shaft_lateral_margin_mm"]), 0.75)
+
+    def test_a_negative_guard_band_is_rejected(self):
+        config = load_config()
+        config["toolpath"] = {**config["toolpath"], "shaft_lateral_margin_mm": -0.1}
+        with self.assertRaises(Exception) as caught:
+            kinematics.load_config(config)
+        self.assertIn("shaft_lateral_margin_mm", str(caught.exception))
 
     def test_chunked_clears_match_unchunked(self):
         model = stock_model.build(self.config, self.hm)

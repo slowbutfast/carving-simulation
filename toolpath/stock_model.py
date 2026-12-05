@@ -56,6 +56,40 @@ def _unheated_samples(config: Mapping[str, Any], silhouette: np.ndarray) -> np.n
     return np.asarray(silhouette[mask], dtype=np.float64)
 
 
+def _with_guard_band(
+    config: Mapping[str, Any], samples: np.ndarray, margin: float
+) -> np.ndarray:
+    """Inflate the shaft's clearance disk by ``margin`` mm laterally.
+
+    The design clearance between a shaft edge and a wax step is only the ring
+    overlap (0.25 mm), below the resolution of every checker that audits a path
+    (the 0.25 mm height field, and ~0.97 mm voxels at the viewer's grid 128), so
+    the same pose can pass one and fail another. Testing the shaft at
+    ``shaft_radius + margin`` makes the generator's decision robust to that
+    quantisation. It only tightens the gate; the blade footprint that ``stamp``
+    removes is unchanged.
+    """
+
+    tool = config["tool"]
+    shaft_radius = float(tool.get("shaft_radius_mm", 0.0))
+    if margin <= 0.0 or shaft_radius <= 0.0:
+        return samples
+    station = float(tool["blade_length_mm"])
+    on_shaft = (np.abs(samples[:, 2] - station) < 1e-9) & (
+        np.hypot(samples[:, 0], samples[:, 1]) <= shaft_radius + 1e-9
+    )
+    cell = _cell(config)
+    radius = shaft_radius + margin
+    ring = [(0.0, 0.0, station)]
+    for fraction in (0.5, 1.0):
+        r = radius * fraction
+        count = max(8, int(math.ceil(2.0 * math.pi * r / cell)))
+        for index in range(count):
+            angle = 2.0 * math.pi * index / count
+            ring.append((r * math.cos(angle), r * math.sin(angle), station))
+    return np.vstack([samples[~on_shaft], np.asarray(ring, dtype=np.float64)])
+
+
 @dataclass
 class StockModel:
     """A Cartesian height field of the remaining wax plus the clearance test."""
@@ -88,48 +122,12 @@ class StockModel:
         return radial * np.cos(theta) - a_w * np.sin(theta), radial * np.sin(theta) + a_w * np.cos(theta)
 
     # -- clearance --------------------------------------------------------
-    def clears(self, rs: Any, theta: Any, z_tip: Any) -> np.ndarray:
-        """Per pose: does every unheated sample stay above the current wax?
+    def _violation(self, rs: Any, theta: Any, z_tip: Any) -> np.ndarray:
+        """Per pose: ``max over samples (W - (z_tip + z_offset) + tolerance)``.
 
-        A sample at ``(a_n, a_w, z_offset)`` must satisfy
-        ``W(xy) <= z_tip + z_offset - tolerance``. Vectorised and chunked.
-        """
-
-        r_a = np.atleast_1d(np.asarray(rs, dtype=np.float64))
-        t_a = np.atleast_1d(np.asarray(theta, dtype=np.float64))
-        z_a = np.atleast_1d(np.asarray(z_tip, dtype=np.float64))
-        r_a, t_a, z_a = np.broadcast_arrays(r_a, t_a, z_a)
-        shape = r_a.shape
-        r_flat = r_a.reshape(-1)
-        t_flat = t_a.reshape(-1)
-        z_flat = z_a.reshape(-1)
-        result = np.empty(r_flat.shape[0], dtype=bool)
-        samples = self.silhouette
-        chunk = max(1, int(STOCK_MODEL_CHUNK_POSITIONS))
-        for start in range(0, r_flat.size, chunk):
-            stop = min(start + chunk, r_flat.size)
-            r_chunk = r_flat[start:stop]
-            t_chunk = t_flat[start:stop]
-            z_chunk = z_flat[start:stop]
-            cos_t = np.cos(t_chunk)
-            sin_t = np.sin(t_chunk)
-            worst = np.full(r_chunk.shape[0], -np.inf)
-            for a_n, a_w, z_offset in samples:
-                radial = r_chunk - a_n
-                xs = radial * cos_t - a_w * sin_t
-                ys = radial * sin_t + a_w * cos_t
-                wax = self.sample(xs, ys)
-                np.maximum(
-                    worst, wax - (z_chunk + z_offset) - self.tolerance, out=worst
-                )
-            result[start:stop] = worst <= 1e-9
-        return result.reshape(shape)
-
-    def min_clearance(self, rs: Any, theta: Any, z_tip: Any) -> np.ndarray:
-        """Per pose: ``min over samples (z_tip + z_offset - tolerance - W)``.
-
-        Positive means clear with that margin; negative means the shaft is below
-        the wax by ``-value``. Used by diagnostics/tests, not the gate.
+        ``<= 0`` means every unheated sample satisfies
+        ``W(xy) <= z_tip + z_offset - tolerance``. Vectorised over samples and
+        chunked over positions (``STOCK_MODEL_CHUNK_POSITIONS``).
         """
 
         r_a = np.atleast_1d(np.asarray(rs, dtype=np.float64))
@@ -141,26 +139,40 @@ class StockModel:
         t_flat = t_a.reshape(-1)
         z_flat = z_a.reshape(-1)
         result = np.empty(r_flat.shape[0], dtype=np.float64)
-        samples = self.silhouette
+        a_n = self.silhouette[:, 0][None, :]
+        a_w = self.silhouette[:, 1][None, :]
+        z_off = self.silhouette[:, 2][None, :]
         chunk = max(1, int(STOCK_MODEL_CHUNK_POSITIONS))
         for start in range(0, r_flat.size, chunk):
             stop = min(start + chunk, r_flat.size)
-            r_chunk = r_flat[start:stop]
-            t_chunk = t_flat[start:stop]
-            z_chunk = z_flat[start:stop]
-            cos_t = np.cos(t_chunk)
-            sin_t = np.sin(t_chunk)
-            best = np.full(r_chunk.shape[0], np.inf)
-            for a_n, a_w, z_offset in samples:
-                radial = r_chunk - a_n
-                xs = radial * cos_t - a_w * sin_t
-                ys = radial * sin_t + a_w * cos_t
-                wax = self.sample(xs, ys)
-                np.minimum(
-                    best, (z_chunk + z_offset) - self.tolerance - wax, out=best
-                )
-            result[start:stop] = best
+            cos_t = np.cos(t_flat[start:stop])[:, None]
+            sin_t = np.sin(t_flat[start:stop])[:, None]
+            radial = r_flat[start:stop, None] - a_n
+            xs = radial * cos_t - a_w * sin_t
+            ys = radial * sin_t + a_w * cos_t
+            wax = self.sample(xs, ys)
+            over = wax - (z_flat[start:stop, None] + z_off) + self.tolerance
+            result[start:stop] = over.max(axis=1)
         return result.reshape(shape)
+
+    def clears(self, rs: Any, theta: Any, z_tip: Any) -> np.ndarray:
+        """Per pose: does every unheated sample stay above the current wax?
+
+        A sample at ``(a_n, a_w, z_offset)`` must satisfy
+        ``W(xy) <= z_tip + z_offset - tolerance``.
+        """
+
+        return self._violation(rs, theta, z_tip) <= 1e-9
+
+    def min_clearance(self, rs: Any, theta: Any, z_tip: Any) -> np.ndarray:
+        """Per pose: ``min over samples (z_tip + z_offset - tolerance - W)``.
+
+        Positive means clear with that margin; negative means the shaft is below
+        the wax by ``-value``. Used by diagnostics/tests, not the gate.
+        """
+
+        return -self._violation(rs, theta, z_tip)
+
 
     # -- stamping ---------------------------------------------------------
     def stamp(self, rs: float, theta: float, z_tip: float) -> None:
@@ -212,7 +224,11 @@ def build(config: Mapping[str, Any], heightmap: Any) -> StockModel:
     height = float(stock["H_stock_mm"])
     half_n, half_w = _blade_half_extents(config)
     tolerance = float(config.get("toolpath", {}).get("shaft_clearance_tol_mm", 0.25))
-    unheated = _unheated_samples(config, heightmap.silhouette)
+    unheated = _with_guard_band(
+        config,
+        _unheated_samples(config, heightmap.silhouette),
+        float(config.get("toolpath", {}).get("shaft_lateral_margin_mm", 0.0)),
+    )
 
     nx, ny = heightmap.grid.shape
     grid = np.full((nx, ny), -np.inf, dtype=np.float64)

@@ -330,7 +330,7 @@ def _run_sculpt_and_sim(
         "config": copy.deepcopy(config),
         "target_mesh": target_mesh,
         "trajectory": trajectory,
-        "diagnostics": [d.as_dict() for d in path.diagnostics],
+        "diagnostics": [d.as_dict() for d in (*path.diagnostics, *sculpt.diagnostics)],
         "collision_log": collision_log,
         "summary": {
             "generation_ms": round(elapsed_ms, 2),

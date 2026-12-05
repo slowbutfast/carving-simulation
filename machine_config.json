@@ -62,6 +62,7 @@
     "rough_stepover_mm": 1.75,
     "ring_overlap_mm": 0.25,
     "shaft_clearance_tol_mm": 0.25,
+    "shaft_lateral_margin_mm": 0.75,
     "rapid_clearance_mm": 6.0,
     "broadside_threshold_deg": 45.0,
     "heightmap_cell_mm": 0.25,
