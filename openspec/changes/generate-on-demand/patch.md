@@ -59,4 +59,5 @@
   3. Fix the comment in `simulation.js` to describe the empty-value fallback option.
   4. Tests: a menu or direct `sculptAndSimulate()` call while `loadPresets` is pending sends no request; after the API fails, the select holds exactly one option with `value=""` and the request omits `mesh_path`. Update the L658-684 assertion, which pins the defect.
   5. Spec: amend "Preset selection drives the generated target" (delta and synced main spec) with the settle gate for every trigger and the failure fallback, plus two scenarios. `openspec validate --strict generate-on-demand`.
-- **Status**: PENDING
+- **Status**: RESOLVED
+- **Commit**: `a2e8ac7`
