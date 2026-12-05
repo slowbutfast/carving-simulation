@@ -18,8 +18,10 @@
 | `xp-studio-ui` | `#### Scenario: The button starts the first generation`<br>click ⇒ exactly one job for the selected preset, transport enabled on completion | `tests/test_browser_smoke.mjs` — `jobBodies.length === 1`, `jobBodies[0].mesh_path === "<selected>.stl"`, `#sculpt-hint` frame count equals the payload, all five transport controls enabled afterwards. Manual: one POST, `86,476 frames`, transport enabled. | **PASS** |
 | `xp-studio-ui` | `#### Scenario: Play does not generate`<br>Play via menu/keyboard on the idle studio ⇒ no request, status copy unchanged | `tests/test_studio_modules.mjs` — `transport.play() does nothing without frames` (`hooks.sculptAndSimulate` recorder stays empty, `state.playing` stays `false`, `#status-text` unchanged). All three Play paths funnel through `togglePlay → play` (`static/studio/shell.js` `playBtn`, `menu-play`, keyboard handler), so the single guard covers them. | **PASS** |
 | `xp-studio-ui` | `### Requirement: Preset selection drives the generated target` | `tests/test_studio_modules.mjs` (selection, body, select change) + `tests/test_browser_smoke.mjs` (real request body) | **PASS** |
-| `xp-studio-ui` | `#### Scenario: Default selection is sent`<br>API marks `demo_head` default, click ⇒ select shows `demo_head`, body has `mesh_path: "demo_head.stl"` | `tests/test_studio_modules.mjs` — `loadPresets selects the preset marked default, or the first entry` (fixture marks `demo_head`, asserts `select.value === 'demo_head'`) and `sculptAndSimulate sends the selected preset as mesh_path` (asserts the POST body). Smoke: `selectedId === presets.find(p => p.default)?.id ?? presets[0].id` and `jobBodies[0].mesh_path === "<selectedId>.stl"`. **Note:** in this batch `/api/presets` marks no default yet (`fixed-wrist-3dof` 5.2 adds `default: true`), so the live run selects the first entry, `base_head`, and sends `base_head.stl` — exactly the documented fallback. | **PASS** |
+| `xp-studio-ui` | `#### Scenario: Default selection is sent`<br>API marks `demo_head` default, click ⇒ select shows `demo_head`, body has `mesh_path: "demo_head.stl"` | `tests/test_studio_modules.mjs` — `loadPresets selects the preset marked default, or the first entry` (fixture marks `demo_head`, asserts `select.value === 'demo_head'`) and `sculptAndSimulate sends the selected preset as mesh_path` (asserts the POST body). Smoke: asserts exactly one `default: true` entry, `selectedId` equals that entry, and `jobBodies[0].mesh_path === "<selectedId>.stl"`. PATCH-01: the live default config marks `head_2`, so the live run selects and sends `head_2.stl`. | **PASS** |
 | `xp-studio-ui` | `#### Scenario: Another preset is generated on request`<br>select `head_2` + click ⇒ body has `mesh_path: "head_2.stl"`, selecting alone sent nothing | `tests/test_studio_modules.mjs` — `sculptAndSimulate sends the selected preset as mesh_path` (`head_2.stl`), `changing the preset selection starts no generation` (no fetch, no `sculptAndSimulate`). Manual: select `head_2` → 3 s → `POSTS_AFTER_SELECT 0`; next click → `"mesh_path":"head_2.stl"`. | **PASS** |
+| `xp-studio-ui` | `### Requirement: Presets API marks the configured target as default` (PATCH-01) | `tests/test_server_ui.py` (three cases) + tightened `tests/test_browser_smoke.mjs` | **PASS** |
+| `xp-studio-ui` | `#### Scenario: head_2 is marked under the current default configuration` | `tests/test_server_ui.py::test_presets_marks_the_configured_target_as_default` (exactly one default, `head_2`), `test_presets_marks_an_overridden_target_as_default` (patched config → `base_head`), `test_presets_marks_no_entry_when_the_target_is_null`; smoke asserts exactly one default and selects it. | **PASS** |
 | `xp-studio-ui` | `### Requirement: A generated toolpath loads in a headless browser` (MODIFIED) | `tests/test_browser_smoke.mjs` | **PASS** |
 | `xp-studio-ui` | `#### Scenario: The default model loads end to end after a click`<br>no request precedes the click, the payload loads after it, four assertions, ≤ 120 s | `tests/test_browser_smoke.mjs` — `ok 1`, `duration_ms 86749.459` (< 120 s). Asserts hint frame count = payload, `#status-text` `Ready · <N> frames` or the first warning code with the matching `#status-state`, transport enabled, no `pageerror`/`console.error`. | **PASS** |
 | `xp-studio-ui` | `#### Scenario: A client load regression is caught`<br>`loadSimulation` throws ⇒ the smoke names the error | `tests/test_browser_smoke.mjs` — the `setReplayMode('malformed')` branch deletes `trajectory`, then asserts `CLIENT_ERROR`, the `[carver] loadSimulation failed` console error, exactly one `pageerror` matching `/columns|undefined/i`. | **PASS** |
@@ -60,15 +62,14 @@ No renaming occurred: the button label stays `SCULPT & SIMULATE`, the route stay
 | Original Belief | What Proved Wrong | Final Resolution | Rationale |
 | :--- | :--- | :--- | :--- |
 | The wax worker's `ready` message is harmless at idle (design.md §6 "feedback: none on load"). | Empirical: `#sculpt-hint` read `Wax grid 128^3 · 0.97 mm voxel` after the idle state settled — the worker `ready` handler wrote over the required `no toolpath yet`, and the smoke assertion only passed because of a race between the worker init and the assertion. | `handleWaxStatus()` now writes the grid note only when `state.frames` is set, and a module test pins the idle prompt. | The spec requires `#sculpt-hint` to read `no toolpath yet` until a toolpath exists; the note had no test or spec backing. |
-| The smoke test may hard-code `payload.sliders_enabled === false` ("the head_2 default target has no landmark sidecar"). | After the client sends `mesh_path`, the generated target is the **selected** preset. Until `fixed-wrist-3dof` marks `demo_head` default, the selection is the first entry (`base_head`), which *has* `presets/base_head_landmarks.json`, so `sliders_enabled` is `true`. | The assertion now derives from the selected preset: `payload.sliders_enabled === fs.existsSync(presets/<selectedId>_landmarks.json)`, and the request body is asserted to carry `mesh_path: "<selectedId>.stl"`. | Keeps the test target-independent so it survives changes 2–4 without edits. |
+| The smoke test may hard-code `payload.sliders_enabled === false` ("the head_2 default target has no landmark sidecar"). | After the client sends `mesh_path`, the generated target is the **selected** preset. PATCH-01 now marks the configured target (`head_2`) as default, so the live selection is `head_2`, which has no landmark sidecar (`sliders_enabled` is `false`); `base_head` was only the transient pre-patch fallback. | The assertion now derives from the selected preset: `payload.sliders_enabled === fs.existsSync(presets/<selectedId>_landmarks.json)`, and the request body is asserted to carry `mesh_path: "<selectedId>.stl"`. | Keeps the test target-independent so it survives changes 2–4 without edits. |
 | "The preset select is cosmetic today." | Confirmed before the change and fixed: the body had no `mesh_path`; the module test `sculptAndSimulate sends the selected preset as mesh_path` failed with `expected 'head_2.stl'` before 2.4. | `mesh_path` is added from the select and omitted when the select is empty. | Spec: "Every generation request SHALL include `mesh_path: "<selected id>.stl"`". |
 
 ## Implementation-Discovered Deferrals
 
 - **Deferred Item**: Uploaded custom files (`state.customFile`) still do not reach the generation request.
   - **Reason**: Pre-identified as out of scope in `research.md`; it needs a server upload endpoint. Unchanged by this change.
-- **Deferred Item**: `/api/presets` does not mark `default: true` on any preset yet, so the live selection falls back to the first entry (`base_head`).
-  - **Reason**: Owned by `fixed-wrist-3dof` task 5.2; the client already consumes the flag, and the smoke test asserts the documented fallback.
+- **Resolved by PATCH-01**: `/api/presets` now marks the configured `target_mesh.path` (`head_2` today, `demo_head` once change 4 flips the default) with `default: true`; the live selection no longer falls back to `base_head`. `fixed-wrist-3dof` task 5.2 is therefore already satisfied when that change resumes.
 
 ## Empirical Execution Logs & Evidence
 
@@ -252,3 +253,57 @@ Expected output:
 Ran 28 tests in 3.4s
 OK (skipped=1)
 ```
+
+## PATCH-01 — Presets API marks the configured target as default
+
+### Reproduction before the fix
+
+```text
+$ scripts/safe-test.sh tests/test_server_ui.py
+FAILED (failures=3)
+Lists differ: [] != ['head_2']
+... the API returned base_head, demo_head, head_2 with no `default` key
+safe-test: status=1 peak_rss_mb=106 wall_s=1 tier=default
+
+$ scripts/safe-test.sh --node
+not ok 1 - the default toolpath loads in a headless browser
+  exactly one preset is marked default: true, got []
+# fail 1
+safe-test: status=1 peak_rss_mb=... wall_s=... tier=default
+```
+
+### Fix verification
+
+```text
+$ scripts/safe-test.sh tests/test_server_ui.py tests/test_target_placement.py tests/test_server_api.py
+Ran 54 tests in 4.186s
+OK (skipped=1)
+safe-test: status=0 peak_rss_mb=149 wall_s=5 tier=default
+```
+
+`server.py` stays at the 700-line module budget after compacting only the PATCH-01 lines;
+`tests/test_module_structure.py` passes.
+
+### Full regression after the fix
+
+```text
+$ scripts/safe-test.sh
+Ran 369 tests in 244.588s
+OK (skipped=29)
+safe-test: status=0 peak_rss_mb=461 wall_s=251 tier=default
+
+$ scripts/safe-test.sh --node
+# pass 74
+# fail 0
+# skipped 1
+safe-test: status=0 peak_rss_mb=249 wall_s=83 tier=default
+```
+
+Goldens: `git diff --stat tests/fixtures/golden_*.json` is empty (byte-identical; no toolpath code changed).
+
+```text
+$ openspec validate generate-on-demand --strict   -> valid
+$ openspec validate fixed-wrist-3dof --strict     -> valid
+```
+
+Heavy tier not run: PATCH-01 changes no generator or Python toolpath code.

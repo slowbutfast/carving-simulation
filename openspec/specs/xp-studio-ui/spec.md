@@ -192,3 +192,10 @@ A generation SHALL start only from `#simulate-button` or the `Sculpt & Simulate`
 #### Scenario: Another preset is generated on request
 - **WHEN** the user selects `head_2` and clicks `#simulate-button`
 - **THEN** the request body contains `mesh_path: "head_2.stl"`, and selecting it alone sent no request
+
+### Requirement: Presets API marks the configured target as default
+`GET /api/presets` SHALL mark the entry whose stem equals the stem of the configured `target_mesh.path` with `default: true`, and every other entry with `default: false`; with no configured target, no entry is marked.
+
+#### Scenario: head_2 is marked under the current default configuration
+- **WHEN** `/api/presets` is requested with the default configuration
+- **THEN** exactly one entry has `default: true`, and its id is `head_2`

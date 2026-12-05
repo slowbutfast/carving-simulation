@@ -173,12 +173,10 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/presets")
 def presets() -> dict[str, Any]:
-    """Bundled model presets discovered from ``presets/*.stl``.
+    """Bundled presets from ``presets/*.stl``; the static entry survives a trimmed deployment."""
 
-    The static entry keeps ``#preset-select`` usable even when the directory is
-    absent (for example in a trimmed deployment).
-    """
-
+    target = kinematics.load_config().get("target_mesh")
+    default_slug = Path(str(target["path"])).stem if target and target.get("path") else None
     entries: list[dict[str, Any]] = []
     if PRESETS_DIR.exists():
         for path in sorted(PRESETS_DIR.glob("*.stl")):
@@ -189,6 +187,7 @@ def presets() -> dict[str, Any]:
                     "slug": slug,
                     "label": PRESET_LABELS.get(slug, slug.replace("_", " ").title()),
                     "path": f"/presets/{path.name}",
+                    "default": slug == default_slug,
                 }
             )
     if not entries:
@@ -198,6 +197,7 @@ def presets() -> dict[str, Any]:
                 "slug": "base_head",
                 "label": "Base Head",
                 "path": "/presets/base_head.stl",
+                "default": default_slug == "base_head",
             }
         )
     return {"presets": entries}

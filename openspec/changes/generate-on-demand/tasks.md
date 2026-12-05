@@ -16,3 +16,10 @@
 - [x] 3.1 Run `scripts/safe-test.sh --node` and `scripts/safe-test.sh` (default tier, `peak_rss_mb ≤ 1536`, `wall_s ≤ 600`)
 - [x] 3.2 Do the manual verification in tests.md
 - [x] 3.3 Populate verification.md with the Requirement Adherence Matrix, resolved assumptions, and verbatim execution logs
+
+## Patch 01: Presets API marks the configured target as default
+
+- [x] P01.1 Add a failing `tests/test_server_ui.py` test (exactly one `default: true` entry, and it is the stem of the configured `target_mesh.path`: `head_2` under the default config; a patched `load_config` pointing at `presets/base_head.stl` moves the flag; `target_mesh.path: null` marks none). Tighten `tests/test_browser_smoke.mjs` to require exactly one marked entry. Confirm both fail.
+- [x] P01.2 Apply the minimal fix in `server.py` `presets()` (L174-203)
+- [x] P01.3 Add the requirement to this change's `xp-studio-ui` delta and the synced `openspec/specs/xp-studio-ui/spec.md`; change `fixed-wrist-3dof`'s delta to MODIFIED (the demo_head scenario); `openspec validate --strict` both changes
+- [x] P01.4 Verify the reproduction tests pass, run the full regression suite, update verification.md, and mark PATCH-01 resolved in patch.md

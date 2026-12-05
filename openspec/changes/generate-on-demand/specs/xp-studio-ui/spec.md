@@ -63,3 +63,10 @@ The test SHALL stop the server and the browser on every exit path. If the pinned
 #### Scenario: Auto-start regression is caught
 - **WHEN** `start()` is changed back to call `sculptAndSimulate()`
 - **THEN** the smoke test fails on the idle assertion, naming the unexpected request
+
+### Requirement: Presets API marks the configured target as default
+`GET /api/presets` SHALL mark the entry whose stem equals the stem of the configured `target_mesh.path` with `default: true`, and every other entry with `default: false`; with no configured target, no entry is marked.
+
+#### Scenario: head_2 is marked under the current default configuration
+- **WHEN** `/api/presets` is requested with the default configuration
+- **THEN** exactly one entry has `default: true`, and its id is `head_2`

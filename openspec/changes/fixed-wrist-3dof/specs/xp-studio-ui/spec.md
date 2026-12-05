@@ -1,7 +1,7 @@
-## ADDED Requirements
+## MODIFIED Requirements
 
 ### Requirement: Presets API marks the configured target as default
-`GET /api/presets` SHALL mark the preset whose file is the configured `target_mesh.path` with `default: true`, and no other entry. Client-side selection of the marked entry is specified by `generate-on-demand` ("Preset selection drives the generated target").
+`GET /api/presets` SHALL mark the entry whose stem equals the stem of the configured `target_mesh.path` with `default: true`, and every other entry with `default: false`; with no configured target, no entry is marked.
 
 #### Scenario: demo_head is marked as the default
 - **WHEN** `/api/presets` is requested with the default configuration

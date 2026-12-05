@@ -282,10 +282,16 @@ test('the default toolpath loads in a headless browser', { timeout: 120_000 }, a
     );
 
     const selectedId = await page.inputValue('#preset-select');
+    const defaultPresets = presetList.presets.filter((preset) => preset.default);
+    assert.equal(
+      defaultPresets.length,
+      1,
+      `exactly one preset is marked default: true, got ${JSON.stringify(defaultPresets)}`
+    );
     assert.equal(
       selectedId,
-      presetList.presets.find((preset) => preset.default)?.id ?? presetList.presets[0].id,
-      'the default: true preset is selected, or the first entry when none is marked'
+      defaultPresets[0].id,
+      'the default: true preset is selected'
     );
 
     // The click is the first real generation: register the waiters before it.
