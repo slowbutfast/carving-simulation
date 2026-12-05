@@ -23,3 +23,10 @@
 - [x] P01.2 Apply the minimal fix in `server.py` `presets()` (L174-203)
 - [x] P01.3 Add the requirement to this change's `xp-studio-ui` delta and the synced `openspec/specs/xp-studio-ui/spec.md`; change `fixed-wrist-3dof`'s delta to MODIFIED (the demo_head scenario); `openspec validate --strict` both changes
 - [x] P01.4 Verify the reproduction tests pass, run the full regression suite, update verification.md, and mark PATCH-01 resolved in patch.md
+
+## Patch 02: The static base_head fallback still leaks the wrong default target
+
+- [ ] P02.1 Add failing tests in `tests/test_studio_modules.mjs`: (a) `sculptAndSimulate()` called while `loadPresets()` is pending sends no job request, and a call after it settles sends exactly one; (b) after a failed `/api/presets` the select holds exactly one option with `value=""`, and `sculptAndSimulate()` sends a body without `mesh_path`. Change the `value="base_head"` assertion in "the simulate button is enabled when the presets API fails" to `value=""`. Confirm (a) and (b) fail.
+- [ ] P02.2 Apply the minimal fix: `presetsReady` state in `static/studio/context.js`; set and clear it in `static/studio/api.js` `loadPresets`, with the empty-value fallback option; guard and correct the comment in `static/studio/simulation.js` `sculptAndSimulate`; empty-value static option in `static/index.html`
+- [ ] P02.3 Amend "Preset selection drives the generated target" in this change's `xp-studio-ui` delta and in `openspec/specs/xp-studio-ui/spec.md` (settle gate for every trigger, failure fallback, two scenarios); `openspec validate --strict generate-on-demand`
+- [ ] P02.4 Verify the reproduction tests pass, run `scripts/safe-test.sh --node` and `scripts/safe-test.sh`, update verification.md, and mark PATCH-02 resolved in patch.md
