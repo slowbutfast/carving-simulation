@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
+import subprocess
 import sys
+import tempfile
 import unittest
+import unittest.mock
+from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -107,9 +112,107 @@ class TestGoldenDigest(unittest.TestCase):
                     (ROOT / "tests" / "fixtures" / f"golden_{target}.json").read_text()
                 )
                 self.assertEqual(record["canonical_version"], _golden.CANONICAL_VERSION)
-                self.assertEqual(record["captured_from"]["inside_engine"], "trimesh")
-                self.assertEqual(record["captured_from"]["label"], "before")
+                captured = record["captured_from"]
+                # Provenance, not part of the digest contract: a re-capture runs
+                # on the default inside-test engine (currently `bucketed`), the
+                # original baseline on `trimesh`.
+                self.assertIn(captured["inside_engine"], ("trimesh", "bucketed"))
+                self.assertIn(captured["label"], ("before", "after"))
+                self.assertTrue(captured["change"], "captured_from.change is missing")
+                self.assertTrue(
+                    captured["reason"].strip(), "captured_from.reason is empty"
+                )
                 self.assertEqual(len(record["frame_blocks"]), -(-record["frame_count"] // 64))
+
+
+class TestExtractGoldenProvenance(unittest.TestCase):
+    """`scripts/extract_golden.py`: `--change`, provenance and missing sources."""
+
+    @classmethod
+    def setUpClass(cls):
+        scripts = ROOT / "scripts"
+        if str(scripts) not in sys.path:
+            sys.path.insert(0, str(scripts))
+        import extract_golden
+
+        cls.module = extract_golden
+
+    @staticmethod
+    def _write_metrics(directory: Path, label: str) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        for index, target in enumerate(("base_head", "head_2", "short_stock")):
+            payload = {
+                "label": label,
+                "digest": {
+                    "sha256": f"{index + 1:064d}",
+                    "frame_count": 64 * (index + 1),
+                    "frame_blocks": ["0" * 64] * (index + 1),
+                },
+                "environment": {
+                    "git_commit": "deadbeef",
+                    "timestamp_utc": "2026-12-03T00:00:00+00:00",
+                    "inside_engine": "trimesh",
+                },
+            }
+            (directory / f"metrics-{label}-{target}-1.json").write_text(
+                json.dumps(payload), encoding="utf-8"
+            )
+
+    def test_change_names_the_re_capture_and_keeps_existing_provenance(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            changes = root / "changes"
+            self._write_metrics(changes / "tilt-check-sweep", "after")
+            fixtures = root / "fixtures"
+            with unittest.mock.patch.object(
+                self.module, "CHANGES_ROOT", changes
+            ), unittest.mock.patch.object(self.module, "FIXTURE_DIR", fixtures):
+                self.assertEqual(
+                    self.module.main(["after", "--change", "tilt-check-sweep"]), 0
+                )
+            for target in ("base_head", "head_2", "short_stock"):
+                with self.subTest(target=target):
+                    record = json.loads(
+                        (fixtures / f"golden_{target}.json").read_text(encoding="utf-8")
+                    )
+                    captured = record["captured_from"]
+                    self.assertEqual(captured["change"], "tilt-check-sweep")
+                    self.assertTrue(captured["reason"].strip())
+                    self.assertEqual(captured["target"], target)
+                    self.assertEqual(captured["source"], f"metrics-after-{target}-1.json")
+                    self.assertEqual(captured["label"], "after")
+                    self.assertEqual(captured["git_commit"], "deadbeef")
+                    self.assertEqual(
+                        captured["timestamp_utc"], "2026-12-03T00:00:00+00:00"
+                    )
+                    self.assertEqual(captured["inside_engine"], "trimesh")
+
+    def test_a_missing_source_exits_non_zero_and_names_the_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            changes = root / "archived"
+            fixtures = root / "fixtures"
+            stderr = io.StringIO()
+            with unittest.mock.patch.object(
+                self.module, "CHANGES_ROOT", changes
+            ), unittest.mock.patch.object(
+                self.module, "FIXTURE_DIR", fixtures
+            ), redirect_stderr(stderr):
+                code = self.module.main(["before"])
+            self.assertNotEqual(code, 0)
+            self.assertIn("metrics-before-base_head-1.json", stderr.getvalue())
+            self.assertFalse(fixtures.exists() and any(fixtures.iterdir()))
+
+    def test_the_cli_names_the_archived_default_source(self):
+        result = subprocess.run(
+            [sys.executable, "scripts/extract_golden.py", "before"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("metrics-before-base_head-1.json", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":

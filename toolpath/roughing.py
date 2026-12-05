@@ -10,7 +10,8 @@ import trimesh
 import tool_model
 from kinematics import DiagnosticCollector
 
-from .joints import TAU, _azimuth_passes, _joint, _reachable_floor, _theta_grid
+from .joints import TAU, _azimuth_passes, _reachable_floor, _theta_grid
+from .path_builder import PathBuilder
 from .progress import _local_reporter
 from .sections import radial_profiles
 
@@ -18,6 +19,137 @@ from .sections import radial_profiles
 # ---------------------------------------------------------------------------
 # Stage 1: shadow-aware roughing
 # ---------------------------------------------------------------------------
+
+
+def _level_shadow(
+    wedge_profile: np.ndarray,
+    probe_index: int,
+    allowance: float,
+) -> np.ndarray:
+    """Per-azimuth top-down shadow at one probe height, plus the allowance.
+
+    The widest profile from the probe height upward, so a pass can never clip an
+    overhang above the cut. The 0.3 mm keeps the unheated flank off the surface
+    it just left.
+    """
+
+    return np.max(wedge_profile[:, probe_index:], axis=1) + allowance + 0.3
+
+
+def _emit_ring_runs(
+    builder: PathBuilder,
+    *,
+    radius: float,
+    ordered: list[tuple[float, float, float]],
+    active: list[int],
+    level: float,
+    phi: float,
+    clearance_radius: float,
+    height_stock: float,
+    clearance: float,
+    stage: str,
+) -> None:
+    """Emit one radius's serpentine cuts and the links between their runs.
+
+    ``active`` holds the indices into ``ordered`` whose shadow the radius clears;
+    consecutive indices on the same branch form one run.  Link moves use
+    ``f"{stage}_link"``, so a future tilted pass keeps its own stage names.
+    """
+
+    link_stage = f"{stage}_link"
+    runs: list[list[int]] = []
+    for index in active:
+        same_branch = (
+            runs
+            and index == runs[-1][-1] + 1
+            and ordered[index][2] == ordered[runs[-1][-1]][2]
+        )
+        if same_branch:
+            runs[-1].append(index)
+        else:
+            runs.append([index])
+
+    for run in runs:
+        new_sign = float(ordered[run[0]][2])
+        start_theta = ordered[run[0]][1]
+        if (
+            abs(start_theta - builder.last_theta) > 1e-9
+            or new_sign != builder.last_sign
+        ):
+            # Link out on the current branch, then either traverse at the same
+            # level (same branch) or lift above the stock and change sides there
+            # before descending on the new branch.
+            from_theta = builder.last_theta
+            from_sign = builder.last_sign
+            builder.move(
+                from_sign * clearance_radius,
+                from_theta,
+                level,
+                phi,
+                stage=link_stage,
+                rapid=False,
+            )
+            if new_sign != from_sign:
+                safe_zs = height_stock + clearance
+                builder.move(
+                    from_sign * clearance_radius,
+                    from_theta,
+                    safe_zs,
+                    phi,
+                    stage=link_stage,
+                    rapid=True,
+                )
+                builder.move(
+                    from_sign * clearance_radius,
+                    start_theta,
+                    safe_zs,
+                    phi,
+                    stage=link_stage,
+                    rapid=True,
+                )
+                builder.move(
+                    new_sign * clearance_radius,
+                    start_theta,
+                    safe_zs,
+                    phi,
+                    stage=link_stage,
+                    rapid=True,
+                )
+                builder.move(
+                    new_sign * clearance_radius,
+                    start_theta,
+                    level,
+                    phi,
+                    stage=link_stage,
+                    rapid=False,
+                )
+            else:
+                builder.move(
+                    new_sign * clearance_radius,
+                    start_theta,
+                    level,
+                    phi,
+                    stage=link_stage,
+                    rapid=True,
+                )
+            builder.move(
+                new_sign * radius,
+                start_theta,
+                level,
+                phi,
+                stage=link_stage,
+                rapid=False,
+            )
+        for index in run:
+            _azimuth, theta_value, sign = ordered[index]
+            builder.move(
+                sign * radius,
+                theta_value,
+                level,
+                phi,
+                stage=stage,
+                rapid=False,
+            )
 
 
 def build_roughing(
@@ -84,39 +216,29 @@ def build_roughing(
     if abs(levels[-1] - z_plinth) > 1e-6:
         levels.append(z_plinth)
 
-    joints: list[dict[str, float]] = []
-    rapid: list[bool] = []
-    stages: list[str] = []
-    theta_base = 0.0
-    last_theta = 0.0
-    last_sign = 1.0
+    phi = 0.0
+    builder = PathBuilder(config, diagnostics)
 
     # Establish a safe home outside the stock and the blade's radial extent.
-    joints.append(_joint(clearance_radius, 0.0, height_stock, 0.0, config, diagnostics))
-    rapid.append(True)
-    stages.append("roughing_link")
+    builder.move(
+        clearance_radius, 0.0, height_stock, phi, stage="roughing_link", rapid=True
+    )
 
     for level_index, level in enumerate(levels):
         level = float(level)
         report(level_index / len(levels))
         if level_index > 0:
-            joints.append(
-                _joint(
-                    last_sign * clearance_radius,
-                    last_theta,
-                    level,
-                    0.0,
-                    config,
-                    diagnostics,
-                )
+            builder.move(
+                builder.last_sign * clearance_radius,
+                builder.last_theta,
+                level,
+                phi,
+                stage="roughing_link",
+                rapid=True,
             )
-            rapid.append(True)
-            stages.append("roughing_link")
         probe_index = int(np.searchsorted(z_probes, level, side="right")) - 1
         probe_index = max(0, min(probe_index, len(z_probes) - 1))
-        level_shadow_by_center = (
-            np.max(wedge_profile[:, probe_index:], axis=1) + allowance + 0.3
-        )
+        level_shadow_by_center = _level_shadow(wedge_profile, probe_index, allowance)
         lowest_shadow = float(np.min(level_shadow_by_center))
         lowest = max(0.0, lowest_shadow + reach)
         radii = list(np.arange(radius_stock + reach, lowest - 1e-6, -stepover))
@@ -144,144 +266,29 @@ def build_roughing(
             ]
             if not active:
                 continue
-            runs: list[list[int]] = []
-            for index in active:
-                same_branch = (
-                    runs
-                    and index == runs[-1][-1] + 1
-                    and ordered[index][2] == ordered[runs[-1][-1]][2]
-                )
-                if same_branch:
-                    runs[-1].append(index)
-                else:
-                    runs.append([index])
-
-            for run in runs:
-                new_sign = float(ordered[run[0]][2])
-                start_theta = ordered[run[0]][1]
-                if abs(start_theta - last_theta) > 1e-9 or new_sign != last_sign:
-                    # Link out on the current branch, then either traverse at
-                    # the same level (same branch) or lift above the stock and
-                    # change sides there before descending on the new branch.
-                    joints.append(
-                        _joint(
-                            last_sign * clearance_radius,
-                            last_theta,
-                            level,
-                            0.0,
-                            config,
-                            diagnostics,
-                        )
-                    )
-                    rapid.append(False)
-                    stages.append("roughing_link")
-                    if new_sign != last_sign:
-                        safe_zs = height_stock + clearance
-                        joints.append(
-                            _joint(
-                                last_sign * clearance_radius,
-                                last_theta,
-                                safe_zs,
-                                0.0,
-                                config,
-                                diagnostics,
-                            )
-                        )
-                        rapid.append(True)
-                        stages.append("roughing_link")
-                        joints.append(
-                            _joint(
-                                last_sign * clearance_radius,
-                                start_theta,
-                                safe_zs,
-                                0.0,
-                                config,
-                                diagnostics,
-                            )
-                        )
-                        rapid.append(True)
-                        stages.append("roughing_link")
-                        joints.append(
-                            _joint(
-                                new_sign * clearance_radius,
-                                start_theta,
-                                safe_zs,
-                                0.0,
-                                config,
-                                diagnostics,
-                            )
-                        )
-                        rapid.append(True)
-                        stages.append("roughing_link")
-                        joints.append(
-                            _joint(
-                                new_sign * clearance_radius,
-                                start_theta,
-                                level,
-                                0.0,
-                                config,
-                                diagnostics,
-                            )
-                        )
-                        rapid.append(False)
-                        stages.append("roughing_link")
-                        last_sign = new_sign
-                    else:
-                        joints.append(
-                            _joint(
-                                new_sign * clearance_radius,
-                                start_theta,
-                                level,
-                                0.0,
-                                config,
-                                diagnostics,
-                            )
-                        )
-                        rapid.append(True)
-                        stages.append("roughing_link")
-                    joints.append(
-                        _joint(
-                            new_sign * radius,
-                            start_theta,
-                            level,
-                            0.0,
-                            config,
-                            diagnostics,
-                        )
-                    )
-                    rapid.append(False)
-                    stages.append("roughing_link")
-                for index in run:
-                    _azimuth, theta_value, sign = ordered[index]
-                    joints.append(
-                        _joint(
-                            sign * radius,
-                            theta_value,
-                            level,
-                            0.0,
-                            config,
-                            diagnostics,
-                        )
-                    )
-                    rapid.append(False)
-                    stages.append("roughing")
-                    last_theta = theta_value
-                    last_sign = float(sign)
-            theta_base = last_theta
+            _emit_ring_runs(
+                builder,
+                radius=radius,
+                ordered=ordered,
+                active=active,
+                level=level,
+                phi=phi,
+                clearance_radius=clearance_radius,
+                height_stock=height_stock,
+                clearance=clearance,
+                stage="roughing",
+            )
 
         # Link out at the current azimuth (and branch) before the next level.
-        joints.append(
-            _joint(
-                last_sign * clearance_radius,
-                last_theta,
-                level,
-                0.0,
-                config,
-                diagnostics,
-            )
+        builder.move(
+            builder.last_sign * clearance_radius,
+            builder.last_theta,
+            level,
+            phi,
+            stage="roughing_link",
+            rapid=False,
         )
-        rapid.append(False)
-        stages.append("roughing_link")
 
     report(1.0)
-    return joints, rapid, stages, float(last_theta)
+    joints, rapid, stages = builder.as_lists()
+    return joints, rapid, stages, float(builder.last_theta)

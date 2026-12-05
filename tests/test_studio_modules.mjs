@@ -123,6 +123,81 @@ function installDomStubs() {
   };
 }
 
+/** A recording DOM: created elements keep their children and text. */
+function makeElement(tagName) {
+  const node = {
+    tagName,
+    nodeType: 1,
+    className: '',
+    style: {},
+    attributes: {},
+    children: [],
+    textContent: '',
+    classList: { add: () => {}, remove: () => {}, toggle: () => {} },
+    setAttribute: (name, value) => {
+      node.attributes[name] = String(value);
+    },
+    appendChild: (child) => {
+      node.children.push(child);
+      return child;
+    },
+    append: (...children) => {
+      for (const child of children) node.appendChild(child);
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    remove: () => {},
+    querySelector: () => null,
+  };
+  return node;
+}
+
+function installRecordingDom() {
+  installDomStubs();
+  globalThis.document.createElement = (tagName) => makeElement(String(tagName));
+  globalThis.document.createTextNode = (text) => ({
+    nodeType: 3,
+    tagName: '#text',
+    textContent: String(text),
+    children: [],
+  });
+}
+
+/** All text under a node, including its own `textContent`. */
+function textOf(node) {
+  if (!node) return '';
+  let text = node.textContent ? String(node.textContent) : '';
+  for (const child of node.children || []) text += textOf(child);
+  return text;
+}
+
+/** Every element tag name under a node. */
+function tagsOf(node) {
+  if (!node || !node.children) return [];
+  const tags = [];
+  for (const child of node.children) {
+    if (child.nodeType === 1) tags.push(child.tagName);
+    tags.push(...tagsOf(child));
+  }
+  return tags;
+}
+
+/** Pin the diagnostics container the studio modules write into. */
+async function diagnosticsHarness() {
+  installRecordingDom();
+  const context = await import(pathToFileURL(path.join(STUDIO_DIR, 'context.js')).href);
+  const status = await import(pathToFileURL(path.join(STUDIO_DIR, 'status.js')).href);
+  const jobs = await import(pathToFileURL(path.join(STUDIO_DIR, 'jobs.js')).href);
+  const root = makeElement('div');
+  const counter = makeElement('span');
+  const statusText = makeElement('div');
+  context.dom.diagnostics = root;
+  context.dom['diag-count'] = counter;
+  context.dom['status-text'] = statusText;
+  context.state.diagnostics = [];
+  return { context, status, jobs, root, counter, statusText };
+}
+
 const base64 = (typedArray) =>
   Buffer.from(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength).toString('base64');
 
@@ -217,6 +292,182 @@ test('decode.js decodes base64 payloads and columns', async () => {
   assert.equal(frame.is_rapid, true);
   assert.deepEqual(frame.tip_xyz_wax, [1, 1, 1]);
   assert.deepEqual(frame.tool_axis_wax, [0, 0, 1]);
+});
+
+test('decode.js exposes the per-frame stage name', async () => {
+  installDomStubs();
+  const decode = await import(pathToFileURL(path.join(STUDIO_DIR, 'decode.js')).href);
+  const context = await import(pathToFileURL(path.join(STUDIO_DIR, 'context.js')).href);
+
+  const column = (values, Type = Float32Array) => ({
+    b64: base64(new Type(values)),
+    dtype: 'f4',
+  });
+  const trajectory = {
+    frame_count: 3,
+    stage_names: ['roughing', 'finishing_link', 'finishing'],
+    columns: {
+      t: column([0, 0.5, 1]),
+      r: column([1, 2, 3]),
+      theta: column([0, 0.1, 0.2]),
+      h: column([10, 11, 12]),
+      phi: column([0, 0.01, 0.02]),
+      r_s: column([0, 0, 0]),
+      theta_s: column([0, 0.1, 0.2]),
+      z_s: column([1, 2, 3]),
+      v_tip: column([0, 5, 6]),
+      is_rapid: column([0, 1, 0], Uint8Array),
+      stage: column([0, 1, 2], Uint8Array),
+      tip_xyz_wax: column([0, 0, 0, 1, 1, 1, 2, 2, 2]),
+      tool_axis_wax: column([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    },
+  };
+  const columns = decode.decodeColumns(trajectory);
+  context.state.frames = columns;
+  context.state.frameCount = trajectory.frame_count;
+
+  assert.equal(columns.stage.length, 3);
+  assert.equal(decode.frameAt(0).stage, 'roughing');
+  assert.equal(decode.frameAt(2).stage, 'finishing');
+});
+
+test('reportJobFailure lists every diagnostic with its context', async () => {
+  const { jobs, root, statusText } = await diagnosticsHarness();
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => errors.push(args);
+  try {
+    jobs.reportJobFailure({
+      detail: {
+        status: 'error',
+        diagnostics: [
+          {
+            code: 'SOFT_LIMIT_EXCEEDED',
+            severity: 'error',
+            message: 'vertical joint h=65.000 mm below 71.000 mm',
+            count: 4,
+            context: {
+              stage: 'roughing',
+              joint_range: [12, 20],
+              worst: {
+                joints: { r_mm: 44.5, theta_deg: 12.0, h_mm: 65.0, phi_deg: -3.0 },
+              },
+            },
+          },
+          {
+            code: 'SOFT_LIMIT_EXCEEDED',
+            severity: 'error',
+            message: 'radial joint r=200.000 mm above 135.000 mm',
+            count: 2,
+            context: {
+              stage: 'finishing_link',
+              joint_range: [40, 41],
+              worst: {
+                joints: { r_mm: 200.0, theta_deg: 30.0, h_mm: 120.0, phi_deg: 5.0 },
+              },
+            },
+          },
+        ],
+      },
+    });
+  } finally {
+    console.error = originalError;
+  }
+
+  const text = textOf(root);
+  assert.match(text, /vertical joint h=65\.000/);
+  assert.match(text, /radial joint r=200\.000/);
+  assert.equal(root.children.length, 3, 'both diagnostics plus the API_ERROR row');
+  assert.match(text, /API_ERROR/);
+  assert.match(text, /roughing/);
+  assert.match(text, /joints 12–20/);
+  assert.match(text, /finishing_link/);
+  assert.match(text, /joints 40–41/);
+  assert.equal(statusText.textContent, 'vertical joint h=65.000 mm below 71.000 mm');
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0][0], '[carver] generation failed');
+  assert.equal(errors[0][1].detail.diagnostics.length, 2);
+});
+
+test('reportJobFailure shows the exception and the traceback rows', async () => {
+  const { jobs, root } = await diagnosticsHarness();
+  jobs.reportJobFailure({
+    detail: {
+      status: 'error',
+      exception: { type: 'ValueError', message: 'boom' },
+      traceback: ['Traceback (most recent call last):', '  File "x.py", line 1', 'ValueError: boom'],
+    },
+  });
+
+  const text = textOf(root);
+  assert.match(text, /ValueError: boom/);
+  assert.match(text, /File "x\.py", line 1/);
+  assert.ok(
+    root.children.some((row) => (row.children || []).some((node) => node.tagName === 'pre')),
+    'the traceback is a pre block'
+  );
+});
+
+test('markup in a backend message is shown as literal text', async () => {
+  const { status, root } = await diagnosticsHarness();
+  status.appendDiagnostic({
+    code: 'GOUGE',
+    severity: 'error',
+    message: '<b>x</b>',
+    count: 1,
+  });
+
+  assert.match(textOf(root), /<b>x<\/b>/);
+  assert.deepEqual(
+    tagsOf(root).filter((tag) => tag === 'b'),
+    [],
+    'no element is created from backend markup'
+  );
+});
+
+test('a playback-fault row names stage, joints and SDF depth', async () => {
+  const { context, status, root } = await diagnosticsHarness();
+  const count = 70_001;
+  const phi = new Float32Array(count);
+  const theta = new Float32Array(count);
+  const stage = new Uint8Array(count);
+  phi[70_000] = 0.5;
+  theta[70_000] = 0.2;
+  stage[70_000] = 3;
+  context.state.frames = {
+    t: new Float32Array(count),
+    r: new Float32Array(count).fill(50),
+    theta,
+    h: new Float32Array(count).fill(120),
+    phi,
+    r_s: new Float32Array(count),
+    theta_s: theta,
+    z_s: new Float32Array(count),
+    v_tip: new Float32Array(count),
+    is_rapid: new Uint8Array(count),
+    stage,
+    tip_xyz_wax: new Float32Array(count * 3),
+    tool_axis_wax: new Float32Array(count * 3),
+  };
+  context.state.stageNames = ['roughing', 'roughing_link', 'finishing', 'finishing_link'];
+  context.state.frameCount = count;
+  context.state.auditAll = false;
+  context.hooks.pause = () => {};
+  context.view.rig = { setFault: () => {} };
+
+  status.handleCollision({
+    code: 'SHANK_COLLISION',
+    index: 70_000,
+    body: 'shaft',
+    sdf: -0.8,
+  });
+
+  const text = textOf(root);
+  assert.match(text, /frame 70000/);
+  assert.match(text, /shaft/);
+  assert.match(text, /finishing_link/);
+  assert.match(text, /φ 28\.65/);
+  assert.match(text, /-0\.80/);
 });
 
 test('jobs.js reports the first human-readable failure', async () => {

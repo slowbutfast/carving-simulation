@@ -33,6 +33,7 @@ import os
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -470,6 +471,32 @@ def _job_progress(job: dict[str, Any]) -> Callable[[str, float, str], None]:
     return on_progress
 
 
+def _verbose_errors() -> bool:
+    """``logging.verbose_errors``, defaulting to true for local debugging.
+
+    A failure to read the configuration must not mask the original job error,
+    so it falls back to the default (send the traceback) instead of raising.
+    """
+
+    try:
+        config = kinematics.load_config()
+    except Exception:  # noqa: BLE001 - never mask the job error with a config error
+        return True
+    logging_config = config.get("logging") or {}
+    return bool(logging_config.get("verbose_errors", True))
+
+
+#: Traceback lines sent to the client: enough to locate, short enough to read.
+_TRACEBACK_TAIL_LINES = 15
+
+
+def _traceback_tail(error: BaseException) -> list[str]:
+    """The last :data:`_TRACEBACK_TAIL_LINES` lines of ``error``'s traceback."""
+
+    lines = "".join(traceback.format_exception(error)).splitlines()
+    return lines[-_TRACEBACK_TAIL_LINES:]
+
+
 def _run_job(job_id: str, request: SimulationRequest) -> None:
     """Generate one job's payload and always hand the semaphore back."""
 
@@ -490,17 +517,24 @@ def _run_job(job_id: str, request: SimulationRequest) -> None:
                 http_status=error.status_code,
                 detail=error.detail,
             )
-        except Exception:
+        except Exception as error:
             LOGGER.exception("sculpt-and-sim job %s failed", job_id)
+            detail: dict[str, Any] = {
+                "status": "error",
+                "message": "generation failed; see the server log",
+                "exception": {
+                    "type": type(error).__name__,
+                    "message": str(error),
+                },
+            }
+            if _verbose_errors():
+                detail["traceback"] = _traceback_tail(error)
             _finish_job(
                 job,
                 "error",
                 error_kind="internal",
                 http_status=500,
-                detail={
-                    "status": "error",
-                    "message": "generation failed; see the server log",
-                },
+                detail=detail,
             )
         else:
             _finish_job(job, "done", result=result)

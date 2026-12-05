@@ -25,6 +25,21 @@ def _encode_trajectory(frames: list[dict[str, Any]]) -> dict[str, Any]:
     def vectors(name: str) -> np.ndarray:
         return np.asarray([frame[name] for frame in frames], dtype=np.float32).reshape(-1)
 
+    # One byte per frame, indexed through `stage_names` (order of first
+    # appearance). There are only a handful of generator stages.
+    stage_names: list[str] = []
+    stage_index: dict[str, int] = {}
+    stage_codes = np.empty(count, dtype=np.uint8)
+    for index, frame in enumerate(frames):
+        name = str(frame.get("stage", "unknown"))
+        code = stage_index.get(name)
+        if code is None:
+            code = len(stage_names)
+            stage_index[name] = code
+            stage_names.append(name)
+        stage_codes[index] = code
+    assert len(stage_names) < 256, "a uint8 stage column needs fewer than 256 stages"
+
     columns = {
         "t": _column(scalar("t"), "float32"),
         "r": _column(scalar("r"), "float32"),
@@ -39,11 +54,13 @@ def _encode_trajectory(frames: list[dict[str, Any]]) -> dict[str, Any]:
             np.asarray([1 if frame["is_rapid"] else 0 for frame in frames], dtype=np.uint8),
             "uint8",
         ),
+        "stage": _column(stage_codes, "uint8"),
         "tip_xyz_wax": _column(vectors("tip_xyz_wax"), "float32"),
         "tool_axis_wax": _column(vectors("tool_axis_wax"), "float32"),
     }
     return {
         "frame_count": count,
+        "stage_names": stage_names,
         "columns": columns,
         "vector_columns": ["tip_xyz_wax", "tool_axis_wax"],
     }

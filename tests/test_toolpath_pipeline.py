@@ -130,7 +130,13 @@ class TestSyntheticToolpaths(ReleasesClassFixtures, unittest.TestCase):
         # Switching the signed-r branch must happen above H_stock, never at a
         # cutting level; otherwise the blade sweeps through the head.
         height = float(self.config["stock"]["H_stock_mm"])
-        stages = ("roughing", "finishing", "roughing_link", "finishing_link")
+        stages = (
+            "tilt_check",
+            "roughing",
+            "finishing",
+            "roughing_link",
+            "finishing_link",
+        )
         for prev, cur in zip(self.result.frames, self.result.frames[1:]):
             if cur["is_rapid"] or cur["stage"] not in stages:
                 continue
@@ -226,6 +232,11 @@ class TestSyntheticToolpaths(ReleasesClassFixtures, unittest.TestCase):
         self.assertAlmostEqual(finishing[0], 0.02)
         self.assertAlmostEqual(finishing[-1], 0.77)
 
+    def test_success_path_diagnostics_have_no_context(self):
+        self.assertTrue(self.result.diagnostics, "the fixture reports diagnostics")
+        for diagnostic in self.result.diagnostics:
+            self.assertNotIn("context", diagnostic.as_dict())
+
     def test_gouge_detection_flags_tool_inside_target(self):
         # Construct a deliberately bad CL pose that buries the tool in the target.
         centre = np.asarray(self.mesh.bounds, dtype=float).mean(axis=0)
@@ -259,6 +270,124 @@ class TestSyntheticToolpaths(ReleasesClassFixtures, unittest.TestCase):
         self.assertTrue(
             any(float(frame["r_s"]) < 0.0 for frame in frames),
             "no negative-r_s cutting frames: the back-side azimuths are uncovered",
+        )
+
+    # -- tilt-check sweep (tilt-check-sweep) -------------------------------
+
+    def _tilt_check_frames(self):
+        """The leading ``tilt_check`` run, in frame order."""
+
+        frames = []
+        for frame in self.result.frames:
+            if frame["stage"] != "tilt_check":
+                break
+            frames.append(frame)
+        return frames
+
+    def test_trajectory_opens_with_the_tilt_check_sweep(self):
+        sweep = self._tilt_check_frames()
+        self.assertGreater(len(sweep), 20, "the sweep is missing from the path")
+        for key in ("r", "theta", "h"):
+            values = {frame[key] for frame in sweep}
+            self.assertEqual(
+                len(values), 1, f"{key} changes during the sweep: {sorted(values)}"
+            )
+        self.assertEqual({frame["theta"] for frame in sweep}, {0.0})
+        lo, hi = (
+            math.radians(float(value))
+            for value in self.config["limits"]["phi_limits_deg"]
+        )
+        phis = [frame["phi"] for frame in sweep]
+        self.assertEqual(phis[0], 0.0)
+        self.assertEqual(phis[-1], 0.0)
+        self.assertAlmostEqual(min(phis), lo, places=12)
+        self.assertAlmostEqual(max(phis), hi, places=12)
+        step = math.radians(float(self.config["toolpath"]["tilt_check_step_deg"]))
+        steps = [second - first for first, second in zip(phis, phis[1:])]
+        self.assertTrue(all(abs(value) <= step + 1e-9 for value in steps), steps)
+        self.assertFalse(any(frame["is_rapid"] for frame in sweep))
+
+        # The roughing home pose follows the sweep's final phi = 0 pose.
+        rest = self.result.frames[len(sweep) :]
+        self.assertTrue(rest)
+        self.assertTrue(rest[0]["is_rapid"], "the transition to the home pose is a rapid")
+        height = float(self.config["stock"]["H_stock_mm"])
+        home = next(
+            frame
+            for frame in rest
+            if frame["stage"] == "roughing_link"
+            and abs(float(frame["z_s"]) - height) <= 1e-9
+        )
+        self.assertAlmostEqual(float(home["r_s"]), float(sweep[0]["r"]), places=9)
+        self.assertEqual(home["theta"], 0.0)
+        self.assertEqual(home["phi"], 0.0)
+
+    def test_tilt_check_frames_stay_clear_of_the_stock(self):
+        sweep = self._tilt_check_frames()
+        self.assertTrue(sweep)
+        stock = self.config["stock"]
+        height = float(stock["H_stock_mm"])
+        clearance = float(stock["retract_clearance_mm"])
+        cylinder = trimesh.creation.cylinder(
+            radius=float(stock["R_stock_mm"]), height=height, sections=96
+        )
+        cylinder.apply_translation([0.0, 0.0, height / 2.0])
+        poses = [
+            tool_model.tool_pose(
+                frame["tip_xyz_wax"], frame["theta_s"], frame["phi"], self.config
+            )
+            for frame in sweep
+        ]
+        self.assertFalse(tool_model.body_penetrates(cylinder, poses, self.config).any())
+        for frame, pose in zip(sweep, poses):
+            samples = toolpath.gouges._heated_gouge_samples(pose, self.config)
+            inside = (
+                (np.hypot(samples[:, 0], samples[:, 1]) <= float(stock["R_stock_mm"]))
+                & (samples[:, 2] >= 0.0)
+                & (samples[:, 2] <= height)
+            )
+            self.assertFalse(bool(inside.any()), frame["phi"])
+            self.assertGreaterEqual(float(frame["z_s"]), height + clearance - 1e-9)
+
+    def test_tilt_check_can_be_disabled(self):
+        if self.golden_name != "short_stock":
+            self.skipTest("the disabled-path equivalence runs on the short-stock fixture")
+        config = short_stock_config(**{"toolpath.tilt_check": False})
+        disabled = toolpath_sim.generate_synthetic_carve_path(
+            self.sculpt, config, preset="demo"
+        )
+        self.assertEqual(
+            [frame for frame in disabled.frames if frame["stage"] == "tilt_check"], []
+        )
+        first = disabled.frames[0]
+        self.assertEqual(first["stage"], "roughing_link")
+        self.assertAlmostEqual(
+            float(first["r_s"]),
+            float(self.config["stock"]["R_stock_mm"])
+            + float(self.config["stock"]["retract_clearance_mm"])
+            + float(tool_model.radial_support_extent(0.0, self.config)),
+            places=9,
+        )
+        self.assertEqual(first["theta"], 0.0)
+        self.assertEqual(first["phi"], 0.0)
+        self.assertAlmostEqual(
+            float(first["z_s"]), float(self.config["stock"]["H_stock_mm"]), places=9
+        )
+        # Apart from the sweep prefix, the joint path is unchanged.
+        enabled = [
+            (frame["r"], frame["theta"], frame["h"], frame["phi"])
+            for frame in self.result.frames
+        ]
+        start = enabled.index(
+            (first["r"], first["theta"], first["h"], first["phi"])
+        )
+        self.assertEqual(
+            enabled[start:],
+            [(frame["r"], frame["theta"], frame["h"], frame["phi"]) for frame in disabled.frames],
+        )
+        self.assertEqual(
+            [frame["stage"] for frame in self.result.frames[start:]],
+            [frame["stage"] for frame in disabled.frames],
         )
 
     def test_standard_preset_produces_denser_path(self):
@@ -341,6 +470,9 @@ class TestProgressWeights(unittest.TestCase):
         isolate the single weight table from the phase implementations.
         """
         config = load_config()
+        # The tilt-check sweep is exercised by TestSyntheticToolpaths on a real
+        # path; this unit test isolates the weight table and the phase calls.
+        config["toolpath"]["tilt_check"] = False
         joints = [
             {"r": 30.0, "theta": 0.0, "h": 100.0, "phi": 0.0},
             {"r": 30.0, "theta": 0.1, "h": 100.0, "phi": 0.0},
@@ -523,6 +655,107 @@ class TestProgressWeights(unittest.TestCase):
         self.assertNotIn("resample", seen)
         self.assertNotIn("gouges", seen)
         self.assertNotIn("feed_class", seen)
+
+
+class TestSoftLimitDiagnostics(ReleasesClassFixtures, unittest.TestCase):
+    """A generation-time soft limit names its stage, joint range and pose."""
+
+    _class_fixtures = ("config", "mesh", "result", "joints", "stages")
+
+    #: Above the copy of the short stock the generator can reach (its floor is
+    #: ``h_min - pivot_to_tip``), so finishing joints fail while the rest runs.
+    H_LIMIT_LOW_MM = 120.0
+
+    @classmethod
+    def setUpClass(cls):
+        cls.config = short_stock_config(
+            **{"limits.h_limits_mm": [cls.H_LIMIT_LOW_MM, 231.0]}
+        )
+        cls.mesh = short_stock_target(
+            cls.config, {"nose": 1.0, "chin": 0.6, "brow": 0.4}
+        )
+        captured: list[tuple[list[dict], list[str]]] = []
+        original = toolpath.collision_log.soft_limit_joint_runs
+
+        def spy(joints, stages, config):
+            captured.append((joints, stages))
+            return original(joints, stages, config)
+
+        with unittest.mock.patch.object(
+            toolpath.collision_log, "soft_limit_joint_runs", side_effect=spy
+        ):
+            cls.result = toolpath_sim.generate_synthetic_carve_path(
+                cls.mesh, cls.config, preset="demo"
+            )
+        cls.joints, cls.stages = captured[0]
+
+    def _h_diagnostic(self):
+        matches = [
+            diagnostic
+            for diagnostic in self.result.diagnostics
+            if diagnostic.code == "SOFT_LIMIT_EXCEEDED" and diagnostic.axis == "h"
+        ]
+        self.assertEqual(len(matches), 1, "one top-level diagnostic per axis")
+        return matches[0]
+
+    def test_generation_returns_no_frames_and_one_diagnostic_per_axis(self):
+        self.assertEqual(self.result.frames, [])
+        soft = [d for d in self.result.diagnostics if d.code == "SOFT_LIMIT_EXCEEDED"]
+        self.assertEqual([d.axis for d in soft], ["h"])
+
+    def test_the_diagnostic_names_the_stage_and_the_worst_pose(self):
+        diagnostic = self._h_diagnostic()
+        context = diagnostic.as_dict()["context"]
+        self.assertIn(context["stage"], set(self.stages))
+        first, last = context["joint_range"]
+        self.assertLessEqual(first, last)
+        self.assertGreaterEqual(context["runs"], 1)
+        self.assertGreater(context["worst"]["overshoot"], 0.0)
+        self.assertLess(context["worst"]["joints"]["h_mm"], self.H_LIMIT_LOW_MM)
+        self.assertEqual(context["worst"]["bound"], self.H_LIMIT_LOW_MM)
+        self.assertIn(context["stage"], diagnostic.message)
+        self.assertIn("worst at", diagnostic.message)
+
+    def test_the_post_pass_agrees_with_validate_joints(self):
+        # `count` keeps the source validator's meaning: every violating joint,
+        # not every run.
+        expected = sum(
+            1
+            for joint in self.joints
+            if any(
+                diag.axis == "h"
+                for diag in kinematics.validate_joints(
+                    joint["r"], joint["theta"], joint["h"], joint["phi"], self.config
+                )
+            )
+        )
+        self.assertGreater(expected, 0)
+        self.assertEqual(self._h_diagnostic().count, expected)
+
+    def test_the_collision_log_carries_the_located_runs(self):
+        events = [
+            event
+            for event in self.result.collision_log["events"]
+            if event["code"] == "SOFT_LIMIT_EXCEEDED"
+        ]
+        self.assertTrue(events)
+        for event in events:
+            self.assertEqual(event["axis"], "h")
+            self.assertIsNone(event["frame_range"])
+            self.assertIn(event["stage"], set(self.stages))
+            self.assertIn(event["side"], ("low", "high"))
+            self.assertEqual(event["limits"], [self.H_LIMIT_LOW_MM, 231.0])
+            self.assertGreater(event["overshoot"], 0.0)
+            self.assertEqual(
+                set(event["joints"]), {"r_mm", "theta_deg", "h_mm", "phi_deg"}
+            )
+            self.assertEqual(set(event["wax"]), {"r_s_mm", "z_s_mm"})
+            first, last = event["joint_range"]
+            self.assertLessEqual(first, last)
+        self.assertTrue(
+            any(event["side"] == "low" for event in events),
+            "raising the h floor is a low-side violation",
+        )
 
 
 @heavy

@@ -16,12 +16,57 @@ from .errors import FrameCapExceededError
 from .progress import _PHASE_WEIGHTS, _local_reporter
 from .results import ToolpathResult
 from . import collision_log as collision_log_module
-from . import finishing, gouges, resample, roughing
+from . import finishing, gouges, resample, roughing, tilt_check
 
 
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
+
+
+def _annotate_soft_limit_runs(
+    collector: DiagnosticCollector, runs: list[dict[str, Any]]
+) -> None:
+    """Point each axis' top ``SOFT_LIMIT_EXCEEDED`` at its worst located run.
+
+    The collector keeps the first message and a count per ``code:axis``; this
+    rewrites that one message (and adds ``context``) once the joint post-pass
+    knows the stage, the joint range and the worst pose.  ``count`` is kept.
+    """
+
+    by_axis: dict[str, list[dict[str, Any]]] = {}
+    for event in runs:
+        by_axis.setdefault(event["axis"], []).append(event)
+    for axis, axis_runs in by_axis.items():
+        worst = max(axis_runs, key=lambda event: event["overshoot"])
+        joints = worst["joints"]
+        unit = "deg" if axis in ("theta", "phi") else "mm"
+        first, last = worst["joint_range"]
+        collector.annotate(
+            "SOFT_LIMIT_EXCEEDED",
+            axis,
+            (
+                f"{axis} axis {worst['value']:.3f} {unit} violates the "
+                f"{worst['side']} bound {worst['bound']:.3f} {unit} at "
+                f"{worst['stage']} joints {first}-{last}; worst at joint "
+                f"{worst['joint_index']}: r={joints['r_mm']:.3f} mm, "
+                f"theta={joints['theta_deg']:.3f} deg, h={joints['h_mm']:.3f} mm, "
+                f"phi={joints['phi_deg']:.3f} deg"
+            ),
+            {
+                "stage": worst["stage"],
+                "joint_range": [first, last],
+                "runs": len(axis_runs),
+                "worst": {
+                    "joint_index": worst["joint_index"],
+                    "value": worst["value"],
+                    "bound": worst["bound"],
+                    "overshoot": worst["overshoot"],
+                    "joints": joints,
+                    "wax": worst["wax"],
+                },
+            },
+        )
 
 
 def generate_synthetic_carve_path(
@@ -66,6 +111,17 @@ def generate_synthetic_carve_path(
     log = CollisionEventLog(_max_events_per_code(cfg))
     collector = DiagnosticCollector()
 
+    # The path opens with an open-air tilt sweep when `toolpath.tilt_check` is
+    # on (the default). It holds one pose above the stock and only steps phi,
+    # so the transition into roughing is a plain descent at phi = 0 and the
+    # sweep neither cuts nor moves theta for the serpentine state below.
+    if cfg["toolpath"].get("tilt_check", True):
+        tilt_joints, tilt_rapid, tilt_stage = tilt_check.build_tilt_check(
+            cfg, collector
+        ).as_lists()
+    else:
+        tilt_joints, tilt_rapid, tilt_stage = [], [], []
+
     rough_joints, rough_rapid, rough_stage, rough_last_theta = roughing.build_roughing(
         mesh, cfg, params, collector, on_progress=phase_sink("roughing")
     )
@@ -86,22 +142,30 @@ def generate_synthetic_carve_path(
         on_progress=phase_sink("finishing"),
     )
 
-    joints = rough_joints + finish_joints
-    rapid_flags = rough_rapid + finish_rapid
-    stages = rough_stage + finish_stage
+    joints = tilt_joints + rough_joints + finish_joints
+    rapid_flags = tilt_rapid + rough_rapid + finish_rapid
+    stages = tilt_stage + rough_stage + finish_stage
 
     if any(diag.severity == "error" for diag in collector.as_list()):
         # An out-of-bounds joint or stock already makes the path unproducible;
         # don't spend minutes resampling (and trip the frame cap) to say so.
-        # There is no trajectory, so there is nothing to log beyond the header.
+        # No trajectory exists, so the frame post-pass has nothing to check; the
+        # joint post-pass locates the violating runs instead, and the top
+        # diagnostic per axis is rewritten to name its stage, range and pose.
         # Progress simply stops here: every fraction emitted so far is in range
         # and monotonic, and no later phase is announced.
+        joint_runs = collision_log_module.soft_limit_joint_runs(joints, stages, cfg)
+        for event in joint_runs:
+            log.add_run(event["code"], event, weight=event["overshoot"])
+        _annotate_soft_limit_runs(collector, joint_runs)
+        collision_log = _collision_log_header(log, preset, 0)
         return ToolpathResult(
             frames=[],
             diagnostics=collector.as_list(),
             preset=preset,
             unreachable_percent=unreachable_percent,
-            collision_log=_collision_log_header(log, preset, 0),
+            collision_events=collision_log["events"],
+            collision_log=collision_log,
         )
 
     max_frames = int(cfg.get("api", {}).get("max_frames", 250_000))
@@ -163,7 +227,8 @@ def generate_synthetic_carve_path(
         log.add_run(event["code"], event, weight=event["depth_mm"])
 
     # Feed-direction diagnostics over every cutting segment (roughing theta
-    # passes and finishing cuts). Link moves and rapids are not cuts.
+    # passes and finishing cuts). Link moves, the tilt-check sweep and rapids
+    # are not cuts.
     broadside_length = 0.0
     cutting_length = 0.0
     first_offending: int | None = None

@@ -126,16 +126,60 @@ export function jobFailureMessage(result) {
   return jobErrorText(result.body) || `Toolpath generation failed (HTTP ${result.status}).`;
 }
 
-export function reportJobFailure(message) {
+/**
+ * Report a failed job from its error body.
+ *
+ * `body` is the whole error payload (or a plain string for the client-side
+ * failures that never reached the server). Every diagnostic is listed, then the
+ * exception and its traceback when the server sent them.
+ */
+export function reportJobFailure(body, message = null) {
+  const text =
+    message ||
+    (typeof body === 'string' ? body : null) ||
+    jobErrorText(body) ||
+    'Toolpath generation failed. Try again.';
   if (dom['sculpt-hint']) dom['sculpt-hint'].textContent = 'error';
   setStatusState('ERROR', 'collision');
-  setStatusText(message);
-  appendDiagnostic({
-    code: 'API_ERROR',
-    severity: 'error',
-    message,
-    count: 1,
-  });
+  setStatusText(text);
+  console.error('[carver] generation failed', body);
+
+  const detail =
+    body && typeof body === 'object' && !Array.isArray(body) ? body.detail : null;
+  const diagnostics =
+    detail && typeof detail === 'object' && Array.isArray(detail.diagnostics)
+      ? detail.diagnostics
+      : [];
+  for (const diagnostic of diagnostics) appendDiagnostic(diagnostic);
+
+  if (detail && typeof detail === 'object' && detail.exception) {
+    const type = String(detail.exception.type || 'Error');
+    const exceptionMessage = String(detail.exception.message ?? '');
+    appendDiagnostic({
+      code: 'API_ERROR',
+      severity: 'error',
+      message: exceptionMessage ? `${type}: ${exceptionMessage}` : type,
+      count: 1,
+    });
+    if (Array.isArray(detail.traceback) && detail.traceback.length) {
+      appendDiagnostic({
+        code: 'TRACEBACK',
+        severity: 'error',
+        message: '',
+        count: 1,
+        traceback: detail.traceback.map(String),
+      });
+    }
+  } else {
+    // Every failed job still records one API_ERROR (xp-studio-ui), even when
+    // it also lists the backend diagnostics that explain it.
+    appendDiagnostic({
+      code: 'API_ERROR',
+      severity: 'error',
+      message: text,
+      count: 1,
+    });
+  }
 }
 
 /** Chain the next tick with `setTimeout`; `visibilitychange` can resolve it early. */
@@ -193,11 +237,11 @@ export async function fetchJobResult(job) {
     const result = await jobRequest(url);
     if (result.ok) {
       if (result.body) return result.body;
-      reportJobFailure('The toolpath result arrived empty. Try again.');
+      reportJobFailure(result.body, 'The toolpath result arrived empty. Try again.');
       return null;
     }
     if (!result.transient || attempt > 0) {
-      reportJobFailure(jobFailureMessage(result));
+      reportJobFailure(result.body, jobFailureMessage(result));
       return null;
     }
   }
@@ -210,7 +254,10 @@ export async function pollJob(job) {
     const result = await jobRequest(url);
     if (!result.ok) {
       if (result.status === 404) {
-        reportJobFailure('The toolpath job expired. Press SCULPT & SIMULATE to try again.');
+        reportJobFailure(
+          result.body,
+          'The toolpath job expired. Press SCULPT & SIMULATE to try again.'
+        );
         return null;
       }
       if (result.transient) {
@@ -220,10 +267,10 @@ export async function pollJob(job) {
           await waitForNextPoll(job);
           continue;
         }
-        reportJobFailure('Lost contact with the toolpath job. Try again.');
+        reportJobFailure(result.body, 'Lost contact with the toolpath job. Try again.');
         return null;
       }
-      reportJobFailure(jobFailureMessage(result));
+      reportJobFailure(result.body, jobFailureMessage(result));
       return null;
     }
     job.transientFailures = 0;
@@ -231,7 +278,7 @@ export async function pollJob(job) {
     updateProgress(status);
     if (status.status === 'done') return fetchJobResult(job);
     if (status.status === 'error') {
-      reportJobFailure(jobFailureMessage(result));
+      reportJobFailure(result.body, jobFailureMessage(result));
       return null;
     }
     if (status.status === 'cancelled' || status.status === 'cancelling') {

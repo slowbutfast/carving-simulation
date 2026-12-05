@@ -17,7 +17,11 @@ export function decodeBase64(text, Type) {
 
 export function decodeColumns(trajectory) {
   const columns = trajectory.columns;
-  return {
+  // `stage`/`stage_names` are optional so an older payload still decodes.
+  state.stageNames = Array.isArray(trajectory.stage_names)
+    ? trajectory.stage_names.map(String)
+    : [];
+  const decoded = {
     t: decodeBase64(columns.t.b64, Float32Array),
     r: decodeBase64(columns.r.b64, Float32Array),
     theta: decodeBase64(columns.theta.b64, Float32Array),
@@ -31,6 +35,16 @@ export function decodeColumns(trajectory) {
     tip_xyz_wax: decodeBase64(columns.tip_xyz_wax.b64, Float32Array),
     tool_axis_wax: decodeBase64(columns.tool_axis_wax.b64, Float32Array),
   };
+  if (columns.stage) decoded.stage = decodeBase64(columns.stage.b64, Uint8Array);
+  return decoded;
+}
+
+/** The generator stage of a frame, or null when the payload predates it. */
+function stageName(index) {
+  const codes = state.frames && state.frames.stage;
+  if (!codes || !state.stageNames) return null;
+  const name = state.stageNames[codes[index]];
+  return name === undefined ? null : name;
 }
 
 export function frameAt(index) {
@@ -48,6 +62,7 @@ export function frameAt(index) {
     z_s: c.z_s[i],
     v_tip: c.v_tip[i],
     is_rapid: Boolean(c.is_rapid[i]),
+    stage: stageName(i),
     tip_xyz_wax: [c.tip_xyz_wax[i * 3], c.tip_xyz_wax[i * 3 + 1], c.tip_xyz_wax[i * 3 + 2]],
     tool_axis_wax: [
       c.tool_axis_wax[i * 3],

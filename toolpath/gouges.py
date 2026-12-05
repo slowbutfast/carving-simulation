@@ -22,6 +22,7 @@ GOUGE_FINISHING_STRIDE = 4
 GOUGE_LINK_STRIDE = 50
 GOUGE_STRIDE_BY_STAGE = {
     "finishing": GOUGE_FINISHING_STRIDE,
+    "tilt_check": GOUGE_LINK_STRIDE,
     "roughing_link": GOUGE_LINK_STRIDE,
     "finishing_link": GOUGE_LINK_STRIDE,
 }
@@ -95,7 +96,7 @@ def gouge_sample_poses(
         if stage == "finishing":
             if index % GOUGE_FINISHING_STRIDE:
                 continue
-        elif stage in ("roughing_link", "finishing_link"):
+        elif stage in ("tilt_check", "roughing_link", "finishing_link"):
             if index % GOUGE_LINK_STRIDE:
                 continue
         else:

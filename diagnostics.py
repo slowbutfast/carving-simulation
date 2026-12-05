@@ -22,6 +22,12 @@ class Diagnostic:
     frame: int | None = None
     count: int = 1
 
+    def __post_init__(self) -> None:
+        # Deliberately not a dataclass field: `dataclasses.asdict` drives the
+        # golden canonicalisation, which has to stay byte-identical on the
+        # success path. `as_dict` emits it only when set.
+        self.context: dict[str, Any] | None = None
+
     def as_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "code": self.code,
@@ -35,6 +41,8 @@ class Diagnostic:
             payload["value"] = float(self.value)
         if self.frame is not None:
             payload["frame"] = int(self.frame)
+        if self.context is not None:
+            payload["context"] = self.context
         return payload
 
 
@@ -94,6 +102,26 @@ class DiagnosticCollector:
 
     def has(self, code: str) -> bool:
         return any(item.code == code for item in self._items.values())
+
+    def annotate(
+        self,
+        code: str,
+        axis: str | None,
+        message: str,
+        context: dict[str, Any] | None = None,
+    ) -> Diagnostic | None:
+        """Rewrite one ``code:axis`` entry's message and location context.
+
+        ``count`` is deliberately untouched: it still counts every validation
+        that was deduplicated into the entry.
+        """
+
+        diagnostic = self._items.get(f"{code}:{axis or ''}")
+        if diagnostic is None:
+            return None
+        diagnostic.message = message
+        diagnostic.context = context
+        return diagnostic
 
     def has_error(self) -> bool:
         return any(item.severity == "error" for item in self._items.values())

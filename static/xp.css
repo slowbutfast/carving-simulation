@@ -1241,6 +1241,28 @@ select {
   font-size: 10px;
 }
 
+/* The optional location line: stage, joint range and worst pose. */
+.diag-context {
+  margin-top: 2px;
+  font-family: var(--font-code);
+  font-size: 10px;
+  line-height: 1.25;
+  color: var(--on-surface-muted);
+  overflow-wrap: anywhere;
+}
+
+/* The traceback tail: capped so it cannot push the other rows away. */
+.diag-trace {
+  margin: 2px 0 0;
+  font-family: var(--font-code);
+  font-size: 9px;
+  line-height: 1.2;
+  color: var(--on-surface-muted);
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow: auto;
+}
+
 .unassigned-note {
   width: 100%;
   margin-top: var(--space-sm);

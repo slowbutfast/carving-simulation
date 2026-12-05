@@ -120,7 +120,7 @@ class TestHead2Target(ReleasesClassFixtures, unittest.TestCase):
 
     # -- early returns -----------------------------------------------------
 
-    def test_early_return_paths_report_no_collision_events(self):
+    def test_early_return_paths_report_only_located_soft_limit_runs(self):
         config = copy.deepcopy(self.config)
         config["stock"]["H_stock_mm"] = 300.0
         block = trimesh.creation.box(extents=(30.0, 30.0, 40.0))
@@ -129,8 +129,18 @@ class TestHead2Target(ReleasesClassFixtures, unittest.TestCase):
             block, config, preset="demo"
         )
         self.assertEqual(result.frames, [])
-        self.assertEqual(result.collision_events, [])
         self.assertTrue(any(d.severity == "error" for d in result.diagnostics))
+        # No trajectory exists, so the only events an early return can carry are
+        # the located SOFT_LIMIT_EXCEEDED joint runs (verbose-generation-errors).
+        self.assertTrue(result.collision_events)
+        self.assertEqual(
+            {event["code"] for event in result.collision_events},
+            {"SOFT_LIMIT_EXCEEDED"},
+        )
+        for event in result.collision_events:
+            self.assertIsNone(event["frame_range"])
+            self.assertIn("joint_range", event)
+            self.assertIn("stage", event)
 
 @heavy
 class TestHead2ToolpathBaseline(ReleasesClassFixtures, unittest.TestCase):
@@ -173,6 +183,18 @@ class TestHead2ToolpathBaseline(ReleasesClassFixtures, unittest.TestCase):
         self.assertGreater(codes["GOUGE"].value, allowance)
         self.assertLess(codes["GOUGE"].value, 25.0)
 
+    def test_the_sweep_is_emitted_but_logs_no_collision(self):
+        self.assertIn("tilt_check", {frame["stage"] for frame in self.result.frames})
+        self.assertEqual(
+            [
+                event
+                for event in self.result.collision_events
+                if event.get("stage") == "tilt_check"
+            ],
+            [],
+            "the open-air sweep must not collide",
+        )
+
     def test_collision_events_carry_frame_ranges_and_contact_geometry(self):
         events = self.result.collision_events
         self.assertTrue(events, "the demo baseline must log its warnings")
@@ -204,7 +226,8 @@ class TestHead2ToolpathBaseline(ReleasesClassFixtures, unittest.TestCase):
             self.assertGreater(event["excess_mm"], 0.0)
             self.assertGreater(event["depth_mm"], event["excess_mm"])
             self.assertIn(
-                event["stage"], ("finishing", "finishing_link", "roughing_link")
+                event["stage"],
+                ("tilt_check", "finishing", "finishing_link", "roughing_link"),
             )
             # The reported surface point really is on the target surface and the
             # deepest sample really is buried below it.
