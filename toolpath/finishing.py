@@ -9,6 +9,7 @@ import numpy as np
 import trimesh
 
 import kinematics
+import stock_geometry
 import tool_model
 from kinematics import DiagnosticCollector
 
@@ -60,7 +61,7 @@ def build_finishing(
     report = _local_reporter(on_progress, "Finishing")
     report(0.0)
     stock = config["stock"]
-    radius_stock = float(stock["R_stock_mm"])
+    radius_stock = stock_geometry.stock_circumradius(stock)
     z_plinth = _reachable_floor(config)
     height_stock = float(stock["H_stock_mm"])
     clearance = float(params["rapid_clearance_mm"])

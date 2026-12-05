@@ -20,7 +20,7 @@ import tool_model  # noqa: E402
 import toolpath_sim  # noqa: E402
 from tests._tiers import ReleasesClassFixtures  # noqa: E402
 
-from tests._fixtures import _FakeNeedle, load_config  # noqa: E402
+from tests._fixtures import _FakeNeedle, legacy_cylinder_config  # noqa: E402
 
 
 def _tool_body_points(mesh, config, tip, axis):
@@ -42,7 +42,7 @@ class TestFinishingHelpers(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.config = load_config()
+        cls.config = legacy_cylinder_config()
         stock = cls.config["stock"]
         cls.R = float(stock["R_stock_mm"])
         cls.H = float(stock["H_stock_mm"])
@@ -307,7 +307,7 @@ class TestPatch10ToolpathRegressions(ReleasesClassFixtures, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.config = load_config()
+        cls.config = legacy_cylinder_config()
         cls.needle = _FakeNeedle.build()
 
     @classmethod

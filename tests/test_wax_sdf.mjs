@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import {
   WaxSDFCore,
   DEFAULT_TOOL,
+  boxSDF,
   carveRange,
   cylinderSDF,
   heatedSDF,
@@ -83,6 +84,137 @@ test('exact Euclidean cylinder SDF is initialized with exterior padding', () => 
   // analytic helper agrees with the stored field away from the tool
   const analytic = cylinderSDF(0, 0, 20, 20, 40);
   assert.ok(Math.abs(analytic + 20) < eps);
+});
+
+// ---------------------------------------------------------------------------
+// Box stock (stock-shape-box)
+// ---------------------------------------------------------------------------
+
+const BOX_STOCK = { X_stock_mm: 100, Y_stock_mm: 120, H_stock_mm: 56 };
+
+function boxCore(gridN = 48, chunkSize = 8) {
+  return new WaxSDFCore({
+    shape: 'box',
+    X_stock: BOX_STOCK.X_stock_mm,
+    Y_stock: BOX_STOCK.Y_stock_mm,
+    H_stock: BOX_STOCK.H_stock_mm,
+    gridN,
+    chunkSize,
+  });
+}
+
+function meshBounds(positions) {
+  const low = [Infinity, Infinity, Infinity];
+  const high = [-Infinity, -Infinity, -Infinity];
+  for (let index = 0; index < positions.length; index += 3) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      const value = positions[index + axis];
+      if (value < low[axis]) low[axis] = value;
+      if (value > high[axis]) high[axis] = value;
+    }
+  }
+  return { low, high };
+}
+
+test('box stock SDF is exact at faces, edges and corners', () => {
+  const { X_stock_mm: X, Y_stock_mm: Y, H_stock_mm: H } = BOX_STOCK;
+  const sdf = (x, y, z) => boxSDF(x, y, z, X, Y, H);
+  assert.equal(sdf(0, 0, H / 2), -H / 2);
+  assert.ok(Math.abs(sdf(X / 2, 0, H / 2)) < 1e-12, '+X face');
+  assert.ok(Math.abs(sdf(-X / 2, 0, H / 2)) < 1e-12, '-X face');
+  assert.ok(Math.abs(sdf(0, Y / 2, H / 2)) < 1e-12, '+Y face');
+  assert.ok(Math.abs(sdf(0, -Y / 2, H / 2)) < 1e-12, '-Y face');
+  assert.ok(Math.abs(sdf(0, 0, 0)) < 1e-12, 'bottom face');
+  assert.ok(Math.abs(sdf(0, 0, H)) < 1e-12, 'top face');
+  assert.ok(Math.abs(sdf(X / 2, Y / 2, H / 2)) < 1e-12, 'vertical edge');
+  assert.ok(Math.abs(sdf(X / 2, Y / 2, 0)) < 1e-12, 'corner');
+  const diagonal = 3 / Math.sqrt(3);
+  assert.ok(
+    Math.abs(sdf(X / 2 + diagonal, Y / 2 + diagonal, -diagonal) - 3) < 1e-9,
+    '3 mm outside a corner along the diagonal'
+  );
+  assert.ok(sdf(0, 0, 0.5) < 0, 'negative strictly inside');
+  assert.ok(sdf(0, 0, H + 1) > 0);
+});
+
+test('a box stock initialises exactly with the max(X, Y, H) grid span', () => {
+  const core = boxCore();
+  assert.equal(core.shape, 'box');
+  // The widened axis (Y = 120) sets the span, with 2 voxels of padding each side.
+  assert.ok(Math.abs(core.voxelSize - 120 / (48 - 4)) < 1e-12);
+  // Grid samples carry the exact analytic field.
+  const v = core.voxelSize;
+  let index = 0;
+  let worst = 0;
+  for (let k = 0; k < core.N; k++) {
+    const z = core.origin.z + k * v;
+    for (let j = 0; j < core.N; j++) {
+      const y = core.origin.y + j * v;
+      for (let i = 0; i < core.N; i++) {
+        const x = core.origin.x + i * v;
+        const expected = boxSDF(x, y, z, 100, 120, 56);
+        worst = Math.max(worst, Math.abs(core.data[index] - (expected + 1e-3)));
+        index += 1;
+      }
+    }
+  }
+  assert.ok(worst < 1e-4, `grid sample error ${worst}`);
+  // query() is the analytic stock SDF before any subtraction, at the probes the
+  // scenario names (face centres, edges, corners).
+  for (const [x, y, z] of [
+    [0, 0, 28],
+    [50, 0, 28],
+    [0, -60, 28],
+    [50, 60, 28],
+    [50, 60, 0],
+    [-50, -60, 56],
+  ]) {
+    const diff = Math.abs(core.query(x, y, z) - boxSDF(x, y, z, 100, 120, 56));
+    assert.ok(diff < 1e-3, `query(${x}, ${y}, ${z}) off by ${diff}`);
+  }
+  // The initial mesh is the block, within one voxel.
+  const mesh = core.meshAll();
+  assert.ok(mesh.indices.length > 0);
+  const { low, high } = meshBounds(mesh.positions);
+  assert.ok(Math.abs(low[0] + 50) <= v + 1e-6, `min x ${low[0]}`);
+  assert.ok(Math.abs(high[0] - 50) <= v + 1e-6, `max x ${high[0]}`);
+  assert.ok(Math.abs(low[1] + 60) <= v + 1e-6, `min y ${low[1]}`);
+  assert.ok(Math.abs(high[1] - 60) <= v + 1e-6, `max y ${high[1]}`);
+  assert.ok(Math.abs(low[2]) <= v + 1e-6, `min z ${low[2]}`);
+  assert.ok(Math.abs(high[2] - 56) <= v + 1e-6, `max z ${high[2]}`);
+});
+
+test('Python and JS box SDFs agree on the shared parity fixture', () => {
+  const fixture = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'tests/fixtures/stock_sdf_parity.json'), 'utf8')
+  );
+  assert.equal(fixture.shape, 'box');
+  assert.equal(fixture.sign_convention, 'negative inside');
+  const stock = fixture.stock;
+  let maxDiff = 0;
+  for (let index = 0; index < fixture.points.length; index += 1) {
+    const [x, y, z] = fixture.points[index];
+    const distance = boxSDF(
+      x,
+      y,
+      z,
+      stock.X_stock_mm,
+      stock.Y_stock_mm,
+      stock.H_stock_mm
+    );
+    maxDiff = Math.max(maxDiff, Math.abs(distance - fixture.distances[index]));
+  }
+  assert.ok(
+    maxDiff <= fixture.tolerance_mm,
+    `max |Python - JS| = ${maxDiff} mm exceeds ${fixture.tolerance_mm} mm`
+  );
+});
+
+test('a cylinder stock keeps the cylinder SDF and the max(2R, H) span', () => {
+  const core = new WaxSDFCore({ R_stock: 20, H_stock: 40, gridN: 48, chunkSize: 16 });
+  assert.equal(core.shape, 'cylinder');
+  assert.ok(Math.abs(core.voxelSize - 40 / 44) < 1e-12);
+  assert.ok(Math.abs(core.query(25, 0, 20) - 5) < 1e-9);
 });
 
 test('default tool is the CAD blade prism, not the retired cone', () => {

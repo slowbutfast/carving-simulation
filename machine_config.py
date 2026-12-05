@@ -141,9 +141,44 @@ def merge_geometry(
     return merged
 
 
+def _validate_stock(config: Mapping[str, Any]) -> None:
+    """Reject an unknown stock shape or a missing/non-positive dimension.
+
+    Stock is a cylinder (``R_stock_mm``) or a box (``X_stock_mm`` x
+    ``Y_stock_mm``); ``H_stock_mm`` is shared and always required. This module
+    may name the dimension keys: it is one of the three allowed by the
+    single-branching-point rule in ``stock_geometry``.
+    """
+
+    stock = config.get("stock")
+    if not isinstance(stock, Mapping):
+        raise ConfigError("config.stock is missing")
+    shape = stock.get("shape", "cylinder")
+    if shape not in ("cylinder", "box"):
+        raise ConfigError(
+            "config.stock.shape must be 'cylinder' or 'box'; "
+            f"got {shape!r}"
+        )
+    required = ("X_stock_mm", "Y_stock_mm") if shape == "box" else ("R_stock_mm",)
+    for key in (*required, "H_stock_mm"):
+        if key not in stock:
+            raise ConfigError(
+                f"config.stock.{key} is missing for stock shape {shape!r}"
+            )
+        try:
+            value = float(stock[key])
+        except (TypeError, ValueError):
+            raise ConfigError(
+                f"config.stock.{key} must be a positive number"
+            ) from None
+        if not math.isfinite(value) or value <= 0.0:
+            raise ConfigError(f"config.stock.{key} must be positive")
+
+
 def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     """Validate a merged configuration and return it unchanged."""
 
+    _validate_stock(config)
     tool = config.get("tool")
     if not isinstance(tool, Mapping):
         raise ConfigError("config.tool is missing")

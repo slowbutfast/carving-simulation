@@ -222,7 +222,10 @@ self.onmessage = (event) => {
     const stock = data.config.stock || {};
     workerTool = toolFromConfig(data.config.tool);
     core = new WaxSDFCore({
+      shape: stock.shape === 'box' ? 'box' : 'cylinder',
       R_stock: stock.R_stock_mm ?? 40,
+      X_stock: stock.X_stock_mm ?? 100,
+      Y_stock: stock.Y_stock_mm ?? 120,
       H_stock: stock.H_stock_mm ?? 120,
       gridN: data.gridN ?? 128,
       chunkSize: data.chunkSize ?? 16,

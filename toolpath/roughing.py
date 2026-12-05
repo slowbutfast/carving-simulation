@@ -7,9 +7,11 @@ from typing import Any, Callable, Mapping
 import numpy as np
 import trimesh
 
+import stock_geometry
 import tool_model
 from kinematics import DiagnosticCollector
 
+from . import links
 from .joints import TAU, _azimuth_passes, _reachable_floor, _theta_grid
 from .path_builder import PathBuilder
 from .progress import _local_reporter
@@ -36,6 +38,40 @@ def _level_shadow(
     return np.max(wedge_profile[:, probe_index:], axis=1) + allowance + 0.3
 
 
+def _azimuth_has_wax(
+    azimuth: float,
+    sign: float,
+    radius: float,
+    stock: Mapping[str, Any],
+    reach: float,
+    stepover: float,
+    config: Mapping[str, Any],
+) -> bool:
+    """True when a ring at ``radius`` can cut wax at ``azimuth``.
+
+    A box's flat faces sit closer to the axis than its corners, so a ring that
+    clears the shadow at a corner would cut air at a face; the pass is limited to
+    ``stock_radius_at(azimuth) + reach + stepover``. For a cylinder
+    ``stock_radius_at`` is ``R_stock`` and the topmost ring is exactly
+    ``R_stock + reach``, so the test never rejects a pass and the cylinder output
+    is unchanged.
+
+    A pass on the negative-r branch is also dropped when its joint radius would
+    leave ``r_limits_mm``: the machine cannot reach it, and it is reported as
+    unreachable area instead of as a travel violation.
+    """
+
+    wall = stock_geometry.stock_radius_at(azimuth, stock)
+    if radius > wall + reach + stepover + 1e-6:
+        return False
+    if sign < 0.0:
+        r_min = float(config["limits"]["r_limits_mm"][0])
+        joint_r = sign * radius + float(config["arm_radial_offset_mm"])
+        if joint_r < r_min - 1e-9:
+            return False
+    return True
+
+
 def _emit_ring_runs(
     builder: PathBuilder,
     *,
@@ -54,9 +90,15 @@ def _emit_ring_runs(
     ``active`` holds the indices into ``ordered`` whose shadow the radius clears;
     consecutive indices on the same branch form one run.  Link moves use
     ``f"{stage}_link"``, so a future tilted pass keeps its own stage names.
+
+    When the joint cannot hold the clearance radius on either side (a wide box's
+    negative branch), the link becomes a vertical retract: lift at the current
+    ``(r, theta)``, traverse at ``H_stock + retract_clearance_mm`` and descend
+    onto the run. A cylinder always clears, so its links are unchanged.
     """
 
     link_stage = f"{stage}_link"
+    safe_zs = height_stock + clearance
     runs: list[list[int]] = []
     for index in active:
         same_branch = (
@@ -81,18 +123,17 @@ def _emit_ring_runs(
             # before descending on the new branch.
             from_theta = builder.last_theta
             from_sign = builder.last_sign
-            builder.move(
-                from_sign * clearance_radius,
-                from_theta,
-                level,
-                phi,
-                stage=link_stage,
-                rapid=False,
-            )
-            if new_sign != from_sign:
-                safe_zs = height_stock + clearance
+            if not (
+                links._radial_clearance_ok(builder.config, from_sign)
+                and links._radial_clearance_ok(builder.config, new_sign)
+            ):
+                current_radius = (
+                    builder._wax_rs(builder.joints[-1])
+                    if builder.joints
+                    else new_sign * radius
+                )
                 builder.move(
-                    from_sign * clearance_radius,
+                    current_radius,
                     from_theta,
                     safe_zs,
                     phi,
@@ -100,7 +141,7 @@ def _emit_ring_runs(
                     rapid=True,
                 )
                 builder.move(
-                    from_sign * clearance_radius,
+                    new_sign * radius,
                     start_theta,
                     safe_zs,
                     phi,
@@ -108,15 +149,7 @@ def _emit_ring_runs(
                     rapid=True,
                 )
                 builder.move(
-                    new_sign * clearance_radius,
-                    start_theta,
-                    safe_zs,
-                    phi,
-                    stage=link_stage,
-                    rapid=True,
-                )
-                builder.move(
-                    new_sign * clearance_radius,
+                    new_sign * radius,
                     start_theta,
                     level,
                     phi,
@@ -125,21 +158,63 @@ def _emit_ring_runs(
                 )
             else:
                 builder.move(
-                    new_sign * clearance_radius,
+                    from_sign * clearance_radius,
+                    from_theta,
+                    level,
+                    phi,
+                    stage=link_stage,
+                    rapid=False,
+                )
+                if new_sign != from_sign:
+                    builder.move(
+                        from_sign * clearance_radius,
+                        from_theta,
+                        safe_zs,
+                        phi,
+                        stage=link_stage,
+                        rapid=True,
+                    )
+                    builder.move(
+                        from_sign * clearance_radius,
+                        start_theta,
+                        safe_zs,
+                        phi,
+                        stage=link_stage,
+                        rapid=True,
+                    )
+                    builder.move(
+                        new_sign * clearance_radius,
+                        start_theta,
+                        safe_zs,
+                        phi,
+                        stage=link_stage,
+                        rapid=True,
+                    )
+                    builder.move(
+                        new_sign * clearance_radius,
+                        start_theta,
+                        level,
+                        phi,
+                        stage=link_stage,
+                        rapid=False,
+                    )
+                else:
+                    builder.move(
+                        new_sign * clearance_radius,
+                        start_theta,
+                        level,
+                        phi,
+                        stage=link_stage,
+                        rapid=True,
+                    )
+                builder.move(
+                    new_sign * radius,
                     start_theta,
                     level,
                     phi,
                     stage=link_stage,
-                    rapid=True,
+                    rapid=False,
                 )
-            builder.move(
-                new_sign * radius,
-                start_theta,
-                level,
-                phi,
-                stage=link_stage,
-                rapid=False,
-            )
         for index in run:
             _azimuth, theta_value, sign = ordered[index]
             builder.move(
@@ -174,7 +249,7 @@ def build_roughing(
     report(0.0)
     diagnostics = collector if collector is not None else DiagnosticCollector()
     stock = config["stock"]
-    radius_stock = float(stock["R_stock_mm"])
+    radius_stock = stock_geometry.stock_circumradius(stock)
     height_stock = float(stock["H_stock_mm"])
     z_plinth = _reachable_floor(config)
     allowance = float(stock["finish_allowance_mm"])
@@ -184,6 +259,7 @@ def build_roughing(
     stepdown = max(1.0, float(params["rough_stepdown_mm"]))
     stepover = max(float(params["rough_stepover_mm"]), 0.25)
     passes = _azimuth_passes(float(params["theta_step_deg"]), config)
+    safe_zs = height_stock + clearance
 
     z_probes = np.arange(z_plinth, height_stock + 1e-6, 1.0)
     if z_probes.size == 0 or z_probes[-1] < height_stock - 1e-6:
@@ -224,18 +300,32 @@ def build_roughing(
         clearance_radius, 0.0, height_stock, phi, stage="roughing_link", rapid=True
     )
 
+    lifted = False
     for level_index, level in enumerate(levels):
         level = float(level)
         report(level_index / len(levels))
         if level_index > 0:
-            builder.move(
-                builder.last_sign * clearance_radius,
-                builder.last_theta,
-                level,
-                phi,
-                stage="roughing_link",
-                rapid=True,
-            )
+            if lifted:
+                # The previous level ended with a vertical lift at its last cut;
+                # descend there instead of out to an unreachable clearance radius.
+                builder.move(
+                    builder._wax_rs(builder.joints[-1]),
+                    builder.last_theta,
+                    level,
+                    phi,
+                    stage="roughing_link",
+                    rapid=False,
+                )
+                lifted = False
+            else:
+                builder.move(
+                    builder.last_sign * clearance_radius,
+                    builder.last_theta,
+                    level,
+                    phi,
+                    stage="roughing_link",
+                    rapid=True,
+                )
         probe_index = int(np.searchsorted(z_probes, level, side="right")) - 1
         probe_index = max(0, min(probe_index, len(z_probes) - 1))
         level_shadow_by_center = _level_shadow(wedge_profile, probe_index, allowance)
@@ -263,6 +353,15 @@ def build_roughing(
                 index
                 for index, shadow in enumerate(ring_shadows)
                 if radius >= shadow + reach - 1e-6
+                and _azimuth_has_wax(
+                    ordered[index][0],
+                    ordered[index][2],
+                    radius,
+                    stock,
+                    reach,
+                    stepover,
+                    config,
+                )
             ]
             if not active:
                 continue
@@ -280,14 +379,27 @@ def build_roughing(
             )
 
         # Link out at the current azimuth (and branch) before the next level.
-        builder.move(
-            builder.last_sign * clearance_radius,
-            builder.last_theta,
-            level,
-            phi,
-            stage="roughing_link",
-            rapid=False,
-        )
+        if links._radial_clearance_ok(config, builder.last_sign):
+            builder.move(
+                builder.last_sign * clearance_radius,
+                builder.last_theta,
+                level,
+                phi,
+                stage="roughing_link",
+                rapid=False,
+            )
+        else:
+            # Vertical retract: the clearance radius is outside the negative-r
+            # travel, so lift at the last cut and stay at the safe plane.
+            builder.move(
+                builder._wax_rs(builder.joints[-1]),
+                builder.last_theta,
+                safe_zs,
+                phi,
+                stage="roughing_link",
+                rapid=True,
+            )
+            lifted = True
 
     report(1.0)
     joints, rapid, stages = builder.as_lists()

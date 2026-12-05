@@ -30,19 +30,76 @@ SHORT_STOCK_TOP_CLEARANCE_MM = 1.0
 #: The analytic base head's natural seating height (used while sculpting only).
 _NATURAL_STOCK_H_MM = 120.0
 
+#: The cylinder stock and target the committed goldens were captured with.
+LEGACY_TARGET_MESH = "presets/head_2.stl"
+LEGACY_CYLINDER_R_MM = 40.0
+LEGACY_CYLINDER_H_MM = 120.0
 
-def short_stock_config(**overrides: Any) -> dict[str, Any]:
-    """The analytic head in a 40 mm stock, with optional dotted overrides."""
 
-    config = kinematics.load_config()
-    config["target_mesh"] = None
-    config["stock"]["H_stock_mm"] = SHORT_STOCK_H_MM
+def _apply_overrides(config: dict[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
+    """Apply ``{"toolpath.tilt_check": False}`` style overrides in place."""
+
     for dotted, value in overrides.items():
         node = config
         parts = dotted.split(".")
         for part in parts[:-1]:
             node = node[part]
         node[parts[-1]] = value
+    return config
+
+
+def legacy_cylinder_config(**overrides: Any) -> dict[str, Any]:
+    """The committed cylinder ``head_2`` configuration, pinned explicitly.
+
+    ``machine_config.json`` is configuration, not a constant: later changes flip
+    the default target and stock shape. A test whose assertions are about *this*
+    cylinder and *this* mesh pins both here instead of following the defaults,
+    so the committed goldens stay a valid regression baseline.
+    """
+
+    config = kinematics.load_config()
+    target = dict(config.get("target_mesh") or {})
+    target["path"] = LEGACY_TARGET_MESH
+    config["target_mesh"] = target
+    config["stock"] = {
+        **config["stock"],
+        "shape": "cylinder",
+        "R_stock_mm": LEGACY_CYLINDER_R_MM,
+        "H_stock_mm": LEGACY_CYLINDER_H_MM,
+    }
+    return kinematics.load_config(_apply_overrides(config, overrides))
+
+
+def short_stock_config(**overrides: Any) -> dict[str, Any]:
+    """The analytic head in a 40 mm stock, with optional dotted overrides."""
+
+    config = legacy_cylinder_config()
+    config["target_mesh"] = None
+    config["stock"]["H_stock_mm"] = SHORT_STOCK_H_MM
+    return kinematics.load_config(_apply_overrides(config, overrides))
+
+
+def box_stock(**overrides: Any) -> dict[str, Any]:
+    """A box stock (the physical block dimensions are unverified, see research)."""
+
+    stock: dict[str, Any] = {
+        "shape": "box",
+        "X_stock_mm": 100.0,
+        "Y_stock_mm": 120.0,
+        "H_stock_mm": 56.0,
+        "z_plinth_mm": 10.0,
+        "finish_allowance_mm": 1.5,
+        "retract_clearance_mm": 6.0,
+    }
+    stock.update(overrides)
+    return stock
+
+
+def box_config(**overrides: Any) -> dict[str, Any]:
+    """The pinned legacy config with a box stock (``box_stock`` overrides)."""
+
+    config = legacy_cylinder_config()
+    config["stock"] = box_stock(**overrides)
     return kinematics.load_config(config)
 
 

@@ -45,6 +45,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import face_sculpt
 import kinematics
+import stock_geometry
 import toolpath_sim
 from server_support import ROOT, SERVICE_NAME, VERSION
 from server_support.collision_report import _collision_report, _write_collision_log
@@ -220,6 +221,19 @@ def _preflight(request: SimulationRequest) -> dict[str, Any]:
     tool_overrides = _overrides(request.tool_cfg)
     if stock_overrides:
         _deep_merge(config, {"stock": stock_overrides})
+        conflict = stock_geometry.stock_shape_conflict(config["stock"], stock_overrides)
+        if conflict is not None:
+            key, message = conflict
+            raise _validation_error(
+                [
+                    {
+                        "code": "STOCK_CFG_INVALID",
+                        "severity": "error",
+                        "message": message,
+                        "axis": key,
+                    }
+                ]
+            )
     if tool_overrides:
         _deep_merge(config, {"tool": tool_overrides})
         blade_length = float(config["tool"]["blade_length_mm"])

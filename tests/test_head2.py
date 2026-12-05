@@ -21,7 +21,7 @@ from tests import _golden  # noqa: E402
 from tests._tiers import ReleasesClassFixtures  # noqa: E402
 from tests._tiers import heavy  # noqa: E402
 
-from tests._fixtures import GOLDEN_DIR, load_config  # noqa: E402
+from tests._fixtures import GOLDEN_DIR, legacy_cylinder_config, load_config  # noqa: E402
 
 
 class TestHead2Target(ReleasesClassFixtures, unittest.TestCase):
@@ -39,7 +39,7 @@ class TestHead2Target(ReleasesClassFixtures, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.config = load_config()
+        cls.config = legacy_cylinder_config()
         cls.mesh = face_sculpt.load_base_head(cls.config)
         cls.landmarks = face_sculpt.load_landmarks(cls.config)
 
@@ -150,7 +150,7 @@ class TestHead2ToolpathBaseline(ReleasesClassFixtures, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.config = load_config()
+        cls.config = legacy_cylinder_config()
         cls.mesh = face_sculpt.load_base_head(cls.config)
         cls.landmarks = face_sculpt.load_landmarks(cls.config)
         cls.result = toolpath_sim.generate_synthetic_carve_path(

@@ -52,6 +52,7 @@ import face_sculpt  # noqa: E402
 import kinematics  # noqa: E402
 import toolpath_sim  # noqa: E402
 from tests import _golden, _probe_shim  # noqa: E402
+from tests._fixtures import legacy_cylinder_config  # noqa: E402
 
 SLIDERS = {"nose": 1.0, "chin": 0.6, "brow": 0.4}
 PRESET = "demo"
@@ -243,7 +244,9 @@ def build_target(name: str) -> tuple[Any, dict[str, Any], str]:
     """``(mesh, config, description)`` for one probe target."""
 
     if name == "base_head":
-        config = kinematics.load_config()
+        # Pinned (`legacy_cylinder_config`): the goldens must not follow a later
+        # change to the default stock shape or target mesh.
+        config = legacy_cylinder_config()
         config["target_mesh"] = None
         config = kinematics.load_config(config)
         base = face_sculpt.load_base_head(config)
@@ -251,7 +254,7 @@ def build_target(name: str) -> tuple[Any, dict[str, Any], str]:
         assert mesh is not None
         return mesh, config, "presets/base_head.stl (sculpted)"
     if name == "head_2":
-        config = kinematics.load_config()
+        config = legacy_cylinder_config()
         return face_sculpt.load_base_head(config), config, "presets/head_2.stl"
     if name == "short_stock":
         from tests._fixtures import short_stock_config, short_stock_target

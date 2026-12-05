@@ -12,6 +12,8 @@ export class VolumetricWaxGrid {
     this.config = config;
     this.onCollision = onCollision || (() => {});
     this.onStatus = onStatus || (() => {});
+    this.chunkSize = chunkSize;
+    this.gridN = gridN;
     this.group = new THREE.Group();
     this.group.name = 'volumetric-wax';
     rigRoot.add(this.group);
@@ -28,6 +30,7 @@ export class VolumetricWaxGrid {
     this.voxelSize = null;
     this.currentIndex = 0;
     this.frameCount = 0;
+    this.restockPending = false;
 
     this.worker = new Worker(new URL('./wax_worker.js', import.meta.url), {
       type: 'module',
@@ -53,8 +56,12 @@ export class VolumetricWaxGrid {
       this.ready = true;
       this.voxelSize = message.voxelSize;
       this.gridN = message.gridN;
+      // A re-init replaces the stock, so the previous stock's chunks go first.
+      this._clearChunkMeshes();
       this._applyMeshes(message.meshes);
-      this.onStatus(message);
+      // A re-stock is not the start-up announcement: the loaded run's hint stands.
+      if (!this.restockPending) this.onStatus(message);
+      this.restockPending = false;
       return;
     }
     if (message.type === 'meshes') {
@@ -106,6 +113,45 @@ export class VolumetricWaxGrid {
       geometry.attributes.normal.needsUpdate = true;
       geometry.index.needsUpdate = true;
     }
+  }
+
+  /** Drop every chunk mesh (a new stock replaces them all). */
+  _clearChunkMeshes() {
+    for (const { object, geometry } of this.chunkMeshes.values()) {
+      this.group.remove(object);
+      geometry.dispose();
+    }
+    this.chunkMeshes.clear();
+  }
+
+  /**
+   * Re-seed the wax when the payload's stock differs from the rendered one.
+   *
+   * The grid is built once from the page's initial config, so a generation on a
+   * box (or a resized) stock would otherwise keep carving the initial cylinder.
+   * A worker `init` rebuilds the SDF grid and re-meshes the stock.
+   */
+  setStock(stock) {
+    const next = stock || {};
+    const shape = next.shape === 'box' ? 'box' : 'cylinder';
+    const keys =
+      shape === 'box'
+        ? ['X_stock_mm', 'Y_stock_mm', 'H_stock_mm']
+        : ['R_stock_mm', 'H_stock_mm'];
+    const current = this.config?.stock || {};
+    const sameStock =
+      (current.shape === 'box' ? 'box' : 'cylinder') === shape &&
+      keys.every((key) => Number(next[key]) === Number(current[key]));
+    if (sameStock) return false;
+    this.config = { ...(this.config || {}), stock: next };
+    this.restockPending = true;
+    this.worker.postMessage({
+      type: 'init',
+      config: { stock: next, tool: this.config.tool },
+      gridN: this.gridN ?? 128,
+      chunkSize: this.chunkSize,
+    });
+    return true;
   }
 
   /** Compact backend columns -> transferable pose array for the worker. */
@@ -164,11 +210,7 @@ export class VolumetricWaxGrid {
 
   dispose() {
     this.worker.terminate();
-    for (const { object, geometry } of this.chunkMeshes.values()) {
-      this.group.remove(object);
-      geometry.dispose();
-    }
-    this.chunkMeshes.clear();
+    this._clearChunkMeshes();
     this.material.dispose();
   }
 }

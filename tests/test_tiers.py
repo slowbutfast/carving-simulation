@@ -21,7 +21,12 @@ from tests._tiers import ReleasesClassFixtures  # noqa: E402
 from tests._tiers import heavy  # noqa: E402
 from tests import test_head2, test_server_api, test_toolpath_pipeline  # noqa: E402
 
-from tests._fixtures import load_config, short_stock_config, short_stock_target  # noqa: E402
+from tests._fixtures import (  # noqa: E402
+    legacy_cylinder_config,
+    load_config,
+    short_stock_config,
+    short_stock_target,
+)
 
 
 def _real_target_signatures():
@@ -60,7 +65,7 @@ class TestTiers(unittest.TestCase):
         sculpted = face_sculpt.apply_facial_modifications(
             base, {"nose": 1.0, "chin": 0.6, "brow": 0.4}, base_config
         ).mesh
-        head_2 = face_sculpt.load_base_head(load_config())
+        head_2 = face_sculpt.load_base_head(legacy_cylinder_config())
         short = short_stock_target(
             short_stock_config(), {"nose": 1.0, "chin": 0.6, "brow": 0.4}
         )

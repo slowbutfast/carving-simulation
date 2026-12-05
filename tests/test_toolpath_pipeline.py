@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
 
 import kinematics  # noqa: E402
 import face_sculpt  # noqa: E402
+import stock_geometry  # noqa: E402
 import tool_model  # noqa: E402
 import toolpath_sim  # noqa: E402
 import toolpath  # noqa: E402
@@ -32,7 +33,7 @@ import toolpath.gouges  # noqa: E402
 import toolpath.resample  # noqa: E402
 import toolpath.roughing  # noqa: E402
 
-from tests._fixtures import GOLDEN_DIR, SLIDERS_DEMO, _demo_params, load_config, short_stock_config, short_stock_target  # noqa: E402
+from tests._fixtures import GOLDEN_DIR, SLIDERS_DEMO, _demo_params, box_config, legacy_cylinder_config, load_config, short_stock_config, short_stock_target  # noqa: E402
 
 
 class TestSyntheticToolpaths(ReleasesClassFixtures, unittest.TestCase):
@@ -782,6 +783,111 @@ class TestFinishingMemoryBudget(ReleasesClassFixtures, unittest.TestCase):
             self.BUDGET_MB,
             f"finishing peaked at {meter.peak_mb:.0f} MiB (started at {meter.start_mb:.0f})",
         )
+
+class TestBoxStockRoughing(unittest.TestCase):
+    """Box stock: circumradius rings, the azimuth wax filter, vertical retracts.
+
+    Roughing only (not the whole pipeline): the invariants are about the rings and
+    the links, and this keeps the default tier inside its memory budget.
+    """
+
+    @staticmethod
+    def _target() -> trimesh.Trimesh:
+        """A small target on the axis, so the shadow stays inside the stock."""
+
+        mesh = trimesh.creation.cylinder(radius=15.0, height=40.0, sections=64)
+        mesh.apply_translation([0.0, 0.0, 31.0])
+        return mesh
+
+    @classmethod
+    def _rough(cls, config):
+        collector = kinematics.DiagnosticCollector()
+        joints, rapid, stages, theta = toolpath.roughing.build_roughing(
+            cls._target(), config, _demo_params(config), collector
+        )
+        return (joints, rapid, stages, theta), collector
+
+    @staticmethod
+    def _wax_radius(joint, config) -> float:
+        """``r_s`` of a joint (roughing is always at phi = 0)."""
+
+        return float(joint["r"]) - float(config["arm_radial_offset_mm"]) - float(
+            config["pivot_to_tip_mm"]
+        ) * math.sin(float(joint["phi"]))
+
+    def test_rings_start_at_the_circumradius_and_stay_on_the_wax(self):
+        config = box_config()
+        (joints, rapid, stages, _theta), collector = self._rough(config)
+        stock = config["stock"]
+        reach = tool_model.radial_support_extent(0.0, config)
+        stepover = float(_demo_params(config)["rough_stepover_mm"])
+        cuts = [
+            joint
+            for joint, is_rapid, stage in zip(joints, rapid, stages)
+            if stage == "roughing" and not is_rapid
+        ]
+        self.assertGreater(len(cuts), 200)
+        radii = [abs(self._wax_radius(joint, config)) for joint in cuts]
+        self.assertGreater(max(radii), 40.0 + reach, "the rings start at the circumradius")
+        self.assertLessEqual(
+            max(radii), stock_geometry.stock_circumradius(stock) + reach + 1e-6
+        )
+        for joint in cuts:
+            r_s = self._wax_radius(joint, config)
+            azimuth = float(joint["theta"]) + (0.0 if r_s >= 0.0 else math.pi)
+            self.assertLessEqual(
+                abs(r_s),
+                stock_geometry.stock_radius_at(azimuth, stock) + reach + stepover + 1e-6,
+                f"a cut at r_s={r_s:.3f} lies outside the wax at {azimuth:.4f} rad",
+            )
+        self.assertEqual([d for d in collector.as_list() if d.severity == "error"], [])
+
+    def test_a_wide_box_retracts_vertically_on_the_negative_branch(self):
+        config = box_config(X_stock_mm=120.0, Y_stock_mm=100.0)
+        (joints, rapid, stages, _theta), collector = self._rough(config)
+        lo, hi = (float(value) for value in config["limits"]["r_limits_mm"])
+        self.assertEqual(
+            [j["r"] for j in joints if not (lo - 1e-9 <= float(j["r"]) <= hi + 1e-9)],
+            [],
+            "a roughing joint leaves r_limits_mm",
+        )
+        self.assertEqual([d for d in collector.as_list() if d.severity == "error"], [])
+        stock = config["stock"]
+        safe_h = (
+            float(stock["H_stock_mm"])
+            + float(stock["retract_clearance_mm"])
+            + float(config["pivot_to_tip_mm"])
+        )
+        lifts = [
+            index
+            for index in range(1, len(joints))
+            if stages[index] == "roughing_link"
+            and rapid[index]
+            and abs(float(joints[index]["h"]) - safe_h) <= 1e-9
+            and abs(float(joints[index]["r"]) - float(joints[index - 1]["r"])) <= 1e-9
+            and abs(float(joints[index]["theta"]) - float(joints[index - 1]["theta"]))
+            <= 1e-9
+        ]
+        self.assertTrue(lifts, "no vertical lift to H_stock + retract_clearance_mm")
+
+    def test_a_cylinder_never_needs_a_vertical_retract(self):
+        config = legacy_cylinder_config()
+        (joints, rapid, stages, _theta), collector = self._rough(config)
+        stock = config["stock"]
+        reach = tool_model.radial_support_extent(0.0, config)
+        lo, hi = (float(value) for value in config["limits"]["r_limits_mm"])
+        self.assertEqual(
+            [j["r"] for j in joints if not (lo - 1e-9 <= float(j["r"]) <= hi + 1e-9)],
+            [],
+        )
+        cuts = [
+            abs(self._wax_radius(joint, config))
+            for joint, is_rapid, stage in zip(joints, rapid, stages)
+            if stage == "roughing" and not is_rapid
+        ]
+        self.assertLessEqual(max(cuts), float(stock["R_stock_mm"]) + reach + 1e-6)
+        self.assertEqual([d for d in collector.as_list() if d.severity == "error"], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -747,6 +747,100 @@ test('changing the preset selection starts no generation', async () => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// stock-shape-box: the stock shape selector and the per-shape stock_cfg
+// ---------------------------------------------------------------------------
+
+const STOCK_IDS = [
+  'stock-shape',
+  'R_stock',
+  'X_stock',
+  'Y_stock',
+  'H_stock',
+  'R_stock_row',
+  'X_stock_row',
+  'Y_stock_row',
+  'H_stock_row',
+];
+
+test('the stock shape selector shows only the selected shape rows', async () => {
+  const { simulation, nodes } = await studioHarness(STOCK_IDS);
+
+  nodes['stock-shape'].value = 'box';
+  simulation.applyStockShape();
+  assert.equal(nodes['R_stock_row'].hidden, true, 'the R_stock row is hidden for a box');
+  assert.equal(nodes['X_stock_row'].hidden, false, 'the X_stock row is shown for a box');
+  assert.equal(nodes['Y_stock_row'].hidden, false, 'the Y_stock row is shown for a box');
+  assert.ok(!nodes['H_stock_row'].hidden, 'H_stock is always shown');
+
+  nodes['stock-shape'].value = 'cylinder';
+  simulation.applyStockShape();
+  assert.equal(nodes['R_stock_row'].hidden, false, 'the R_stock row is shown for a cylinder');
+  assert.equal(nodes['X_stock_row'].hidden, true, 'the X_stock row is hidden for a cylinder');
+  assert.equal(nodes['Y_stock_row'].hidden, true, 'the Y_stock row is hidden for a cylinder');
+  assert.ok(!nodes['H_stock_row'].hidden, 'H_stock is always shown');
+});
+
+test('the stock_cfg carries only the selected shape fields', async () => {
+  const { context, simulation, nodes } = await studioHarness([
+    ...STOCK_IDS,
+    'preset-select',
+    'simulate-button',
+    'sculpt-hint',
+    'status-text',
+    'status-state',
+  ]);
+  const requests = [];
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  console.error = () => {};
+  globalThis.fetch = async (url, options = {}) => {
+    requests.push({ url: String(url), body: options.body ? JSON.parse(options.body) : null });
+    // 202 without a job id: the run stops right after the request is recorded.
+    return jsonResponse({ status: 'accepted' }, 202);
+  };
+  try {
+    nodes['stock-shape'].value = 'box';
+    nodes['X_stock'].value = '100';
+    nodes['Y_stock'].value = '120';
+    nodes['H_stock'].value = '56';
+    context.state.generating = false;
+    await simulation.sculptAndSimulate();
+    assert.deepEqual(requests[0].body.stock_cfg, {
+      shape: 'box',
+      X_stock_mm: 100,
+      Y_stock_mm: 120,
+      H_stock_mm: 56,
+    });
+    assert.equal(
+      Object.hasOwn(requests[0].body.stock_cfg, 'R_stock_mm'),
+      false,
+      'no cylinder field travels with a box'
+    );
+
+    nodes['stock-shape'].value = 'cylinder';
+    nodes['R_stock'].value = '40';
+    nodes['H_stock'].value = '120';
+    context.state.generating = false;
+    await simulation.sculptAndSimulate();
+    assert.deepEqual(requests[1].body.stock_cfg, {
+      shape: 'cylinder',
+      R_stock_mm: 40,
+      H_stock_mm: 120,
+    });
+    for (const key of ['X_stock_mm', 'Y_stock_mm']) {
+      assert.equal(
+        Object.hasOwn(requests[1].body.stock_cfg, key),
+        false,
+        `${key} must not travel with a cylinder`
+      );
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
+  }
+});
+
 test('jobs.js reports the first human-readable failure', async () => {
   installDomStubs();
   const jobs = await import(pathToFileURL(path.join(STUDIO_DIR, 'jobs.js')).href);

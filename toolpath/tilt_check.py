@@ -12,6 +12,7 @@ import math
 from typing import Any, Mapping
 
 import kinematics
+import stock_geometry
 import tool_model
 
 from .joints import _joint
@@ -49,17 +50,18 @@ def build_tilt_check(
 ) -> PathBuilder:
     """Build the non-rapid ``tilt_check`` sweep for one configuration.
 
-    The sweep pose is the joint pose of wax ``r_s = R_stock +
+    The sweep pose is the joint pose of wax ``r_s = stock_radius_at(0) +
     retract_clearance_mm + radial_support_extent(0)``, ``theta = 0``, ``z_s =
     H_stock + retract_clearance_mm`` at ``phi = 0``. That pose is converted to a
     joint once; its ``r``, ``theta`` and ``h`` are then held while only ``phi``
-    steps.
+    steps. ``stock_radius_at(0)`` is ``R_stock`` for a cylinder and the X face
+    for a box, so the sweep stays outside the wall it faces.
     """
 
     stock = config["stock"]
     clearance = float(stock["retract_clearance_mm"])
     radius = (
-        float(stock["R_stock_mm"])
+        stock_geometry.stock_radius_at(0.0, stock)
         + clearance
         + float(tool_model.radial_support_extent(0.0, config))
     )

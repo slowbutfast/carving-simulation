@@ -393,8 +393,9 @@ def radial_support_extent(phi: float, config: Mapping[str, Any] | None = None) -
     """Maximum radial reach of the heated region at a wrist pitch.
 
     Used for rapid clearance: retract until the tool axis is outside
-    ``R_stock + clearance + extent`` so no part of the heated region can graze
-    the stock while traversing.
+    ``stock_circumradius + clearance + extent`` so no part of the heated region
+    can graze the stock while traversing. The stock standoff itself is the
+    caller's (``stock_geometry.stock_circumradius``), not this function's.
     """
 
     thickness, _, length, kerf = _heated_params(config)

@@ -211,6 +211,46 @@ const CLEAN_TOOL = {
   body_span_mm: [3000, 3001],
 };
 
+test('the worker forwards the stock shape and initialises the box block', { skip: !hasSourceTextModule && 'requires --experimental-vm-modules' }, async () => {
+  const worker = await bootWorker();
+  worker.send({
+    type: 'init',
+    config: {
+      stock: { shape: 'box', X_stock_mm: 100, Y_stock_mm: 120, H_stock_mm: 56 },
+      tool: WIDE_TOOL,
+    },
+    gridN: 48,
+    chunkSize: 8,
+  });
+  const ready = worker.ofType('ready')[0];
+  assert.ok(ready, 'worker announced ready');
+  // The span is max(X, Y, H) for a box: 120 mm over 48 - 4 voxels.
+  assert.ok(
+    Math.abs(ready.voxelSize - 120 / 44) < 1e-12,
+    `voxelSize ${ready.voxelSize} is not the box span`
+  );
+
+  const positions = (ready.meshes || []).flatMap((mesh) => Array.from(mesh.positions));
+  assert.ok(positions.length > 0, 'the initial box surface was meshed');
+  const low = [Infinity, Infinity, Infinity];
+  const high = [-Infinity, -Infinity, -Infinity];
+  for (let index = 0; index < positions.length; index += 3) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      low[axis] = Math.min(low[axis], positions[index + axis]);
+      high[axis] = Math.max(high[axis], positions[index + axis]);
+    }
+  }
+  const voxel = ready.voxelSize;
+  for (const [axis, expected] of [
+    [0, [-50, 50]],
+    [1, [-60, 60]],
+    [2, [0, 56]],
+  ]) {
+    assert.ok(Math.abs(low[axis] - expected[0]) <= voxel + 1e-6, `low ${axis} ${low[axis]}`);
+    assert.ok(Math.abs(high[axis] - expected[1]) <= voxel + 1e-6, `high ${axis} ${high[axis]}`);
+  }
+});
+
 test('worker collision messages carry the tool pose', { skip: !hasSourceTextModule && 'requires --experimental-vm-modules' }, async () => {
   const worker = await bootWorker();
   worker.send({

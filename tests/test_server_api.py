@@ -27,12 +27,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from tests._tiers import ReleasesClassFixtures  # noqa: E402
 from tests._tiers import heavy  # noqa: E402
 
-from tests._fixtures import (  # noqa: E402
-    _FakeNeedle,
-    load_config,
-    short_stock_config,
-    short_stock_target,
-)
+from tests._fixtures import _FakeNeedle, legacy_cylinder_config, load_config, short_stock_config, short_stock_target  # noqa: E402
 
 
 def _stub_toolpath_result(config, *, frames_count: int = 60):
@@ -487,7 +482,7 @@ class TestSimulationJobs(ReleasesClassFixtures, unittest.TestCase):
 
     def test_internal_error_without_verbose_errors_omits_the_traceback(self):
         job_id, request = self._start_job()
-        config = load_config()
+        config = legacy_cylinder_config()
         config["logging"]["verbose_errors"] = False
 
         def explode(*args, **kwargs):
@@ -592,7 +587,7 @@ class TestPatch10APIRegressions(ReleasesClassFixtures, unittest.TestCase):
     def test_max_frames_exceedance_maps_to_422(self):
         # D4 makes this fail inside resampling, so 500 frames is enough to keep
         # the test bounded while still exercising the real generator.
-        config = load_config()
+        config = legacy_cylinder_config()
         config["api"]["max_frames"] = 500
         with unittest.mock.patch.object(
             kinematics,
@@ -613,7 +608,7 @@ class TestPatch10APIRegressions(ReleasesClassFixtures, unittest.TestCase):
     def test_soft_limit_exceeded_maps_to_422(self):
         tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(tempdir.cleanup)
-        config = load_config()
+        config = legacy_cylinder_config()
         config["logging"]["collision_log_path"] = str(
             Path(tempdir.name) / "last_collision_report.json"
         )
@@ -647,6 +642,71 @@ class TestPatch10APIRegressions(ReleasesClassFixtures, unittest.TestCase):
         self.assertEqual(detail["collision_log"]["status"], "error")
 
 
+class TestStockShapeOverrides(ReleasesClassFixtures, unittest.TestCase):
+    """`stock_cfg` shape consistency: checked after the config merge, so both the
+    configured stock and the request's `shape` matter."""
+
+    _class_fixtures = ("client",)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(app)
+
+    @staticmethod
+    def _configured(shape: str) -> dict:
+        config = legacy_cylinder_config()
+        if shape == "box":
+            stock = dict(config["stock"])
+            stock.pop("R_stock_mm", None)
+            stock.update(shape="box", X_stock_mm=100.0, Y_stock_mm=120.0, H_stock_mm=56.0)
+            config["stock"] = stock
+        return config
+
+    def _post(self, stock_cfg: dict, shape: str):
+        config = self._configured(shape)
+        stub = _stub_toolpath_result(config)
+        with unittest.mock.patch.object(
+            kinematics, "load_config", side_effect=lambda *a, **k: copy.deepcopy(config)
+        ), unittest.mock.patch.object(
+            toolpath_sim, "generate_synthetic_carve_path", return_value=stub
+        ):
+            return self.client.post(
+                "/api/sculpt-and-sim", json={"preset": "demo", "stock_cfg": stock_cfg}
+            )
+
+    def _assert_422(self, response, key: str) -> None:
+        self.assertEqual(response.status_code, 422, response.text)
+        detail = response.json()["detail"]
+        self.assertEqual(detail["diagnostics"][0]["code"], "STOCK_CFG_INVALID")
+        self.assertIn(key, detail["diagnostics"][0]["message"])
+        self.assertIsNone(detail["collision_log"])
+
+    def test_a_field_of_the_other_shape_is_422_naming_it(self):
+        cases = (
+            ("box", {"R_stock_mm": 40.0}, "R_stock_mm"),
+            ("cylinder", {"X_stock_mm": 100.0}, "X_stock_mm"),
+            ("cylinder", {"Y_stock_mm": 120.0}, "Y_stock_mm"),
+            # Switching to a shape whose required dimension the merged stock lacks.
+            ("box", {"shape": "cylinder"}, "R_stock_mm"),
+        )
+        for shape, stock_cfg, key in cases:
+            with self.subTest(shape=shape, key=key):
+                self._assert_422(self._post(stock_cfg, shape), key)
+
+    def test_a_request_may_switch_the_shape_and_the_payload_carries_it(self):
+        response = self._post(
+            {"shape": "box", "X_stock_mm": 100.0, "Y_stock_mm": 120.0}, "cylinder"
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        stock = response.json()["config"]["stock"]
+        self.assertEqual(
+            [stock["shape"], stock["X_stock_mm"], stock["Y_stock_mm"]],
+            ["box", 100.0, 120.0],
+        )
+        configured = self._post({}, "cylinder")
+        self.assertEqual(configured.json()["config"]["stock"]["shape"], "cylinder")
+
+
 class TestCollisionLogAPI(ReleasesClassFixtures, unittest.TestCase):
     """`POST /api/sculpt-and-sim` returns and persists the collision log.
 
@@ -666,7 +726,7 @@ class TestCollisionLogAPI(ReleasesClassFixtures, unittest.TestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tempdir.cleanup)
         self.log_path = Path(self.tempdir.name) / "nested" / "last_collision_report.json"
-        config = load_config()
+        config = legacy_cylinder_config()
         config["logging"]["collision_log_path"] = str(self.log_path)
         patcher = unittest.mock.patch.object(
             kinematics, "load_config", side_effect=lambda *a, **k: copy.deepcopy(config)

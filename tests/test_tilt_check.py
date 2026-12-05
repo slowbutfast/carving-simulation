@@ -25,7 +25,7 @@ import tool_model  # noqa: E402
 import toolpath.gouges  # noqa: E402
 import toolpath.tilt_check  # noqa: E402
 from toolpath.path_builder import PathBuilder  # noqa: E402
-from tests._fixtures import load_config, short_stock_config  # noqa: E402
+from tests._fixtures import legacy_cylinder_config, short_stock_config  # noqa: E402
 
 TOLERANCE = 1e-9
 
@@ -98,7 +98,7 @@ class TestBuildTiltCheck(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.config = load_config()
+        cls.config = legacy_cylinder_config()
         cls.collector = kinematics.DiagnosticCollector()
         cls.builder = toolpath.tilt_check.build_tilt_check(cls.config, cls.collector)
         cls.joints, cls.rapid, cls.stages = cls.builder.as_lists()
@@ -202,7 +202,7 @@ class TestSweepStaysClearOfTheStock(unittest.TestCase):
             )
 
     def test_the_default_target_sweep_clears_the_stock(self):
-        self._assert_clear(load_config())
+        self._assert_clear(legacy_cylinder_config())
 
     def test_the_short_stock_sweep_clears_the_stock(self):
         self._assert_clear(short_stock_config())

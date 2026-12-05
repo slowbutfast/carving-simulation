@@ -7,11 +7,19 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 class StockCfg(BaseModel):
-    """Optional stock overrides; every length must be positive."""
+    """Optional stock overrides; every length must be positive.
+
+    ``shape`` selects the stock; R_stock_mm is cylinder-only and X/Y are
+    box-only. Shape consistency is checked in ``server.py`` after the override
+    is merged with the configured stock (this model cannot see the default).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
+    shape: Literal["cylinder", "box"] | None = None
     R_stock_mm: float | None = Field(default=None, gt=0.0)
+    X_stock_mm: float | None = Field(default=None, gt=0.0)
+    Y_stock_mm: float | None = Field(default=None, gt=0.0)
     H_stock_mm: float | None = Field(default=None, gt=0.0)
     z_plinth_mm: float | None = Field(default=None, ge=0.0)
     finish_allowance_mm: float | None = Field(default=None, ge=0.0)

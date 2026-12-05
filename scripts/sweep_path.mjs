@@ -63,9 +63,13 @@ const tool = {
   bodySpan: span('body_span_mm', DEFAULT_TOOL.bodySpan),
 };
 const started = Date.now();
+const stock = payload.stock || {};
 const core = new WaxSDFCore({
-  R_stock: payload.stock.R_stock_mm,
-  H_stock: payload.stock.H_stock_mm,
+  shape: stock.shape === 'box' ? 'box' : 'cylinder',
+  R_stock: stock.R_stock_mm,
+  X_stock: stock.X_stock_mm,
+  Y_stock: stock.Y_stock_mm,
+  H_stock: stock.H_stock_mm,
   gridN: payload.gridN ?? 128,
   chunkSize: 16,
 });

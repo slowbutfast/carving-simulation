@@ -18,6 +18,7 @@ import trimesh
 import face_sculpt
 import kinematics
 import tool_model
+from tests._fixtures import legacy_cylinder_config
 
 #: trimesh's fixed parity-ray direction (``trimesh.ray.ray_util.contains_points``).
 TRIMESH_DIRECTION = np.array([0.4395064455, 0.617598629942, 0.652231566745])
@@ -115,10 +116,10 @@ def pose_body_samples(
 def corpus_meshes() -> dict[str, tuple[trimesh.Trimesh, dict[str, Any]]]:
     """``name -> (mesh, config)``: a sphere, a box, head_2 and the sculpted base head."""
 
-    config = kinematics.load_config()
+    config = legacy_cylinder_config()
     head_2 = face_sculpt.load_base_head(config)
 
-    base_config = kinematics.load_config()
+    base_config = legacy_cylinder_config()
     base_config["target_mesh"] = None
     base_config = kinematics.load_config(base_config)
     base = face_sculpt.load_base_head(base_config)

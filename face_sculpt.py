@@ -4,8 +4,9 @@ The base head is a watertight icosphere-based ellipsoid facing +X at theta = 0
 and seated on the cylindrical plinth (bottom at ``z_plinth_mm``). Facial
 features are displaced along vertex normals with a Gaussian RBF weighted by a
 ``cKDTree`` radius query. A displacement-gradient fold guard prevents
-self-intersection, and a cylindrical stock containment check returns a
-structured ``STOCK_BOUNDS_EXCEEDED`` error instead of clipping the face.
+self-intersection, and a shape-aware stock containment check (cylinder radius or
+box faces, through ``stock_geometry``) returns a structured
+``STOCK_BOUNDS_EXCEEDED`` error instead of clipping the face.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import trimesh
 from scipy.spatial import cKDTree
 
 import kinematics
+import stock_geometry
 from kinematics import Diagnostic, DiagnosticCollector
 
 ROOT = Path(__file__).resolve().parent
@@ -240,39 +242,45 @@ def mesh_integrity(mesh: trimesh.Trimesh) -> tuple[bool, list[str]]:
 def stock_violations(
     mesh: trimesh.Trimesh, config: Mapping[str, Any]
 ) -> list[Diagnostic]:
+    """``STOCK_BOUNDS_EXCEEDED`` for the vertices outside the shrunk stock.
+
+    Containment is shape-aware (``stock_geometry``): a cylinder names the ``r``
+    axis, a box the offending face (``x`` or ``y``); ``z`` is reported for both.
+    """
+
     stock = config["stock"]
-    r_limit = float(stock["R_stock_mm"]) - float(stock["finish_allowance_mm"])
-    z_limit = float(stock["H_stock_mm"])
+    allowance = float(stock["finish_allowance_mm"])
     vertices = np.asarray(mesh.vertices, dtype=np.float64)
-    radial = np.linalg.norm(vertices[:, :2], axis=1)
     diagnostics: list[Diagnostic] = []
-    max_r = float(radial.max()) if len(radial) else 0.0
-    if max_r > r_limit + 1e-6:
-        diagnostics.append(
-            Diagnostic(
-                code="STOCK_BOUNDS_EXCEEDED",
-                severity="error",
-                message=(
-                    f"sculpted mesh radius {max_r:.3f} mm exceeds "
-                    f"R_stock - finish_allowance = {r_limit:.3f} mm"
-                ),
-                axis="r",
-                value=max_r,
+    for violation in stock_geometry.stock_violations(
+        vertices, stock, allowance=allowance
+    ):
+        axis = str(violation["axis"])
+        value = float(violation["value"])
+        limit = float(violation["limit"])
+        if axis == "z":
+            message = (
+                f"sculpted mesh z range [{float(violation['min']):.3f}, "
+                f"{float(violation['max']):.3f}] mm exceeds "
+                f"stock [0, {limit:.3f}] mm"
             )
-        )
-    max_z = float(vertices[:, 2].max()) if len(vertices) else 0.0
-    min_z = float(vertices[:, 2].min()) if len(vertices) else 0.0
-    if max_z > z_limit + 1e-6 or min_z < -1e-6:
+        elif axis == "r":
+            message = (
+                f"sculpted mesh radius {value:.3f} mm exceeds "
+                f"R_stock - finish_allowance = {limit:.3f} mm"
+            )
+        else:
+            message = (
+                f"sculpted mesh |{axis}| {value:.3f} mm exceeds the stock face "
+                f"limit {limit:.3f} mm"
+            )
         diagnostics.append(
             Diagnostic(
                 code="STOCK_BOUNDS_EXCEEDED",
                 severity="error",
-                message=(
-                    f"sculpted mesh z range [{min_z:.3f}, {max_z:.3f}] mm exceeds "
-                    f"stock [0, {z_limit:.3f}] mm"
-                ),
-                axis="z",
-                value=max_z,
+                message=message,
+                axis=axis,
+                value=value,
             )
         )
     return diagnostics
