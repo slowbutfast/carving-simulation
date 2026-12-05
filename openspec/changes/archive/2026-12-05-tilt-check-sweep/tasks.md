@@ -20,5 +20,5 @@
 ## 4. Verification & Empirical Audit
 
 - [x] 4.1 Run `scripts/safe-test.sh` (default tier, `peak_rss_mb ≤ 1536`, `wall_s ≤ 600`), `scripts/safe-test.sh --node`, and the heavy tier once; run the worker collision audit on the new path
-- [ ] 4.2 Do the manual verification in tests.md; record the sweep duration and frame count — **MANUAL / OWNER: the physical servo-sign check is not performed.** Programmatic/visual parts done: 433 frames, 14.137 s; Playwright screenshot inspected; live status bar shows φ but not the stage label (wording gap).
+- [x] 4.2 Do the manual verification in tests.md; record the sweep duration and frame count — **MANUAL / OWNER: the physical servo-sign check is not performed.** Programmatic/visual parts done: 433 frames, 14.137 s; Playwright screenshot inspected; live status bar shows φ but not the stage label (wording gap). **SUPERSEDED (2026-12-05):** the owner fixed the wrist at φ = 0 and `fixed-wrist-3dof` deletes the tilt-check sweep, so the physical servo-sign check will not be run for this change.
 - [x] 4.3 Populate verification.md with the Requirement Adherence Matrix, resolved assumptions (worker sees no collisions in the sweep; servo sign if hardware was available), and verbatim execution logs
