@@ -14,10 +14,19 @@
   - Blade orientation follows θ (the ridge scenario).
   - Chunked results equal unchunked ones, with the chunk tunable patched on `toolpath.heightmap`.
   - `UNREACHABLE_UNDERCUT_AREA` on the cantilevered-lip fixture.
+- `scripts/safe-test.sh tests/test_stock_model.py` (new):
+  - `W` starts at `H_stock` inside the box footprint and `−inf` outside.
+  - `stamp` lowers exactly the kerf-inflated blade rectangle, rotated by θ (checked at θ = 0, 45°, 90°).
+  - `clears` rejects a pose whose shaft disk overlaps uncut wax by one cell, and accepts it after the neighbour is stamped.
+  - Chunked results equal unchunked ones, with the chunk tunable patched on `toolpath.stock_model`.
+  - The independent replay oracle (coded in the test, not imported from the generator): every emitted pose of a short-stock demo_head path keeps its unheated samples above the replayed wax top. The heavy tier repeats it on the default box (`demo_head_box`).
 - `scripts/safe-test.sh tests/test_roughing_relief.py` (new):
   - The floor is respected.
   - Allowance is kept against the drop-cut height.
-  - Plunges enter only previously cut columns.
+  - Plunges enter only previously cut columns, and every destination pose clears the shaft.
+  - `rough_stepover_mm = 2.0` fails validation naming the 1.75 mm limit.
+  - No ridge between rings on a flat slab (`W ≤ L* + cell` inside the shrunk box).
+  - A 2 mm × 20 mm groove is not cut below the depth where the shaft would enter the wall wax.
   - The pole pass appears when the pole disk is cuttable.
   - Stepdown validation.
   - No joint violates limits on the default box, including the back wedge.
@@ -26,11 +35,12 @@
   - Bridge versus split at `finish_bridge_mm`.
   - Back-wedge coverage within `|r_min|`, and `BACK_WEDGE_UNREACHED` on a 120-wide-X box.
   - `POLE_RESIDUAL` value.
+  - `SHAFT_BLOCKED_AREA` is emitted on a synthetic narrow pocket and is ≤ 5 % on the default demo (heavy tier).
   - Slice fraction ≥ 90%.
 - `scripts/safe-test.sh tests/test_toolpath_pipeline.py tests/test_gouges.py tests/test_head2.py`:
   - The stage vocabulary is `roughing`, `roughing_link`, `finishing`, `finishing_link`.
   - Every link is vertical.
-  - Rapids are at `z_safe`.
+  - Both endpoints of every rapid are at `z_s ≥ H_stock`; link segments inside the stock are non-rapid.
   - Default `demo` has zero errors.
   - head_2 generates under `legacy_cylinder_config()`.
   - `GOUGE` depth bound on demo_head.
@@ -42,13 +52,16 @@
   - An empty request yields box stock and `target_placement`.
   - `/api/presets` marks `demo_head` as the default.
   - `SCULPT_SLIDERS_IGNORED` on demo_head.
+- `scripts/safe-test.sh tests/test_import_head_mesh.py`:
+  - `--source-meta` keys land in the sidecar's `source` block; an unknown key exits non-zero, names it and writes nothing.
+  - The committed `presets/demo_head.json` carries the owner provenance and a BFM non-commercial `licence` (not `"unverified"`).
 - Deleted along with their code: `tests/test_tilt_check.py` and the φ-policy cases in `tests/test_kinematics.py`.
 - `scripts/safe-test.sh` (default tier: the re-captured `short_stock` golden, `peak_rss_mb ≤ 1536`, `wall_s ≤ 600`), then the heavy tier once (`base_head`, `head_2` and `demo_head_box` goldens, `demo_head_box` ≤ 250k frames).
 - `scripts/safe-test.sh --node`:
   - `tests/test_cad_rig.mjs`: the tilt pivot stays at 0, and the rig tip matches.
   - `tests/test_studio_modules.mjs`: the default preset is selected.
   - The browser smoke passes.
-  - The worker audit on the default `demo` shows zero `SHANK_COLLISION`/`RAPID_COLLISION`.
+  - **Audit gate:** the smoke test carves the real default `/result` with `carveRange` at grid 128 (`auditAll`) and asserts zero `SHANK_COLLISION`/`RAPID_COLLISION` runs, naming the first run's frame, body and worst SDF on failure. `SKIP_BROWSER_TESTS=1` does not count as passing this gate; record the skip as a blocker.
 
 ## Manual Verification
 
@@ -60,7 +73,7 @@
     - the tool never tilts
     - links lift above the block
     - no fault badge appears
-  - Record the diagnostics list (`SLOW_FEED_NEAR_AXIS` %, `POLE_RESIDUAL` mm, `UNREACHABLE_UNDERCUT_AREA` %, `BACK_WEDGE_UNREACHED` %) and the frame count and duration.
+  - Record the diagnostics list (`SLOW_FEED_NEAR_AXIS` %, `POLE_RESIDUAL` mm, `UNREACHABLE_UNDERCUT_AREA` %, `BACK_WEDGE_UNREACHED` %, `SHAFT_BLOCKED_AREA` %) and the frame count and duration, next to the blocked attempt's 72,961 frames.
 - **Material and time saved**:
   - **WHEN** the default `demo` is compared with a run on the same box using `relief_depth_mm = 45.5` (floor at `z_plinth`)
   - **THEN** the default run's roughing frame count and duration are lower; record both

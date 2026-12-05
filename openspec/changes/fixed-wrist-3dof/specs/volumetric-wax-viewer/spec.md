@@ -10,9 +10,9 @@ The web viewer SHALL render the carver rig described by "CAD-derived carver rig 
 - **WHEN** the default `demo` job is played
 - **THEN** the orbit ring (`+theta`), the Z-carriage (`h`) and the radial carriage (`r`) follow the backend poses, the tilt pivot's rotation stays at 0 on every frame, and the rig tip matches `tip_xyz_wax` within 0.1 mm at 20 sampled frames
 
-#### Scenario: A face-up carve emits no shank collisions
-- **WHEN** the worker audit (`scripts/audit_collisions.mjs`) runs the default `demo` path
-- **THEN** it reports zero `SHANK_COLLISION` and zero `RAPID_COLLISION` events
+#### Scenario: A face-up carve emits no shank or rapid collisions
+- **WHEN** the node-lane browser smoke test captures the real default `demo` `/result` payload and carves it headlessly with the shared `carveRange` at grid 128 with `auditAll: true` (the same loop as `scripts/audit_collisions.mjs`)
+- **THEN** it reports zero `SHANK_COLLISION` and zero `RAPID_COLLISION` runs, and otherwise the test fails naming the first run's frame, body and worst SDF
 
 ## REMOVED Requirements
 
