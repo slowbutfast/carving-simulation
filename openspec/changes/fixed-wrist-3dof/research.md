@@ -18,7 +18,19 @@ The owner was asked "delete the 4-DOF paths, or keep them behind a switch?" and 
 
 **2026-12-04, owner:** "deleting it is fine. and that default looks good. ff the specs for the change."
 
-This is change 3 of 3: `stock-shape-box` → `demo-head-preset` → `fixed-wrist-3dof`.
+This was change 4 of the relief batch (`generate-on-demand` → `stock-shape-box` → `demo-head-preset` → `fixed-wrist-3dof`). Changes 1–3 merged in PR #13 (`fea1c30`); this change was BLOCKED and is revised below.
+
+**2026-12-05, first implementation attempt (BLOCKED, uncommitted).** The batch implemented every task and passed the default, node and heavy tiers, including the four re-captured goldens. The worker audit on the default `demo` failed: 487 collision runs at grid 128. The staged tree is kept in the batch worktree (`~/.local/share/opencode/worktree/e2bca1842f570b9a1bfc074160409febdbcc36fa/bold-yak`, 63 staged paths); its `verification.md` is the source for the "Blocked attempt" facts below.
+
+**2026-12-05, owner decisions after the block:**
+
+> "For the real block size can you just put in like a rough estimate … for a subsequent change, we can zero in the block or like at least give it real dimensions"
+
+> "And then for phi, we can just set it to zero, and then that's fine. And then the orbits stop. Yeah."
+
+> (on demo_head) "i generated this from an app i made that is supposed to scan a face and then output an stl … its from the facemash project that's also on this machine." Asked whose face it is: **"My face, merge as-is".**
+
+The owner then approved the replan (2026-12-05): revise this change in place, with shaft-wide clearing as the roughing strategy, and delete `tilted-undercut-roughing` (done in the archive cleanup, `a3acfa4`).
 
 ### Raised but not acted on
 
@@ -27,6 +39,9 @@ This is change 3 of 3: `stock-shape-box` → `demo-head-preset` → `fixed-wrist
 - **Spiral finishing.** It can't wrap continuously with θ limited to ±170°, so it's replaced by a serpentine.
 - **Fixture collision bodies.** Out of scope; the fit margin keeps cuts inside the block.
 - **Physical servo removal.** That's a mechanical task for the owner. The sim's rig keeps the `tilt` link static at φ = 0.
+- **Shallower relief near the box faces, or a smaller default relief depth (20 mm).** Rejected in the replan: both make the bust worse to work around a tool-path defect.
+- **A coarser audit grid.** Rejected: it hides real collisions instead of removing them.
+- **Measuring the real block and fixture zero.** Deferred by the owner to a later change; 100 × 120 × 56 stays as the estimate.
 
 ## Glossary
 
@@ -41,7 +56,11 @@ This is change 3 of 3: `stock-shape-box` → `demo-head-preset` → `fixed-wrist
 | Run | A contiguous θ interval of one ring where cutting is allowed. | A whole ring. |
 | Pole pass | A tool at r = 0 sweeping θ by 180°, so the blade's tangential width spins through the disk r ≤ `r_ring_min`. | A plunge. |
 | `r_ring_min` | `blade_width/2 + melt_kerf` = 3.4 mm: the smallest ring radius. | `r_s_min_mm` (the singularity warning threshold). |
-| Vertical link | Lift to `z_safe = H_stock + retract_clearance_mm`, traverse in (r, θ), descend. | A radial retract. Those no longer exist. |
+| Vertical link | Lift to `z_safe = H_stock + retract_clearance_mm`, traverse in (r, θ), descend. Segments with the tip below `H_stock` are non-rapid. | A radial retract. Those no longer exist. |
+| In-process stock (`W`) | `W(x, y)`: the top of the remaining wax on the heightmap grid, starting at `H_stock` inside the stock footprint (and `−∞` outside it), lowered to the tip z under the kerf-inflated blade footprint of every emitted cut pose. | The target heightmap `H`, or the viewer's voxel SDF. |
+| Unheated silhouette | The silhouette samples with `z_offset ≥ heated_length_mm`: the shaft, head envelope and body. They must never enter wax. | The heated blade, which is allowed to melt wax. |
+| Shaft clearance | A pose clears when every unheated silhouette sample satisfies `W(xy) ≤ z_tip + z_offset − shaft_clearance_tol_mm`. | Drop-cut clearance, which is against the target only. |
+| `SHAFT_BLOCKED_AREA` | Warning: the % of target surface above `z_floor` that finishing could not reach because the pose failed shaft clearance. | `UNREACHABLE_UNDERCUT_AREA` (hidden from above). |
 
 ## External research
 
@@ -57,6 +76,11 @@ This is change 3 of 3: `stock-shape-box` → `demo-head-preset` → `fixed-wrist
 | A polar heightmap | Rejected | The cell size varies with r, and the axis singularity is in the grid itself. | 2026-12-04 |
 | Keeping `body_penetrates` and the φ search in the generator | Rejected | At a fixed φ the drop-cut height guarantees clearance by construction. `body_penetrates` stays as a test-side oracle. | 2026-12-04 |
 | A `wrist: fixed \| pitch` switch | Rejected (owner, 2026-12-04) | It doubles the test surface. Git history keeps the 4-DOF code. | 2026-12-04 |
+| **In-process stock model `W` with a shaft-clearance test on every pose** | **Adopted (replan)** | The blocked attempt proved drop-cut clearance against the target is not enough: uncut wax (ring ridges, face slivers) is what the shaft hit. Checking the unheated silhouette against the remaining wax makes the clearance a construction invariant, and makes deeper levels narrower automatically, so the cleared region steps in like a funnel that is always shaft-wide. Same grid and silhouette as the drop-cut, so it vectorises the same way. | 2026-12-05 |
+| Ring overlap: `rough_stepover ≤ blade_thickness + 2·kerf − 0.25` | Adopted (replan) | The blade's radial footprint is 2.0 mm. The demo preset's 2.0 mm stepover has zero overlap and the base default of 3.0 mm leaves 1 mm ridges, both of which the shaft later meets. | 2026-12-05 |
+| Non-rapid lifts below `H_stock` | Adopted (replan) | The 401 blade `RAPID_COLLISION` runs were lifts starting on the cut plane. The attempt's repair proved this removes all of them. | 2026-12-05 |
+| A dedicated broadside channel pass (radial feed, blade flat-on) | Not needed as a separate pass | The `W` gate already widens the cleared region where the shaft needs it; a broadside pass would also break the ≥ 90 % slice-feed rule. Revisit only if `SHAFT_BLOCKED_AREA` exceeds its stop threshold. | 2026-12-05 |
+| A coarser audit grid, or a smaller relief depth | Rejected | See "Raised but not acted on". | 2026-12-05 |
 
 ## Patterns adopted
 
@@ -75,18 +99,33 @@ This is change 3 of 3: `stock-shape-box` → `demo-head-preset` → `fixed-wrist
 | Relief depth versus head clearance | 35 mm < 46.59 mm, so the head envelope can't reach the relief | Arithmetic | 2026-12-04 | decays |
 | Roughing plunge safety | stepdown 8 (demo 10) < heated length 14, so a vertical plunge into one level keeps the shaft above the previous level | Config | 2026-12-04 | decays |
 | Nose at the axis | A 1.99 mm height range in the 4 mm-radius footprint at the centred placement | `demo-head-preset` research | 2026-12-04 | stable |
+| Blocked attempt: default demo size | 72,961 frames (roughing 21,019, finishing 8,801, rapid 23,402); generation 50.8 s; probe peak 264.9 MiB | Staged `verification.md`, `tests/_phase_probe.py` | 2026-12-05 | decays |
+| Blocked attempt: audit result | grid 128 (0.97 mm voxels): 487 runs = 401 `RAPID_COLLISION` (blade, vertical lifts starting on the cut plane), 85 `SHANK_COLLISION` (shaft bottom at `z = level + 14`, tips within ~0.7 mm of the 100 × 120 faces), 1 `RAPID_COLLISION` (shaft). First event frame 468 | Staged `verification.md`, `node scripts/audit_collisions.mjs --grid 128` | 2026-12-05 | decays |
+| Blocked attempt: repair | A non-rapid peel to the stock top before each rapid removed all 401 blade rapids; 86 shaft events remained; the repair was reverted | Staged `verification.md` | 2026-12-05 | stable |
+| Blocked attempt: diagnostics | `POLE_RESIDUAL` 2.558 mm, `SLOW_FEED_NEAR_AXIS` 1.03 %, `UNREACHABLE_UNDERCUT_AREA` 0.84 %, `BACK_WEDGE_UNREACHED` 0 % | Staged `verification.md` | 2026-12-05 | decays |
+| Shaft overhang past the blade slot | Radially the blade footprint is ±1.0 mm (1.2 + 2·0.4) / 2; the shaft disk is ±2.5 mm, so 1.5 mm overhangs each side of the slot | `tool_model` dimensions | 2026-12-05 | decays (CAD) |
+| Current roughing stepovers | base default 3.0, `demo` 2.0, `standard` 1.5 mm; stepdowns 8 / 10 / 5 mm | `machine_config.json` | 2026-12-05 | decays |
+| demo_head source | `assets/demo_head.stl` (sha256 `4a00f71c…`, 77,886 faces, 38,945 vertices) carries the 80-byte STL header `facecast print export`, written by facemash `facecast/printable.py:368` (commit `907d978`). The topology is BFM `bfm_noneck_v3` (38,365 v / 76,073 f) plus a print base. facemash's `out/` and `state/` were deleted, so the export cannot be re-run byte-identically | `sha256sum`, header bytes, trimesh, facemash git | 2026-12-05 | stable |
+| demo_head licence terms | Subject: the owner (consented). Generator: the owner's facemash/facecast (3DDFA_V2 code MIT). The shape is a Basel Face Model fit; BFM terms are non-commercial (facemash `PLAN.md` U8) | Owner answer; facemash `PLAN.md` | 2026-12-05 | stable |
+| Stock dimensions | 100 × 120 × 56 mm box is an **owner-approved estimate**; real measurement and fixture zero are a later change | Owner, 2026-12-05 | 2026-12-05 | decays |
+| Wrist and orbit stop | φ fixed at 0 (servo locked by the owner); θ ±170° accepted | Owner, 2026-12-05 | 2026-12-05 | stable |
 | φ-specific symbols and their users | `inverse_kinematics_with_policy`/`PHI_POLICY_CLAMPED` (`kinematics.py`, `tests/test_kinematics.py`, `static/studio/context.js`); `finishing_phi`, `cutter_location`, `tool_body_penetrates` (`toolpath/placement.py`, `finishing.py`, `links.py`, the facade); `section_polylines`/`section_contour` (`toolpath/sections.py`, the facade, `tests/test_finishing.py`, `tests/_profile_probe.py`); `entry_moves`/`exit_moves` (`toolpath/links.py`, the facade, tests); `tilt_check` (pipeline, gouges, config, 5 test files); `phi_deg_s` (config, `kinematics.py`) | `grep -rln` | 2026-12-04 | decays |
 | The facade inventory pins exported names | `tests/fixtures/facade_inventory.json` | Read | 2026-12-04 | stable |
 
 ## Unverified assumptions
 
-- **The demo frame count stays under 250,000.** Estimated at about 34k pre-resample finishing joints with a 1 mm stepover and 0.5 mm arcs. Measured in task 1.
+- **The demo frame count stays under 250,000.** The blocked attempt measured 72,961; the 1.75 mm roughing stepover and the `W` gate add frames. Re-measured in task 1.
+- **`SHAFT_BLOCKED_AREA` stays ≤ 5 % on the default demo.** If it doesn't, the implementer stops and reports (task 3.7) rather than tuning silently; the fallback is a broadside widening pass.
+- **The `W` grid (0.25 mm) is fine enough that a `W`-clean path is also clean in the viewer's 0.97 mm voxel audit.** Pinned by the automated audit gate (task 1.6).
 - **Heightmap cells of 0.25 mm keep gouges within 0.1 mm.** Checked by the independent `GOUGE` report (`gouges.py`, unchanged) on demo_head.
-- **Leaving 1.99 mm of residual at the pole is visually acceptable.** That needs an owner look after a carve. `POLE_RESIDUAL` reports it.
+- **Leaving ~2.6 mm of residual at the pole is visually acceptable** (measured 2.558 mm in the blocked attempt). That needs an owner look after a carve. `POLE_RESIDUAL` reports it.
 - **Heat input near the axis is tolerable.** `SLOW_FEED_NEAR_AXIS` quantifies it, but physical over-melt needs a real carve.
 
 ## Superseded claims
 
+- *2026-12-04, this change:* "Roughing plunge safety: stepdown < heated length keeps the shaft above the previous level." **Superseded** (2026-12-05): true vertically, but the shaft overhangs the 2 mm slot by 1.5 mm each side, and the blocked attempt's 85 shaft collisions were lateral. Replaced by the `W` shaft-clearance gate.
+- *2026-12-04, this change:* "At a fixed φ the drop-cut height guarantees clearance by construction." **Superseded** (2026-12-05): it guarantees clearance from the *target*, not from uncut wax.
+- *2026-12-04, this change:* the worker audit as a manual check. **Superseded**: it is an automated node-lane gate (task 1.6).
 - *2026-12-02 plans:* "φ moves during roughing (`tilted-undercut-roughing`)". **Superseded** by the owner's fixed-wrist decision (2026-12-04).
 
 ## Links out
