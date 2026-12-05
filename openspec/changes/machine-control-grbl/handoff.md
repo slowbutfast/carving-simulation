@@ -13,7 +13,7 @@ Read these before delegating anything. They are the contract:
 - **Change Name**: machine-control-grbl
 - **Target Skill**: `openspec-apply-sub` (or `/opsx:apply-sub machine-control-grbl`)
 - **Architecture Paradigm**: Vertical Slice Architecture (VSA). `machine/` is one new slice; it never imports `toolpath`, and generation code never imports `machine`.
-- **Branch**: create `feat/machine-control-grbl` from `main` (which already contains the planning commits `1dcc571` and `66a6a21`).
+- **Branch**: create `feat/machine-control-grbl` from `origin/plan/machine-control-grbl` (the same commits as local `main`: plan `1dcc571`, revision `66a6a21`, this handoff). `origin/main` does **not** have the change directory yet; if `openspec/changes/machine-control-grbl/` is missing, you branched from the wrong ref.
 - **Base**: today's `main`. Do **not** wait for, rebase onto, or touch `feat/fixed-wrist-3dof`: it is parked at its own stop rule (`c00d22c`, unpushed). Task 0.1 records which case applied.
 
 ## 2. Target Context Map
