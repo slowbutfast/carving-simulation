@@ -106,7 +106,7 @@ class TestGoldenDigest(unittest.TestCase):
         self.assertIn("__nonfinite__", text)
 
     def test_the_committed_goldens_are_present_and_current(self):
-        for target in ("base_head", "head_2", "short_stock"):
+        for target in ("base_head", "head_2", "short_stock", "demo_head_box"):
             with self.subTest(target=target):
                 record = json.loads(
                     (ROOT / "tests" / "fixtures" / f"golden_{target}.json").read_text()
@@ -140,7 +140,9 @@ class TestExtractGoldenProvenance(unittest.TestCase):
     @staticmethod
     def _write_metrics(directory: Path, label: str) -> None:
         directory.mkdir(parents=True, exist_ok=True)
-        for index, target in enumerate(("base_head", "head_2", "short_stock")):
+        for index, target in enumerate(
+            ("base_head", "head_2", "short_stock", "demo_head_box")
+        ):
             payload = {
                 "label": label,
                 "digest": {
@@ -170,7 +172,7 @@ class TestExtractGoldenProvenance(unittest.TestCase):
                 self.assertEqual(
                     self.module.main(["after", "--change", "tilt-check-sweep"]), 0
                 )
-            for target in ("base_head", "head_2", "short_stock"):
+            for target in self.module.TARGETS:
                 with self.subTest(target=target):
                     record = json.loads(
                         (fixtures / f"golden_{target}.json").read_text(encoding="utf-8")

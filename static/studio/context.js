@@ -8,12 +8,12 @@ export const DEFAULT_CONFIG = {
   arm_to_pivot_z_mm: 0,
   pivot_to_tip_mm: 60,
   stock: {
-    shape: 'cylinder',
+    shape: 'box',
     R_stock_mm: 40,
     X_stock_mm: 100,
     Y_stock_mm: 120,
-    H_stock_mm: 120,
-    z_plinth_mm: 12,
+    H_stock_mm: 56,
+    z_plinth_mm: 10,
     finish_allowance_mm: 1.5,
     retract_clearance_mm: 6,
   },
@@ -56,7 +56,8 @@ export const WARNING_CODES = new Set([
   'UNREACHABLE_UNDERCUT_AREA',
   'BLADE_BROADSIDE_FEED',
   'GLB_LOAD_FAILED',
-  'PHI_POLICY_CLAMPED',
+  'SLOW_FEED_NEAR_AXIS',
+  'BACK_WEDGE_UNREACHED',
 ]);
 
 export const SLIDER_IDS = ['nose', 'brow', 'cheeks', 'jaw', 'chin'];

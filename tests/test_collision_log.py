@@ -86,10 +86,9 @@ class TestSoftLimitPostPass(unittest.TestCase):
         frames[3]["h"] = 400.0
         frames[4]["h"] = 450.0
         frames[5]["h"] = 500.0
-        frames[7]["phi"] = math.radians(80.0)
         events = toolpath_sim.soft_limit_runs(frames, self.config)
         by_axis = {event["axis"]: event for event in events}
-        self.assertEqual(set(by_axis), {"h", "phi"})
+        self.assertEqual(set(by_axis), {"h"})
         vertical = by_axis["h"]
         self.assertEqual(vertical["frame_range"], [3, 5])
         self.assertEqual(vertical["code"], "SOFT_LIMIT_EXCEEDED")
@@ -97,7 +96,6 @@ class TestSoftLimitPostPass(unittest.TestCase):
         self.assertAlmostEqual(vertical["value"], 500.0 - h_hi, places=6)
         self.assertEqual(vertical["limit"], [h_lo, h_hi])
         self.assertAlmostEqual(vertical["joints"]["h_mm"], 500.0, places=6)
-        self.assertEqual(by_axis["phi"]["frame_range"], [7, 7])
 
     def test_theta_is_compared_wrapped_to_pm_180(self):
         # theta_limits_deg is [-170, 170]; 185 deg wraps to -175 deg and is
@@ -177,7 +175,7 @@ class TestSoftLimitJointRuns(unittest.TestCase):
             first["joints"],
             {"r_mm": 60.0, "theta_deg": 0.0, "h_mm": 55.0, "phi_deg": 0.0},
         )
-        fk = kinematics.forward_kinematics(60.0, 0.0, 55.0, 0.0, self.config)
+        fk = kinematics.forward_kinematics(60.0, 0.0, 55.0, self.config)
         self.assertAlmostEqual(first["wax"]["r_s_mm"], round(fk.r_s, 4))
         self.assertAlmostEqual(first["wax"]["z_s_mm"], round(fk.z_s, 4))
 

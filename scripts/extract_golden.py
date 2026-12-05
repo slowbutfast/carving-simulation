@@ -24,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CHANGES_ROOT = ROOT / "openspec" / "changes"
 FIXTURE_DIR = ROOT / "tests" / "fixtures"
-TARGETS = ("base_head", "head_2", "short_stock")
+TARGETS = ("base_head", "head_2", "short_stock", "demo_head_box")
 DEFAULT_CHANGE = "toolpath-memory"
 
 

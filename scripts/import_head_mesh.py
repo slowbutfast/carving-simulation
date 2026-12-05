@@ -468,6 +468,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="decimation face budget for --source (default: 10,000)",
     )
     parser.add_argument(
+        "--source-meta",
+        type=Path,
+        help=(
+            "JSON object merged into the sidecar's source block (keys: "
+            "generator, generator_commit, generator_evidence, subject, consent, "
+            "licence, licence_notes)"
+        ),
+    )
+    parser.add_argument(
         "--out-dir",
         type=Path,
         default=PRESET_DIR,
@@ -478,12 +487,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.source is not None:
-        stl_path, sidecar_path = import_stl(
-            args.source,
-            args.out_dir,
-            name=args.name or args.source.stem,
-            target_faces=args.target_faces,
-        )
+        source_meta = None
+        if args.source_meta is not None:
+            try:
+                source_meta = json.loads(args.source_meta.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                parser.error(f"cannot read --source-meta {args.source_meta}: {error}")
+        try:
+            stl_path, sidecar_path = import_stl(
+                args.source,
+                args.out_dir,
+                name=args.name or args.source.stem,
+                target_faces=args.target_faces,
+                source_meta=source_meta,
+            )
+        except ValueError as error:
+            parser.error(str(error))
         sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
         decimation = sidecar["decimation"]
         print(

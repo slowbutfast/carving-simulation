@@ -129,7 +129,6 @@ def _unreachable_event(
         values = [float(sample[key]) for sample in samples]
         return [round(min(values), 4), round(max(values), 4)]
 
-    limits = config["limits"]["phi_limits_deg"]
     return {
         "code": "UNREACHABLE_UNDERCUT_AREA",
         "frame_range": None,
@@ -137,8 +136,6 @@ def _unreachable_event(
         "percent": round(float(percent), 4),
         "z_range_mm": span("z_mm"),
         "theta_deg_range": span("theta_deg"),
-        "required_phi_deg_range": span("required_phi_deg"),
-        "phi_limits_deg": [float(limits[0]), float(limits[1])],
     }
 
 
@@ -153,7 +150,6 @@ def _degrees_wrapped(radians: np.ndarray) -> np.ndarray:
 _AXIS_LIMITS = (
     ("r", "r_limits_mm"),
     ("h", "h_limits_mm"),
-    ("phi", "phi_limits_deg"),
     ("theta", "theta_limits_deg"),
 )
 
@@ -165,9 +161,6 @@ def _limit_columns(items: Sequence[Mapping[str, Any]]) -> dict[str, np.ndarray]:
     return {
         "r": np.fromiter((float(item["r"]) for item in items), np.float64, count),
         "h": np.fromiter((float(item["h"]) for item in items), np.float64, count),
-        "phi": np.degrees(
-            np.fromiter((float(item["phi"]) for item in items), np.float64, count)
-        ),
         "theta": _degrees_wrapped(
             np.fromiter((float(item["theta"]) for item in items), np.float64, count)
         ),
@@ -306,7 +299,6 @@ def soft_limit_joint_runs(
             float(joint["r"]),
             float(joint["theta"]),
             float(joint["h"]),
-            float(joint["phi"]),
             config,
         )
         events.append(

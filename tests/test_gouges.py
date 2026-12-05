@@ -82,18 +82,18 @@ class TestSampledGougeRuns(ReleasesClassFixtures, unittest.TestCase):
             [event["frame_range"] for event in report.events], [[0, 4], [12, 12]]
         )
 
-    def test_tilt_check_is_sampled_at_the_link_stride(self):
+    def test_roughing_link_is_sampled_at_the_link_stride(self):
         self.assertEqual(
-            toolpath.gouges.GOUGE_STRIDE_BY_STAGE["tilt_check"],
+            toolpath.gouges.GOUGE_STRIDE_BY_STAGE["roughing_link"],
             toolpath.gouges.GOUGE_LINK_STRIDE,
         )
         frames, _ = self._frames({0, 50, 100})
-        stages = ["tilt_check"] * len(frames)
+        stages = ["roughing_link"] * len(frames)
         report = toolpath_sim.detect_gouges_detailed(
             self.mesh, frames, stages, self.config
         )
         self.assertEqual(
-            [event["stage"] for event in report.events], ["tilt_check"]
+            [event["stage"] for event in report.events], ["roughing_link"]
         )
         self.assertEqual([event["frame_range"] for event in report.events], [[0, 100]])
         self.assertEqual([event["samples"] for event in report.events], [3])
@@ -174,13 +174,13 @@ class TestBatchedGougeEquivalence(ReleasesClassFixtures, unittest.TestCase):
         )
         self.assertEqual(got, want)
 
-    def test_the_sweep_is_sampled_but_reports_no_gouge(self):
-        self.assertIn("tilt_check", self.stages)
+    def test_links_are_sampled_but_the_free_air_lifts_do_not_gouge(self):
+        self.assertIn("roughing_link", self.stages)
         report = toolpath_sim.detect_gouges_detailed(
             self.mesh, self.frames, self.stages, self.config
         )
         self.assertEqual(
-            [event for event in report.events if event["stage"] == "tilt_check"], []
+            [event for event in report.events if event["stage"] == "roughing_link"], []
         )
 
     def test_matches_when_blocks_of_the_path_are_buried(self):

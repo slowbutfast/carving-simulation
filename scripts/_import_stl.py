@@ -14,12 +14,41 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import numpy as np
 import trimesh
 
 ROOT = Path(__file__).resolve().parents[1]
+
+#: Keys ``--source-meta`` may contribute to the sidecar's ``source`` block.
+#: Anything else is a typo or an unvetted provenance field, so the importer
+#: refuses it before writing anything.
+ALLOWED_SOURCE_META_KEYS = (
+    "generator",
+    "generator_commit",
+    "generator_evidence",
+    "subject",
+    "consent",
+    "licence",
+    "licence_notes",
+)
+
+
+def validate_source_meta(source_meta: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return ``source_meta`` as a dict, refusing unknown keys."""
+
+    if source_meta is None:
+        return {}
+    if not isinstance(source_meta, Mapping):
+        raise ValueError("--source-meta must be a JSON object")
+    unknown = sorted(set(source_meta) - set(ALLOWED_SOURCE_META_KEYS))
+    if unknown:
+        raise ValueError(
+            f"--source-meta key {unknown[0]!r} is not allowed; allowed keys are "
+            + ", ".join(ALLOWED_SOURCE_META_KEYS)
+        )
+    return dict(source_meta)
 
 #: 10k faces is about 300x lighter than the 77,886-face source, and this import
 #: verifies the deviation instead of trusting the face budget alone.
@@ -179,13 +208,17 @@ def import_stl(
     target_faces: int = DEFAULT_TARGET_FACES,
     max_hausdorff_mm: float = MAX_HAUSDORFF_MM,
     samples: int = MIN_HAUSDORFF_SAMPLES,
+    source_meta: Mapping[str, Any] | None = None,
 ) -> tuple[Path, Path]:
     """Decimate ``source_path``, verify it, and write ``<name>.stl`` + sidecar.
 
     Nothing is written unless every check passes, and both outputs are replaced
-    atomically after the decimation has been verified.
+    atomically after the decimation has been verified. ``source_meta`` is merged
+    into the sidecar's ``source`` block; its keys are allow-listed and an
+    unknown key aborts before any work.
     """
 
+    meta = validate_source_meta(source_meta)
     if target_faces <= 0:
         raise ValueError("--target-faces must be a positive integer")
     source = Path(source_path)
@@ -221,13 +254,17 @@ def import_stl(
     out_dir.mkdir(parents=True, exist_ok=True)
     stl_path = out_dir / f"{stem}.stl"
     sidecar_path = out_dir / f"{stem}.json"
+    source_block: dict[str, Any] = {
+        "path": _source_label(source),
+        "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "licence": meta.get("licence", "unverified"),
+    }
+    for key in ALLOWED_SOURCE_META_KEYS:
+        if key in meta:
+            source_block[key] = meta[key]
     sidecar: dict[str, Any] = {
         "mesh": stl_path.name,
-        "source": {
-            "path": _source_label(source),
-            "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
-            "licence": "unverified",
-        },
+        "source": source_block,
         "decimation": {
             "faces_before": int(faces_before),
             "faces_after": int(len(mesh.faces)),
