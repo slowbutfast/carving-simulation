@@ -45,6 +45,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import face_sculpt
 import kinematics
+import stock_geometry
+import target_placement
 import toolpath_sim
 from server_support import ROOT, SERVICE_NAME, VERSION
 from server_support.collision_report import _collision_report, _write_collision_log
@@ -74,7 +76,7 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 ACCEPTED_FORMATS = [".stl", ".obj", ".3mf"]
 
 
-PRESET_LABELS = {"base_head": "Base Head"}
+PRESET_LABELS = {"base_head": "Base Head", "demo_head": "Demo Head (face-up)"}
 
 
 app = FastAPI(title="Carving Studio API", version=VERSION)
@@ -171,12 +173,10 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/presets")
 def presets() -> dict[str, Any]:
-    """Bundled model presets discovered from ``presets/*.stl``.
+    """Bundled presets from ``presets/*.stl``; the static entry survives a trimmed deployment."""
 
-    The static entry keeps ``#preset-select`` usable even when the directory is
-    absent (for example in a trimmed deployment).
-    """
-
+    target = kinematics.load_config().get("target_mesh")
+    default_slug = Path(str(target["path"])).stem if target and target.get("path") else None
     entries: list[dict[str, Any]] = []
     if PRESETS_DIR.exists():
         for path in sorted(PRESETS_DIR.glob("*.stl")):
@@ -187,6 +187,7 @@ def presets() -> dict[str, Any]:
                     "slug": slug,
                     "label": PRESET_LABELS.get(slug, slug.replace("_", " ").title()),
                     "path": f"/presets/{path.name}",
+                    "default": slug == default_slug,
                 }
             )
     if not entries:
@@ -196,6 +197,7 @@ def presets() -> dict[str, Any]:
                 "slug": "base_head",
                 "label": "Base Head",
                 "path": "/presets/base_head.stl",
+                "default": default_slug == "base_head",
             }
         )
     return {"presets": entries}
@@ -220,6 +222,19 @@ def _preflight(request: SimulationRequest) -> dict[str, Any]:
     tool_overrides = _overrides(request.tool_cfg)
     if stock_overrides:
         _deep_merge(config, {"stock": stock_overrides})
+        conflict = stock_geometry.stock_shape_conflict(config["stock"], stock_overrides)
+        if conflict is not None:
+            key, message = conflict
+            raise _validation_error(
+                [
+                    {
+                        "code": "STOCK_CFG_INVALID",
+                        "severity": "error",
+                        "message": message,
+                        "axis": key,
+                    }
+                ]
+            )
     if tool_overrides:
         _deep_merge(config, {"tool": tool_overrides})
         blade_length = float(config["tool"]["blade_length_mm"])
@@ -262,7 +277,10 @@ def _run_sculpt_and_sim(
             on_progress(phase, fraction, message)
 
     emit("sculpt", 0.0, "Sculpting")
-    base_mesh = face_sculpt.load_base_head(config)
+    try:
+        base_mesh = face_sculpt.load_base_head(config)
+    except target_placement.PlacementInvalid as error:
+        raise _validation_error([error.diagnostic.as_dict()]) from error
     sliders_enabled = face_sculpt.sliders_enabled(config)
     sculpt = face_sculpt.apply_facial_modifications(base_mesh, request.sliders, config)
     fatal = [d for d in sculpt.diagnostics if d.severity == "error"]
@@ -281,6 +299,8 @@ def _run_sculpt_and_sim(
         # No trajectory was produced, so there is nothing to log.
         raise _validation_error([error.diagnostic().as_dict()]) from error
 
+    if (placement := config.get("target_placement")) is not None:
+        path.collision_log = {**(path.collision_log or {}), "target_placement": placement}
     errors = [d for d in path.diagnostics if d.severity == "error"]
     if errors:
         # SOFT_LIMIT_EXCEEDED and friends: the trajectory is not producible, but

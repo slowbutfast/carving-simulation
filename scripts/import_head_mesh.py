@@ -1,22 +1,42 @@
-"""Convert a downloaded Sketchfab head scan into the preset target mesh.
+"""Convert a downloaded head scan into a preset target mesh.
 
-The simulator's default target is a pre-normalized, watertight head seated on
-the stock plinth, committed as ``presets/head_2.stl`` so local runs and CI carve
-the same geometry.  The raw download is a glTF photogrammetry scan: an open
-surface whose three boundary loops (the neck cut plus the two ear canals) are
-capped here.
+The simulator's presets are pre-normalized, watertight head meshes committed
+under ``presets/`` so local runs and CI carve the same geometry.  Two source
+kinds are accepted:
+
+* A glTF archive (``assets/head_2.zip``): an open photogrammetry surface whose
+  three boundary loops (the neck cut plus the two ear canals) are capped here,
+  the neck is extruded and seated on the plinth, and the result is ``head_2``.
+* A raw ``.stl`` (``assets/demo_head.stl``): already face-up and flat-backed.
+  It is decimated once, verified against the source, normalised (XY footprint
+  centred, min z 0, no rotation) and written as the committed preset.
 
 Usage::
 
     .venv/bin/python scripts/import_head_mesh.py assets/head_2.zip
+    .venv/bin/python scripts/import_head_mesh.py --source assets/demo_head.stl \\
+        --name demo_head --target-faces 10000
 
 The archive is read entirely in memory (``zipfile`` plus a trimesh
 ``ZipResolver`` over the archive's members); nothing is ever extracted to disk.
 Outputs, all in ``presets/``: the STL, the archive's ``license.txt`` as
-``<stem>_license.txt``, and a ``<stem>.json`` sidecar recording the source
-SHA-256 and every transform parameter, so the conversion is reproducible.
+``<stem>_license.txt`` (archive input only), and a ``<stem>.json`` sidecar
+recording the source SHA-256 and every transform parameter, so the conversion
+is reproducible.
 
-Geometry pipeline:
+STL pipeline:
+
+1. Load the single STL mesh; require watertight, consistently wound, positive
+   volume, or refuse.
+2. Decimate to ``--target-faces`` (default 10,000) with
+   ``fast_simplification`` through ``trimesh.Trimesh.simplify_quadric_decimation``.
+3. Measure the symmetric Hausdorff deviation on ``>= 20,000`` surface samples
+   per side; refuse (writing nothing) above 0.3 mm.
+4. Normalise: translate the XY footprint bbox to the origin, seat min z on 0,
+   apply no rotation.
+5. Write the STL and sidecar atomically, only after every check passes.
+
+Geometry pipeline (archive input, unchanged):
 
 1. Load the single glTF mesh and ``merge_vertices()`` (glTF splits vertices per
    attribute seam, so the raw mesh is not even topologically open in the right
@@ -46,6 +66,23 @@ from typing import Any, Sequence
 
 import numpy as np
 import trimesh
+
+try:  # imported as ``scripts.import_head_mesh`` (tests)
+    from scripts._import_stl import (
+        DEFAULT_PLACEMENT,
+        DEFAULT_TARGET_FACES,
+        MAX_HAUSDORFF_MM,
+        MIN_HAUSDORFF_SAMPLES,
+        import_stl,
+    )
+except ImportError:  # pragma: no cover - run as ``python scripts/import_head_mesh.py``
+    from _import_stl import (  # type: ignore[no-redef]
+        DEFAULT_PLACEMENT,
+        DEFAULT_TARGET_FACES,
+        MAX_HAUSDORFF_MM,
+        MIN_HAUSDORFF_SAMPLES,
+        import_stl,
+    )
 
 ROOT = Path(__file__).resolve().parents[1]
 PRESET_DIR = ROOT / "presets"
@@ -409,7 +446,27 @@ def import_head(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("zip_path", type=Path, help="downloaded head_*.zip")
+    parser.add_argument(
+        "zip_path",
+        nargs="?",
+        type=Path,
+        help="downloaded head_*.zip (archive input)",
+    )
+    parser.add_argument(
+        "--source",
+        type=Path,
+        help="a raw .stl source mesh to decimate and normalise",
+    )
+    parser.add_argument(
+        "--name",
+        help="output preset stem (default: the source file stem)",
+    )
+    parser.add_argument(
+        "--target-faces",
+        type=int,
+        default=DEFAULT_TARGET_FACES,
+        help="decimation face budget for --source (default: 10,000)",
+    )
     parser.add_argument(
         "--out-dir",
         type=Path,
@@ -419,6 +476,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-radius-mm", type=float, default=MAX_RADIUS_MM)
     parser.add_argument("--z-plinth-mm", type=float, default=Z_PLINTH_MM)
     args = parser.parse_args(argv)
+
+    if args.source is not None:
+        stl_path, sidecar_path = import_stl(
+            args.source,
+            args.out_dir,
+            name=args.name or args.source.stem,
+            target_faces=args.target_faces,
+        )
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        decimation = sidecar["decimation"]
+        print(
+            f"faces {decimation['faces_before']} -> "
+            f"{decimation['faces_after']}; Hausdorff max "
+            f"{decimation['hausdorff_max_mm']:.4f} mm, mean "
+            f"{decimation['hausdorff_mean_mm']:.4f} mm"
+        )
+        for path in (stl_path, sidecar_path):
+            print(f"wrote {path}")
+        return 0
+
+    if args.zip_path is None:
+        parser.error("provide a head_*.zip archive or --source <mesh.stl>")
     stl_path, license_path, sidecar_path = import_head(
         args.zip_path,
         args.out_dir,

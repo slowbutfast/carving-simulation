@@ -19,7 +19,7 @@ import kinematics  # noqa: E402
 import tool_model  # noqa: E402
 import toolpath_sim  # noqa: E402
 
-from tests._fixtures import load_config  # noqa: E402
+from tests._fixtures import legacy_cylinder_config, load_config  # noqa: E402
 
 
 CONFIG_PATH = ROOT / "machine_config.json"
@@ -58,7 +58,7 @@ def engaged_cone_displacement(a, b, length_mm, samples=17):
 
 class TestConfigAndForwardKinematics(unittest.TestCase):
     def setUp(self):
-        self.config = load_config()
+        self.config = legacy_cylinder_config()
         self.x = self.config["arm_radial_offset_mm"]
         self.h2 = self.config["arm_to_pivot_z_mm"]
         self.p = self.config["pivot_to_tip_mm"]

@@ -5,10 +5,13 @@ stylesheet, and the upload-limit / preset contracts that ``static/upload.js``
 and ``static/app.js`` rely on.
 """
 
+import copy
 import unittest
+import unittest.mock
 
 from fastapi.testclient import TestClient
 
+import kinematics
 import server
 
 
@@ -57,6 +60,49 @@ class ServerUiTest(unittest.TestCase):
         )
         self.assertIsNotNone(entry, presets)
         self.assertTrue(entry.get("label") or entry.get("name"))
+
+    def _presets_with_config(self, config):
+        with unittest.mock.patch.object(
+            kinematics,
+            "load_config",
+            side_effect=lambda *args, **kwargs: copy.deepcopy(config),
+        ):
+            response = self.client.get("/api/presets")
+        self.assertEqual(response.status_code, 200)
+        return response.json().get("presets") or []
+
+    def test_presets_marks_the_configured_target_as_default(self):
+        presets = self._presets_with_config(kinematics.load_config())
+
+        defaults = [preset["id"] for preset in presets if preset.get("default")]
+        self.assertEqual(defaults, ["head_2"], presets)
+        for preset in presets:
+            self.assertIs(
+                preset.get("default"),
+                preset["id"] == "head_2",
+                f"only head_2 is default, got {preset}",
+            )
+
+    def test_presets_marks_an_overridden_target_as_default(self):
+        config = copy.deepcopy(kinematics.load_config())
+        config["target_mesh"]["path"] = "presets/base_head.stl"
+
+        presets = self._presets_with_config(config)
+
+        defaults = [preset["id"] for preset in presets if preset.get("default")]
+        self.assertEqual(defaults, ["base_head"], presets)
+
+    def test_presets_marks_no_entry_when_the_target_is_null(self):
+        config = copy.deepcopy(kinematics.load_config())
+        config["target_mesh"] = None
+
+        presets = self._presets_with_config(config)
+
+        self.assertEqual(
+            [preset["id"] for preset in presets if preset.get("default")], [], presets
+        )
+        for preset in presets:
+            self.assertIs(preset.get("default"), False, preset)
 
 
 if __name__ == "__main__":

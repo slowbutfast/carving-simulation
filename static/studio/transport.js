@@ -6,7 +6,6 @@ import {
   state,
   dom,
   view,
-  hooks,
 } from './context.js';
 import { frameAt } from './decode.js';
 import { setStatusState, showFault } from './status.js';
@@ -47,10 +46,9 @@ export function updateStatusCells(frame, force = false) {
 }
 
 export function play() {
-  if (!state.frames) {
-    if (!state.generating) hooks.sculptAndSimulate();
-    return;
-  }
+  // Generation is user-initiated only: Play (button, menu or keyboard) stays
+  // inert until a toolpath has loaded, and never starts a job by itself.
+  if (!state.frames) return;
   if (state.index >= state.frameCount - 1) {
     state.index = 0;
     view.wax.seek(0);

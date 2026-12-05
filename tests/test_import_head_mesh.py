@@ -1,0 +1,152 @@
+"""The `.stl` import path and the committed `demo_head` preset.
+
+`scripts/import_head_mesh.py` accepts a `.stl` source, decimates it with
+``fast_simplification`` (through trimesh), fails when the symmetric Hausdorff
+deviation exceeds 0.3 mm, normalises the footprint/min-z, and writes the mesh
+plus a provenance sidecar atomically. ``assets/demo_head.stl`` is gitignored
+source material; the committed ``presets/demo_head.{stl,json}`` must be a real
+import of it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import trimesh
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts import import_head_mesh  # noqa: E402
+
+PRESET_STL = ROOT / "presets" / "demo_head.stl"
+PRESET_JSON = ROOT / "presets" / "demo_head.json"
+SOURCE_STL = ROOT / "assets" / "demo_head.stl"
+
+HAVE_FAST_SIMPLIFICATION = (
+    importlib.util.find_spec("fast_simplification") is not None
+)
+needs_fast_simplification = unittest.skipUnless(
+    HAVE_FAST_SIMPLIFICATION,
+    "fast_simplification is not installed; the STL import path cannot run",
+)
+
+
+class TestCommittedDemoHeadPreset(unittest.TestCase):
+    """The committed files, independent of whether the decimator is installed."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mesh = trimesh.load(PRESET_STL, force="mesh")
+        cls.sidecar = json.loads(PRESET_JSON.read_text(encoding="utf-8"))
+
+    def test_mesh_is_valid_bounded_and_normalised(self):
+        mesh = self.mesh
+        self.assertTrue(mesh.is_watertight)
+        self.assertTrue(mesh.is_winding_consistent)
+        self.assertGreater(float(mesh.volume), 0.0)
+        self.assertLessEqual(len(mesh.faces), 10_000)
+        self.assertAlmostEqual(float(mesh.bounds[0][2]), 0.0, delta=1e-6)
+        centre_xy = (
+            (mesh.bounds[0][:2] + mesh.bounds[1][:2]) / 2.0
+        )
+        np.testing.assert_allclose(centre_xy, [0.0, 0.0], atol=1e-6)
+
+    @unittest.skipUnless(SOURCE_STL.exists(), "source asset is not present")
+    def test_extents_match_the_source_within_the_decimation_bound(self):
+        source = trimesh.load(SOURCE_STL, force="mesh")
+        np.testing.assert_allclose(
+            self.mesh.extents, source.extents, atol=0.3
+        )
+
+    def test_sidecar_records_provenance_and_the_default_placement(self):
+        sidecar = self.sidecar
+        self.assertEqual(sidecar["mesh"], "demo_head.stl")
+        self.assertEqual(len(sidecar["source"]["sha256"]), 64)
+        self.assertEqual(sidecar["source"]["licence"], "unverified")
+        if SOURCE_STL.exists():
+            self.assertEqual(
+                sidecar["source"]["sha256"],
+                hashlib.sha256(SOURCE_STL.read_bytes()).hexdigest(),
+            )
+        decimation = sidecar["decimation"]
+        for key in ("faces_before", "faces_after", "hausdorff_max_mm",
+                    "hausdorff_mean_mm"):
+            self.assertIn(key, decimation)
+        self.assertGreater(decimation["faces_before"], decimation["faces_after"])
+        self.assertLessEqual(decimation["hausdorff_max_mm"], 0.3)
+        self.assertIn("translation_mm", sidecar["transform"])
+        placement = sidecar["placement"]
+        self.assertEqual(placement["mode"], "top_anchored")
+        self.assertEqual(placement["relief_depth_mm"], 35)
+        self.assertEqual(placement["top_margin_mm"], 0.5)
+        self.assertEqual(placement["axis_xy_mm"], [0, 0])
+        self.assertIsNone(placement["fit_margin_mm"])
+
+
+@needs_fast_simplification
+class TestStlImport(unittest.TestCase):
+    """The importer behaviour on small, fast synthetic meshes."""
+
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tempdir.cleanup)
+        self.base = Path(self.tempdir.name)
+        source = trimesh.creation.icosphere(subdivisions=4, radius=10.0)
+        self.source = self.base / "synthetic.stl"
+        source.export(self.source, file_type="stl")
+
+    def test_excess_deviation_aborts_and_writes_nothing(self):
+        out = self.base / "out"
+        with self.assertRaises(ValueError) as caught:
+            import_head_mesh.import_stl(
+                self.source, out, name="synthetic", target_faces=200
+            )
+        message = str(caught.exception)
+        self.assertIn("Hausdorff", message)
+        self.assertIn("0.3", message)
+        self.assertFalse(out.exists() and any(out.iterdir()))
+
+    def test_the_stl_path_is_deterministic(self):
+        first = self.base / "first"
+        second = self.base / "second"
+        stl_a, json_a = import_head_mesh.import_stl(
+            self.source, first, name="synthetic", target_faces=500
+        )
+        stl_b, json_b = import_head_mesh.import_stl(
+            self.source, second, name="synthetic", target_faces=500
+        )
+        self.assertEqual(stl_a.read_bytes(), stl_b.read_bytes())
+        self.assertEqual(json_a.read_bytes(), json_b.read_bytes())
+
+    def test_output_is_normalised_and_provenanced(self):
+        out = self.base / "out"
+        stl_path, sidecar_path = import_head_mesh.import_stl(
+            self.source, out, name="synthetic", target_faces=500
+        )
+        mesh = trimesh.load(stl_path, force="mesh")
+        self.assertTrue(mesh.is_watertight)
+        self.assertLessEqual(len(mesh.faces), 500)
+        self.assertAlmostEqual(float(mesh.bounds[0][2]), 0.0, delta=1e-6)
+        centre = (mesh.bounds[0][:2] + mesh.bounds[1][:2]) / 2.0
+        np.testing.assert_allclose(centre, [0.0, 0.0], atol=1e-6)
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        self.assertEqual(sidecar["mesh"], "synthetic.stl")
+        self.assertEqual(
+            sidecar["source"]["sha256"],
+            hashlib.sha256(self.source.read_bytes()).hexdigest(),
+        )
+        self.assertEqual(sidecar["source"]["licence"], "unverified")
+        self.assertEqual(sidecar["placement"]["mode"], "top_anchored")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

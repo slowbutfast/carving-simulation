@@ -15,12 +15,13 @@
     "heated_length_mm": 14.0
   },
   "stock": {
+    "shape": "cylinder",
     "R_stock_mm": 40.0,
     "H_stock_mm": 120.0,
     "z_plinth_mm": 10.0,
     "finish_allowance_mm": 1.5,
     "retract_clearance_mm": 6.0,
-    "note": "Cylindrical stock dimensions are owner-configurable and unverified until measured; the CAD block is only a placeholder."
+    "note": "Stock shape is cylinder (R_stock_mm) or box (X_stock_mm x Y_stock_mm); dimensions are owner-configurable and unverified until measured. The CAD block is only a placeholder."
   },
   "feeds": {
     "feed_cut_mm_s": 20.0,

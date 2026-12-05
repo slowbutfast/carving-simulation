@@ -84,6 +84,12 @@ export function populatePresetMenu() {
 }
 
 export async function loadPresets() {
+  // Every trigger (button, menu, direct call) reads `state.presetsReady`; the
+  // action button is also held disabled for the round trip for visible feedback.
+  // Clear it before the fetch and raise it in `finally` on both paths.
+  const simulateButton = dom['simulate-button'];
+  if (simulateButton) simulateButton.disabled = true;
+  state.presetsReady = false;
   try {
     const body = await requestJson('Load presets', '/api/presets');
     state.presets = (body && body.presets) || [];
@@ -95,17 +101,22 @@ export async function loadPresets() {
         option.textContent = preset.label || preset.name || preset.id;
         dom['preset-select'].appendChild(option);
       }
-      if (state.presets.length) dom['preset-select'].value = state.presets[0].id;
+      const selected = state.presets.find((preset) => preset.default) ?? state.presets[0];
+      if (selected) dom['preset-select'].value = selected.id;
     }
     populatePresetMenu();
   } catch (error) {
     if (dom['preset-select']) {
-      dom['preset-select'].innerHTML = '<option value="base_head">Base Head</option>';
+      dom['preset-select'].innerHTML =
+        '<option value="" selected>Configured default</option>';
     }
     if (dom['menu-presets']) {
       dom['menu-presets'].innerHTML = '<div class="menu-section-label">Presets Unavailable</div>';
     }
     setStatusText(`Preset API error: ${error.message}`);
+  } finally {
+    if (simulateButton) simulateButton.disabled = false;
+    state.presetsReady = true;
   }
 }
 

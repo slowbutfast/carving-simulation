@@ -15,9 +15,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import face_sculpt  # noqa: E402
+import kinematics  # noqa: E402
+import target_placement  # noqa: E402
 from tests._tiers import ReleasesClassFixtures  # noqa: E402
 
-from tests._fixtures import load_config  # noqa: E402
+from tests._fixtures import box_stock, legacy_cylinder_config  # noqa: E402
 
 
 class TestFacialSculpting(ReleasesClassFixtures, unittest.TestCase):
@@ -28,7 +30,7 @@ class TestFacialSculpting(ReleasesClassFixtures, unittest.TestCase):
         # Pinned to the analytic ellipsoid preset: `machine_config.json` points
         # `target_mesh.path` at the pre-normalized `head_2`, which has no
         # landmark sidecar (see TestHead2Target).
-        cls.config = load_config(target_mesh=None)
+        cls.config = legacy_cylinder_config(target_mesh=None)
         cls.base = face_sculpt.load_base_head(cls.config)
         cls.landmarks = face_sculpt.load_landmarks(cls.config)
 
@@ -85,6 +87,108 @@ class TestFacialSculpting(ReleasesClassFixtures, unittest.TestCase):
         self.assertIn("STOCK_BOUNDS_EXCEEDED", codes)
         err = next(d for d in result.diagnostics if d.code == "STOCK_BOUNDS_EXCEEDED")
         self.assertEqual(err.severity, "error")
+        self.assertEqual(err.axis, "r", "a cylinder names the radial axis")
+
+
+class TestBoxStockContainment(unittest.TestCase):
+    """Box stock: containment uses the faces, and the diagnostic names the axis.
+
+    The stock here still carries the legacy ``R_stock_mm`` (40 mm), so a
+    radius-based implementation would reject the (40, 55) vertex at radius 68.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        config = copy.deepcopy(legacy_cylinder_config())
+        config["stock"] = {
+            **config["stock"],
+            "shape": "box",
+            "X_stock_mm": 100.0,
+            "Y_stock_mm": 120.0,
+            "H_stock_mm": 56.0,
+        }
+        cls.config = kinematics.load_config(config)
+
+    @staticmethod
+    def _vertices(*points) -> trimesh.Trimesh:
+        vertices = np.asarray(points, dtype=np.float64)
+        return trimesh.Trimesh(
+            vertices=vertices,
+            faces=[[0, 1, 2]],
+            process=False,
+        )
+
+    def test_a_vertex_past_the_x_face_names_the_x_axis(self):
+        diagnostics = face_sculpt.stock_violations(
+            self._vertices([49.0, 0.0, 30.0], [40.0, 55.0, 30.0]), self.config
+        )
+        self.assertEqual([d.axis for d in diagnostics], ["x"])
+        self.assertEqual(diagnostics[0].code, "STOCK_BOUNDS_EXCEEDED")
+        self.assertEqual(diagnostics[0].severity, "error")
+        self.assertAlmostEqual(diagnostics[0].value, 49.0, places=9)
+
+    def test_a_vertex_inside_both_faces_is_accepted(self):
+        # radius 68 but |x| = 40 <= 48.5 and |y| = 55 <= 58.5.
+        self.assertEqual(
+            face_sculpt.stock_violations(
+                self._vertices([40.0, 55.0, 30.0]), self.config
+            ),
+            [],
+        )
+
+    def test_a_vertex_past_the_y_face_names_the_y_axis(self):
+        diagnostics = face_sculpt.stock_violations(
+            self._vertices([0.0, 59.0, 30.0], [0.0, 30.0, 30.0]), self.config
+        )
+        self.assertEqual([d.axis for d in diagnostics], ["y"])
+
+    def test_the_stock_top_is_still_reported_as_z(self):
+        diagnostics = face_sculpt.stock_violations(
+            self._vertices([0.0, 0.0, 30.0], [0.0, 0.0, 57.0]), self.config
+        )
+        self.assertEqual([d.axis for d in diagnostics], ["z"])
+
+    def test_deformation_outside_the_box_reports_the_face_axis(self):
+        config = copy.deepcopy(self.config)
+        config["stock"]["X_stock_mm"] = 30.0
+        config = kinematics.load_config(config)
+        base = face_sculpt.build_base_head(config)
+        result = face_sculpt.apply_facial_modifications(base, {}, config)
+        exceeded = [
+            d for d in result.diagnostics if d.code == "STOCK_BOUNDS_EXCEEDED"
+        ]
+        self.assertTrue(exceeded, [d.as_dict() for d in result.diagnostics])
+        self.assertEqual(exceeded[0].axis, "x")
+        self.assertFalse(result.ok)
+
+
+class TestDemoHeadPlacementInSculpt(unittest.TestCase):
+    """`load_base_head` places the bust before sculpting, and rejects a bad floor."""
+
+    @staticmethod
+    def _config(**placement):
+        config = legacy_cylinder_config()
+        target = dict(config.get("target_mesh") or {})
+        target["path"] = "presets/demo_head.stl"
+        if placement:
+            target["placement"] = placement
+        config["target_mesh"] = target
+        config["stock"] = box_stock()
+        return config
+
+    def test_the_placed_mesh_is_inside_the_box_stock(self):
+        config = self._config()
+        mesh = face_sculpt.load_base_head(config)
+        self.assertTrue(mesh.is_watertight)
+        self.assertEqual(face_sculpt.stock_violations(mesh, config), [])
+        result = face_sculpt.apply_facial_modifications(mesh, {}, config)
+        self.assertTrue(result.ok, [d.as_dict() for d in result.diagnostics])
+
+    def test_a_floor_below_the_plinth_raises_placement_invalid(self):
+        config = self._config(relief_depth_mm=50.0)
+        with self.assertRaises(target_placement.PlacementInvalid) as caught:
+            face_sculpt.load_base_head(config)
+        self.assertIn("z_floor = 5.5 < z_plinth = 10", str(caught.exception))
 
 
 class TestSignedDistanceConvention(unittest.TestCase):

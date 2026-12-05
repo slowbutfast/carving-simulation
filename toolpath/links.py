@@ -15,6 +15,7 @@ import trimesh
 
 import tool_model
 from kinematics import DiagnosticCollector
+from stock_geometry import stock_circumradius
 
 from .joints import _tip_joint
 from .placement import tool_body_penetrates
@@ -28,13 +29,17 @@ from .placement import tool_body_penetrates
 def _safe_radius(config: Mapping[str, Any], sign: float, phi: float) -> float:
     """Radial standoff that clears the stock on the requested side of the axis.
 
-    On the negative-r side the CAD travel ends at ``r_min`` (about -51 mm), so
-    the generic ``R + clearance + extent`` radius can exceed what the machine
-    can reach. Clamp it to the travel while keeping the stock+retract minimum.
+    The stock wall is at the circumradius on the requested side (``R_stock`` for
+    a cylinder, the half-diagonal for a box). On the negative-r side the CAD
+    travel ends at ``r_min`` (about -51 mm); the generic
+    ``circumradius + clearance + extent`` radius can exceed what the machine can
+    reach, so it is clamped to the travel while keeping the stock+retract
+    minimum. Callers that must not silently lose clearance use
+    :func:`_radial_clearance_ok` and retract vertically instead.
     """
 
     stock = config["stock"]
-    minimum = float(stock["R_stock_mm"]) + float(
+    minimum = stock_circumradius(stock) + float(
         stock.get("retract_clearance_mm", 6.0)
     )
     target = minimum + tool_model.radial_support_extent(phi, config)
@@ -42,6 +47,23 @@ def _safe_radius(config: Mapping[str, Any], sign: float, phi: float) -> float:
         return target
     r_min = float(config["limits"]["r_limits_mm"][0])
     return max(minimum, min(target, abs(r_min) - 1.0))
+
+
+def _radial_clearance_ok(config: Mapping[str, Any], sign: float) -> bool:
+    """True when a radial move to the ``phi = 0`` clearance pose is in travel.
+
+    The clearance radius is a stock standoff, not a machine limit: on the
+    negative branch of a wide box it sits outside ``r_limits_mm``. A caller that
+    finds it unreachable lifts vertically at the current (r, theta), traverses
+    above the stock and descends at the destination instead. A cylinder's
+    clamped clearance radius is always inside the travel, so its links are
+    unchanged.
+    """
+
+    radius = _safe_radius(config, sign, 0.0)
+    lo, hi = (float(value) for value in config["limits"]["r_limits_mm"])
+    joint_r = sign * radius + float(config["arm_radial_offset_mm"])
+    return lo - 1e-9 <= joint_r <= hi + 1e-9
 
 
 def _tool_body_clearance(config: Mapping[str, Any], phi: float = 0.0) -> float:
@@ -133,6 +155,24 @@ def exit_moves(
     safe_z = height_stock + clearance
     p = float(config["pivot_to_tip_mm"])
     r_tip = float(math.hypot(tip[0], tip[1]))
+
+    if not _radial_clearance_ok(config, sign):
+        # Vertical exit: the joint cannot hold a radial clearance on this side
+        # (a wide box's negative branch), so lift straight up at the cut and
+        # re-pitch above the stock instead of sliding out radially.
+        lift = max(0.0, safe_z - float(tip[2]))
+        start = tip + np.array([0.0, 0.0, min(1.0, lift)])
+        column = _clear_line(
+            max(0.0, lift - 1.0), start, np.array([0.0, 0.0, 1.0])
+        )
+        if lift > 0.0 and _body_clear(
+            mesh, column, [axis] * len(column), config, theta
+        ):
+            overhead = np.array([tip[0], tip[1], safe_z])
+            return [
+                _tip_joint(overhead, phi, theta, config, collector),
+                _tip_joint(overhead, 0.0, theta, config, collector),
+            ]
 
     # The tip of a CL pose sits ``tip_r + kerf`` off the surface, i.e. its
     # *heater* is already in contact: a cone flank opens back towards the wrist
@@ -244,6 +284,15 @@ def entry_moves(
     # that keeps h valid, then slide down to the contact.
     pitch_z = max(zs, h_min - p * math.cos(phi) + 1.0)
     pitch_z = min(pitch_z, height_stock + clearance)
+    if not _radial_clearance_ok(config, sign):
+        # Vertical entry: the joint cannot hold the clearance radius on this
+        # side, so stay above the stock and descend onto the run vertically.
+        overhead = np.array([tip[0], tip[1], height_stock + clearance])
+        return [
+            _tip_joint(overhead, 0.0, theta, config, collector),
+            _tip_joint(overhead, phi, theta, config, collector),
+            _tip_joint(tip, phi, theta, config, collector),
+        ]
     # Pitch outside the stock: the reference point sits at the clearance radius
     # while the wrist rotates, then the tool slides onto the contact point.
     ref = outward * _safe_radius(config, sign, phi) + np.array([0.0, 0.0, pitch_z])

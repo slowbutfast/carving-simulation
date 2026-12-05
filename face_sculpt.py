@@ -4,8 +4,9 @@ The base head is a watertight icosphere-based ellipsoid facing +X at theta = 0
 and seated on the cylindrical plinth (bottom at ``z_plinth_mm``). Facial
 features are displaced along vertex normals with a Gaussian RBF weighted by a
 ``cKDTree`` radius query. A displacement-gradient fold guard prevents
-self-intersection, and a cylindrical stock containment check returns a
-structured ``STOCK_BOUNDS_EXCEEDED`` error instead of clipping the face.
+self-intersection, and a shape-aware stock containment check (cylinder radius or
+box faces, through ``stock_geometry``) returns a structured
+``STOCK_BOUNDS_EXCEEDED`` error instead of clipping the face.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ import trimesh
 from scipy.spatial import cKDTree
 
 import kinematics
+import stock_geometry
+import target_placement
 from kinematics import Diagnostic, DiagnosticCollector
 
 ROOT = Path(__file__).resolve().parent
@@ -156,8 +159,42 @@ def sliders_enabled(config: Mapping[str, Any] | None = None) -> bool:
     return landmarks_path(config).exists()
 
 
+def placement_block(
+    config: Mapping[str, Any] | None = None,
+    mesh_path: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """The top-anchored placement block for the active mesh, or ``None``.
+
+    The defaults live with the mesh (``presets/<stem>.json``) so selecting the
+    preset through ``mesh_path`` picks them up; ``config.target_mesh.placement``
+    overrides them key by key (a different ``mode`` disables placement).
+    """
+
+    mesh = Path(mesh_path) if mesh_path is not None else resolve_mesh_path(config)
+    block: dict[str, Any] = {}
+    sidecar = mesh.with_suffix(".json")
+    if sidecar.exists():
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        found = payload.get("placement") if isinstance(payload, Mapping) else None
+        if isinstance(found, Mapping):
+            block.update(found)
+    target = config.get("target_mesh") if isinstance(config, Mapping) else None
+    override = target.get("placement") if isinstance(target, Mapping) else None
+    if isinstance(override, Mapping):
+        block.update(override)
+    if str(block.get("mode", "")) != target_placement.PLACEMENT_MODE_TOP_ANCHORED:
+        return None
+    return block
+
+
 def load_base_head(config: Mapping[str, Any] | None = None) -> trimesh.Trimesh:
-    """Load the configured target mesh, generating the preset if it is missing."""
+    """Load the configured target mesh, applying top-anchored placement.
+
+    A mesh whose sidecar (or ``config.target_mesh.placement``) carries a
+    ``top_anchored`` block is placed for the configured stock and the report is
+    attached as ``mesh.metadata["target_placement"]``; meshes without a block
+    (``head_2``, ``base_head``) are returned exactly as the file stores them.
+    """
 
     path = resolve_mesh_path(config)
     if path == BASE_STL and not path.exists():
@@ -170,6 +207,18 @@ def load_base_head(config: Mapping[str, Any] | None = None) -> trimesh.Trimesh:
     mesh = trimesh.load(path, force="mesh")
     if not isinstance(mesh, trimesh.Trimesh):  # pragma: no cover - defensive
         raise TypeError(f"{path.name} did not load as a single Trimesh")
+    block = placement_block(config, path)
+    if block is not None:
+        stock = config.get("stock") if isinstance(config, Mapping) else None
+        if not isinstance(stock, Mapping):
+            raise ValueError("target placement requires config.stock")
+        mesh, report = target_placement.place_target(mesh, stock, block)
+        if mesh.metadata is None:
+            mesh.metadata = {}
+        mesh.metadata["target_placement"] = report
+        if isinstance(config, dict):
+            # The server payload and the collision-log header carry this report.
+            config["target_placement"] = report
     return mesh
 
 
@@ -240,39 +289,45 @@ def mesh_integrity(mesh: trimesh.Trimesh) -> tuple[bool, list[str]]:
 def stock_violations(
     mesh: trimesh.Trimesh, config: Mapping[str, Any]
 ) -> list[Diagnostic]:
+    """``STOCK_BOUNDS_EXCEEDED`` for the vertices outside the shrunk stock.
+
+    Containment is shape-aware (``stock_geometry``): a cylinder names the ``r``
+    axis, a box the offending face (``x`` or ``y``); ``z`` is reported for both.
+    """
+
     stock = config["stock"]
-    r_limit = float(stock["R_stock_mm"]) - float(stock["finish_allowance_mm"])
-    z_limit = float(stock["H_stock_mm"])
+    allowance = float(stock["finish_allowance_mm"])
     vertices = np.asarray(mesh.vertices, dtype=np.float64)
-    radial = np.linalg.norm(vertices[:, :2], axis=1)
     diagnostics: list[Diagnostic] = []
-    max_r = float(radial.max()) if len(radial) else 0.0
-    if max_r > r_limit + 1e-6:
-        diagnostics.append(
-            Diagnostic(
-                code="STOCK_BOUNDS_EXCEEDED",
-                severity="error",
-                message=(
-                    f"sculpted mesh radius {max_r:.3f} mm exceeds "
-                    f"R_stock - finish_allowance = {r_limit:.3f} mm"
-                ),
-                axis="r",
-                value=max_r,
+    for violation in stock_geometry.stock_violations(
+        vertices, stock, allowance=allowance
+    ):
+        axis = str(violation["axis"])
+        value = float(violation["value"])
+        limit = float(violation["limit"])
+        if axis == "z":
+            message = (
+                f"sculpted mesh z range [{float(violation['min']):.3f}, "
+                f"{float(violation['max']):.3f}] mm exceeds "
+                f"stock [0, {limit:.3f}] mm"
             )
-        )
-    max_z = float(vertices[:, 2].max()) if len(vertices) else 0.0
-    min_z = float(vertices[:, 2].min()) if len(vertices) else 0.0
-    if max_z > z_limit + 1e-6 or min_z < -1e-6:
+        elif axis == "r":
+            message = (
+                f"sculpted mesh radius {value:.3f} mm exceeds "
+                f"R_stock - finish_allowance = {limit:.3f} mm"
+            )
+        else:
+            message = (
+                f"sculpted mesh |{axis}| {value:.3f} mm exceeds the stock face "
+                f"limit {limit:.3f} mm"
+            )
         diagnostics.append(
             Diagnostic(
                 code="STOCK_BOUNDS_EXCEEDED",
                 severity="error",
-                message=(
-                    f"sculpted mesh z range [{min_z:.3f}, {max_z:.3f}] mm exceeds "
-                    f"stock [0, {z_limit:.3f}] mm"
-                ),
-                axis="z",
-                value=max_z,
+                message=message,
+                axis=axis,
+                value=value,
             )
         )
     return diagnostics

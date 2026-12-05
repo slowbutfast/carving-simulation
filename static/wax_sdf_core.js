@@ -3,9 +3,12 @@
  *
  * Zero DOM / Three.js imports so it runs natively under `node --test`.
  *
- * Stock is a solid cylinder z in [0, H_stock] with radius R_stock, stored as a
- * single float32 128^3 (or configurable) grid initialized with the exact
- * Euclidean cylinder SDF and padded by at least 2 voxels on every side.
+ * Stock is a solid cylinder (radius `R_stock`, z in [0, H_stock]) or an
+ * axis-aligned box (`X_stock` x `Y_stock`, z in [0, H_stock]) selected by
+ * `shape`, stored as a single float32 128^3 (or configurable) grid initialized
+ * with the exact Euclidean stock SDF and padded by at least 2 voxels on every
+ * side. The grid span is `max(2R, H)` for a cylinder and `max(X, Y, H)` for a
+ * box.
  *
  * The heated blade prism (blade_thickness x blade_width x heated_length in the
  * tool frame (a_n, a_w, u)) inflated by melt_kerf is subtracted with
@@ -94,6 +97,19 @@ export function cylinderSDF(x, y, z, R, H) {
 }
 
 /**
+ * Exact Euclidean signed distance to an axis-aligned box stock
+ * (x in [-X/2, X/2], y in [-Y/2, Y/2], z in [0, H]); negative inside.
+ */
+export function boxSDF(x, y, z, X, Y, H) {
+  const qx = Math.abs(x) - X / 2;
+  const qy = Math.abs(y) - Y / 2;
+  const qz = Math.abs(z - H / 2) - H / 2;
+  const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0));
+  const inside = Math.min(Math.max(Math.max(qx, qy), qz), 0);
+  return outside + inside;
+}
+
+/**
  * Conservative maximum displacement of the heated blade's reference point and
  * its `engagedLength`-distant base between two poses.  A swept-stamp bound.
  */
@@ -171,7 +187,7 @@ function toolFrame(pose) {
 }
 
 /** Rounded-box SDF in the local (a_n, a_w, s) frame; negative inside. */
-function boxSDF(ln, lw, ls, center, half) {
+function roundedBoxSDF(ln, lw, ls, center, half) {
   const qn = Math.abs(ln - center[0]) - half[0];
   const qw = Math.abs(lw - center[1]) - half[1];
   const qs = Math.abs(ls - center[2]) - half[2];
@@ -197,24 +213,36 @@ export function heatedSDF(point, pose, tool = DEFAULT_TOOL) {
   const hw = (tool.bladeWidth ?? DEFAULT_TOOL.bladeWidth) / 2;
   const hl = (tool.heatedLength ?? tool.bladeLength ?? DEFAULT_TOOL.heatedLength) / 2;
   const kerf = tool.meltKerf ?? DEFAULT_TOOL.meltKerf;
-  return boxSDF(ln, lw, ls, [0, 0, hl], [ht, hw, hl]) - kerf;
+  return roundedBoxSDF(ln, lw, ls, [0, 0, hl], [ht, hw, hl]) - kerf;
 }
 
 export class WaxSDFCore {
   constructor({
+    shape = 'cylinder',
     R_stock = 40,
+    X_stock = 100,
+    Y_stock = 120,
     H_stock = 120,
     gridN = 64,
     chunkSize = 16,
     paddingVoxels = 2,
   } = {}) {
+    this.shape = shape === 'box' ? 'box' : 'cylinder';
     this.R_stock = Number(R_stock);
+    this.X_stock = Number(X_stock);
+    this.Y_stock = Number(Y_stock);
     this.H_stock = Number(H_stock);
     this.N = Number(gridN);
     this.chunkSize = Number(chunkSize);
     this.paddingVoxels = Math.max(2, Number(paddingVoxels) || 2);
-    this.voxelSize =
-      Math.max(2 * this.R_stock, this.H_stock) / Math.max(4, this.N - 4);
+    // The grid must hold the whole footprint plus the exterior padding, so its
+    // span is the largest stock extent: `max(2R, H)` for a cylinder and
+    // `max(X, Y, H)` for a box.
+    const spanTarget =
+      this.shape === 'box'
+        ? Math.max(this.X_stock, this.Y_stock, this.H_stock)
+        : Math.max(2 * this.R_stock, this.H_stock);
+    this.voxelSize = spanTarget / Math.max(4, this.N - 4);
     const span = this.N * this.voxelSize;
     this.origin = {
       x: -span / 2,
@@ -228,11 +256,17 @@ export class WaxSDFCore {
     this.modified = false;
     this._dirty = new Set();
     this._allDirty = true;
+    /** Analytic stock distance, negative inside; `_initialize` and `query` share it. */
+    this.stockSDF =
+      this.shape === 'box'
+        ? (x, y, z) => boxSDF(x, y, z, this.X_stock, this.Y_stock, this.H_stock)
+        : (x, y, z) => cylinderSDF(x, y, z, this.R_stock, this.H_stock);
     this._initialize();
   }
 
   _initialize() {
-    const { N, voxelSize: v, origin, R_stock: R, H_stock: H } = this;
+    const { N, voxelSize: v, origin } = this;
+    const stockSDF = this.stockSDF;
     let index = 0;
     for (let k = 0; k < N; k++) {
       const z = origin.z + k * v;
@@ -240,7 +274,7 @@ export class WaxSDFCore {
         const y = origin.y + j * v;
         for (let i = 0; i < N; i++) {
           const x = origin.x + i * v;
-          this.data[index++] = cylinderSDF(x, y, z, R, H) + 1e-3;
+          this.data[index++] = stockSDF(x, y, z) + 1e-3;
         }
       }
     }
@@ -262,15 +296,15 @@ export class WaxSDFCore {
     return this.data[this.idx(i, j, k)];
   }
 
-  /** Trilinear SDF query (exact analytic cylinder before any subtraction). */
+  /** Trilinear SDF query (exact analytic stock SDF before any subtraction). */
   query(x, y, z) {
-    if (!this.modified) return cylinderSDF(x, y, z, this.R_stock, this.H_stock);
+    if (!this.modified) return this.stockSDF(x, y, z);
     const { N, voxelSize: v, origin } = this;
     const gx = (x - origin.x) / v;
     const gy = (y - origin.y) / v;
     const gz = (z - origin.z) / v;
     if (gx < 0 || gy < 0 || gz < 0 || gx > N - 1 || gy > N - 1 || gz > N - 1) {
-      return cylinderSDF(x, y, z, this.R_stock, this.H_stock);
+      return this.stockSDF(x, y, z);
     }
     const i0 = Math.min(N - 2, Math.floor(gx));
     const j0 = Math.min(N - 2, Math.floor(gy));

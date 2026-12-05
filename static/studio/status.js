@@ -30,6 +30,23 @@ export function setStatusState(label, tone) {
   cell.textContent = label;
 }
 
+/**
+ * The idle load state: the studio holds no toolpath yet, so the status bar
+ * prompts for the click and the transport dock stays inert. Generation is
+ * user-initiated only (#simulate-button or the Sculpt & Simulate menu item).
+ */
+export function showIdleState() {
+  setStatusState('READY', '');
+  setStatusText('Select a model and click SCULPT & SIMULATE');
+  if (dom['sculpt-hint']) dom['sculpt-hint'].textContent = 'no toolpath yet';
+  // The markup already starts these disabled; assert it rather than inherit it.
+  for (const button of ['playBtn', 'nextBtn', 'prevBtn', 'endBtn']) {
+    if (dom[button]) dom[button].disabled = true;
+  }
+  if (dom['sim-scrubber']) dom['sim-scrubber'].disabled = true;
+  if (dom['sim-time']) dom['sim-time'].textContent = '0.00 / 0.00 s';
+}
+
 export function showFault(code, body = null) {
   state.faultCode = code;
   const warning = WARNING_CODES.has(code);
@@ -169,7 +186,10 @@ export function handleCollision(message) {
 
 export function handleWaxStatus(message) {
   if (message.type === 'ready') {
-    if (dom['sculpt-hint']) {
+    // The grid note is informational. It must not clobber the idle
+    // "no toolpath yet" prompt (`generate-on-demand`), and after a load the
+    // hint belongs to the frame count.
+    if (dom['sculpt-hint'] && state.frames) {
       dom['sculpt-hint'].textContent =
         `Wax grid ${message.gridN}^3 · ${message.voxelSize.toFixed(2)} mm voxel`;
     }

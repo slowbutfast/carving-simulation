@@ -20,11 +20,32 @@ The UI SHALL reuse `static/upload.js` and `static/threemf.js` to validate `.stl`
 - **THEN** `checkUploadAllowed` refuses the upload immediately with a descriptive message in `#model-note` and `#status-text` without sending a network request
 
 ### Requirement: Facial sculpt controls, CAD rig controls, transport dock, and 5-cell fault/warning telemetry
-The sidebar SHALL provide facial sculpt `.xp-slider` controls (`nose`, `brow`, `cheeks`, `jaw`, `chin`), stock/preset inputs (`R_stock`, `H_stock`, `demo`/`standard`, `Show Target Ghost`, `Machine Detail: Full / Tool Only` defaulting to `Tool Only` below `900px` with `>= 44px` touch target), `Unassigned Parts` and `Provenance` (`step_sha256`) readouts, and the green XP `#simulate-button` (`SCULPT & SIMULATE`). Anchored inside `.inset-well.viewport-well`, `.transport-dock` SHALL provide emoji-free playback controls (`Prev`, `Play`/`Pause`, `Next`, `Carve to End`), timeline `#sim-scrubber`, `#sim-time`, and `#sim-speed` (`1x`, `5x`, `10x`, `20x`). `footer.status-bar` SHALL display 5 inset `.status-cell` panes (`#status-text`, `#status-joints`, `#status-tip`, `#status-feed`, `#status-state`). Faults (`RAPID_COLLISION`, `SHANK_COLLISION`, `SOFT_LIMIT_EXCEEDED`, `STOCK_BOUNDS_EXCEEDED`) SHALL auto-pause playback and apply `.status-badge-collision` (`#e81123` background, `#ffffff` text), while warnings (`SINGULARITY_HIGH_THETA_DOT`, `UNREACHABLE_UNDERCUT_AREA`, `BLADE_BROADSIDE_FEED`, `GLB_LOAD_FAILED`) highlight amber (`#f59e0b`).
+The sidebar SHALL provide:
+- facial sculpt `.xp-slider` controls (`nose`, `brow`, `cheeks`, `jaw`, `chin`)
+- stock and preset inputs:
+  - a **Stock shape** `.xp-select` (`Cylinder` / `Box`), defaulting to the configured `stock.shape`
+  - `R_stock` (shown only for `Cylinder`), `X_stock` and `Y_stock` (shown only for `Box`), and `H_stock`
+  - `demo` / `standard`
+  - `Show Target Ghost`
+  - `Machine Detail: Full / Tool Only`, defaulting to `Tool Only` below `900px`, with a `>= 44px` touch target
+- `Unassigned Parts` and `Provenance` (`step_sha256`) readouts
+- the green XP `#simulate-button` (`SCULPT & SIMULATE`)
+
+The client SHALL send only the fields of the selected shape in `stock_cfg`, along with `shape`.
+
+Anchored inside `.inset-well.viewport-well`, `.transport-dock` SHALL provide emoji-free playback controls (`Prev`, `Play`/`Pause`, `Next`, `Carve to End`), the timeline `#sim-scrubber`, `#sim-time`, and `#sim-speed` (`1x`, `5x`, `10x`, `20x`).
+
+`footer.status-bar` SHALL display 5 inset `.status-cell` panes (`#status-text`, `#status-joints`, `#status-tip`, `#status-feed`, `#status-state`).
+- Faults (`RAPID_COLLISION`, `SHANK_COLLISION`, `SOFT_LIMIT_EXCEEDED`, `STOCK_BOUNDS_EXCEEDED`) SHALL auto-pause playback and apply `.status-badge-collision` (`#e81123` background, `#ffffff` text).
+- Warnings (`SINGULARITY_HIGH_THETA_DOT`, `UNREACHABLE_UNDERCUT_AREA`, `BLADE_BROADSIDE_FEED`, `GLB_LOAD_FAILED`) highlight amber (`#f59e0b`).
 
 #### Scenario: Sculpt & Simulate drives CAD rig playback, scrubbing, and fault auto-pause
 - **WHEN** the user clicks `SCULPT & SIMULATE`, presses `Play`, scrubs `#sim-scrubber`, toggles `Machine Detail`, or encounters a collision/limit diagnostic
 - **THEN** `static/app.js` decodes the columnar `POST /api/sculpt-and-sim` payload, animates `CadCarverRig` and `VolumetricWaxGrid` via `THREE.Clock`, updates all 5 `.status-cell` panes without wrapping/overflow, and auto-pauses with `.status-badge-collision` on collision/limit errors
+
+#### Scenario: Stock shape selector shows per-shape inputs and sends a consistent override
+- **WHEN** the user selects `Box`, enters X 100, Y 120, H 56, and clicks `SCULPT & SIMULATE`
+- **THEN** the `R_stock` row is hidden, the `X_stock`/`Y_stock` rows are visible, and the request's `stock_cfg` is `{shape: "box", X_stock_mm: 100, Y_stock_mm: 120, H_stock_mm: 56}` with no `R_stock_mm`
 
 ### Requirement: Gallery Three.js viewport with ResizeObserver, +Y-up root group, and zero JS trig
 `static/app.js` SHALL import Three.js `0.187.0` from `/vendor/build/three.module.js`, initialize the `#f0ede0` gallery Three.js viewport (`SRGBColorSpace`, `ACESFilmicToneMapping`, `RoomEnvironment`, `OrbitControls` with damping, 3-point lighting), observe `#viewport` via `ResizeObserver`, keep default `+Y` up (`camera.up.set(0, 1, 0)`), and host `CadCarverRig` (`static/cad_rig.js`) and `VolumetricWaxGrid` inside a `-90°` X-rotated root group with zero kinematic trigonometry in JavaScript.
@@ -50,34 +71,21 @@ so `scripts/safe-test.sh --node` fails too.
 - **THEN** ESLint reports zero errors
 
 ### Requirement: A generated toolpath loads in a headless browser
-`tests/test_browser_smoke.mjs` SHALL start `uvicorn server:app` from the repository's
-`.venv` on an ephemeral `127.0.0.1` port. It SHALL drive `/` in headless Chromium through
-`playwright-core` (pinned to the cached browser revision), with WebGL enabled. It SHALL wait
-for the generation the page starts on load (`start()` calls `sculptAndSimulate()`), which
-carves the server's configured default target (`machine_config.json` `target_mesh`,
-currently `presets/head_2.stl`; preset `demo`). It SHALL read the real `/result` payload
-and SHALL assert all of the following:
+`tests/test_browser_smoke.mjs` SHALL start `uvicorn server:app` from the repository's `.venv` on an ephemeral `127.0.0.1` port. It SHALL drive `/` in headless Chromium through `playwright-core` (pinned to the cached browser revision), with WebGL enabled.
+
+It SHALL first assert that the page sends no generation request while idle: it waits for `#preset-select` to be populated, then for at least 2 more seconds. It SHALL then click `#simulate-button`, which generates the selected preset (the server's configured default target, preset `demo`). It SHALL read the real `/result` payload and SHALL assert all of the following:
 - `#sculpt-hint` reports a positive frame count equal to the payload's `frame_count`;
-- `#status-text` reads `Ready · <N> frames` when the payload has no warning or fault
-  diagnostic, or the code of the payload's first warning/fault diagnostic otherwise, with
-  `#status-state` reflecting `READY`, `WARNING` or `ERROR` accordingly;
+- `#status-text` reads `Ready · <N> frames` when the payload has no warning or fault diagnostic, or the code of the payload's first warning/fault diagnostic otherwise, with `#status-state` reflecting `READY`, `WARNING` or `ERROR` accordingly;
 - `#sim-scrubber` and the transport buttons are enabled;
 - no `pageerror` event and no `console.error` occurred.
 
-Because the committed default target (`head_2`) is an expected-warning baseline, the real
-run exercises the warning branch. It SHALL then load that same real payload a second time
-with `sliders_enabled` inverted and its diagnostics cleared, and SHALL assert
-`#status-text` reads `Ready · <N> frames`.
-It does this by intercepting the job endpoints (`POST /api/sculpt-and-sim/jobs`, the job
-status and `/result`) in the browser, so both slider branches run without a second
-backend generation. The test SHALL stop the server and the browser on every exit path. If the pinned
-Chromium is absent, it SHALL fail with installation instructions, unless
-`SKIP_BROWSER_TESTS=1` is set, in which case it SHALL report itself as skipped with that
-reason.
+When the committed default target is an expected-warning baseline, the real run exercises the warning branch. The test SHALL then load that same real payload a second time with `sliders_enabled` inverted and its diagnostics cleared, and SHALL assert `#status-text` reads `Ready · <N> frames`. It does this by intercepting the job endpoints (`POST /api/sculpt-and-sim/jobs`, the job status and `/result`) in the browser, and triggering the second load with a second click, so both slider branches run without a second backend generation.
 
-#### Scenario: The default model loads end to end
+The test SHALL stop the server and the browser on every exit path. If the pinned Chromium is absent, it SHALL fail with installation instructions, unless `SKIP_BROWSER_TESTS=1` is set, in which case it SHALL report itself as skipped with that reason.
+
+#### Scenario: The default model loads end to end after a click
 - **WHEN** the node lane runs with the pinned Chromium installed
-- **THEN** the default target's toolpath loads from the real server, the four assertions hold, and the test passes within 120 s
+- **THEN** no generation request precedes the click, the default target's toolpath loads from the real server after the click, the four assertions hold, and the test passes within 120 s
 
 #### Scenario: A client load regression is caught
 - **WHEN** `loadSimulation` throws (for example the original `sliderIds` defect is reintroduced)
@@ -86,6 +94,10 @@ reason.
 #### Scenario: Missing browser is loud, not silent
 - **WHEN** the pinned Chromium revision is not installed and `SKIP_BROWSER_TESTS` is unset
 - **THEN** the test fails with the command that installs it
+
+#### Scenario: Auto-start regression is caught
+- **WHEN** `start()` is changed back to call `sculptAndSimulate()`
+- **THEN** the smoke test fails on the idle assertion, naming the unexpected request
 
 ### Requirement: Client load failures are reported apart from job failures
 `static/app.js` SHALL report an exception thrown while loading a finished job's payload
@@ -147,3 +159,53 @@ when the sliders are disabled.
 #### Scenario: A target with landmarks keeps the sliders
 - **WHEN** a payload with `sliders_enabled: true` loads (the replayed payload in the browser smoke test)
 - **THEN** every facial slider is enabled and `#sliderNote` is hidden
+
+### Requirement: Generation starts only on user request
+Loading the studio SHALL NOT start a toolpath generation. Until the user starts one:
+- no `POST /api/sculpt-and-sim/jobs` or `POST /api/sculpt-and-sim` request SHALL be sent
+- `#status-state` SHALL show `READY`, and `#status-text` SHALL read `Select a model and click SCULPT & SIMULATE`
+- `#sculpt-hint` SHALL read `no toolpath yet`
+- `#playBtn`, `#nextBtn`, `#prevBtn`, `#endBtn` and `#sim-scrubber` SHALL be disabled
+- `#simulate-button` SHALL be enabled
+
+A generation SHALL start only from `#simulate-button` or the `Sculpt & Simulate` menu item. Activating Play (button, menu or keyboard) while no toolpath is loaded SHALL do nothing.
+
+#### Scenario: Opening the studio sends no generation request
+- **WHEN** the studio is loaded and left idle for 5 seconds
+- **THEN** no request to `/api/sculpt-and-sim/jobs` or `/api/sculpt-and-sim` has been made, and the idle copy and control states above hold
+
+#### Scenario: The button starts the first generation
+- **WHEN** the user clicks `#simulate-button` on the idle studio
+- **THEN** exactly one job is started, for the selected preset, and on completion the transport controls are enabled
+
+#### Scenario: Play does not generate
+- **WHEN** Play is triggered through the menu or keyboard on the idle studio
+- **THEN** no generation request is sent, and the status copy is unchanged
+
+### Requirement: Preset selection drives the generated target
+`#preset-select` SHALL be populated from `GET /api/presets`, selecting the entry marked `default: true` (or the first entry when none is marked). Every generation request SHALL include `mesh_path: "<selected id>.stl"` when a preset is selected. Changing the selection SHALL NOT start a generation by itself.
+
+Until `GET /api/presets` settles, no generation SHALL start from any trigger (`#simulate-button`, the `Sculpt & Simulate` menu item, or a direct call). Before the presets load, and after the presets API fails, `#preset-select` SHALL hold a single `Configured default` option with an empty value, and a generation request SHALL omit `mesh_path` so the server's configured `target_mesh.path` applies.
+
+#### Scenario: Default selection is sent
+- **WHEN** the presets API marks `demo_head` as the default and the user clicks `#simulate-button` without touching the select
+- **THEN** `#preset-select` shows `demo_head`, and the job request body contains `mesh_path: "demo_head.stl"`
+
+#### Scenario: Another preset is generated on request
+- **WHEN** the user selects `head_2` and clicks `#simulate-button`
+- **THEN** the request body contains `mesh_path: "head_2.stl"`, and selecting it alone sent no request
+
+#### Scenario: The menu cannot generate before the presets settle
+- **WHEN** the `Sculpt & Simulate` menu item is activated while `GET /api/presets` is still pending
+- **THEN** no generation request is sent, and a later activation after the presets settle sends exactly one request carrying the selected preset
+
+#### Scenario: A failed presets API falls back to the server default
+- **WHEN** `GET /api/presets` fails and the user starts a generation
+- **THEN** `#preset-select` holds only the empty-value `Configured default` option, and the job request body has no `mesh_path`
+
+### Requirement: Presets API marks the configured target as default
+`GET /api/presets` SHALL mark the entry whose stem equals the stem of the configured `target_mesh.path` with `default: true`, and every other entry with `default: false`; with no configured target, no entry is marked.
+
+#### Scenario: head_2 is marked under the current default configuration
+- **WHEN** `/api/presets` is requested with the default configuration
+- **THEN** exactly one entry has `default: true`, and its id is `head_2`

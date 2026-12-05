@@ -1,0 +1,69 @@
+## Automated Tests
+
+- `scripts/safe-test.sh tests/test_kinematics.py`:
+  - 3-DOF FK algebra and the CAD reference pose.
+  - The IK round trip.
+  - The signed-r orbit-stop choice.
+  - Non-zero φ is rejected.
+  - Timing has no φ term.
+  - `SLOW_FEED_NEAR_AXIS` value and range.
+  - Removed config keys (`phi_limits_deg`, `tilt_check`, `v_max.phi_deg_s`) fail validation, naming the key.
+- `scripts/safe-test.sh tests/test_heightmap.py` (new):
+  - The heightmap matches analytic surfaces: a plane, a hemisphere, and a ridge.
+  - The drop-cut oracle: no `body_penetrates`, and heated-region penetration ≤ cell size on 2,000 random poses.
+  - Blade orientation follows θ (the ridge scenario).
+  - Chunked results equal unchunked ones, with the chunk tunable patched on `toolpath.heightmap`.
+  - `UNREACHABLE_UNDERCUT_AREA` on the cantilevered-lip fixture.
+- `scripts/safe-test.sh tests/test_roughing_relief.py` (new):
+  - The floor is respected.
+  - Allowance is kept against the drop-cut height.
+  - Plunges enter only previously cut columns.
+  - The pole pass appears when the pole disk is cuttable.
+  - Stepdown validation.
+  - No joint violates limits on the default box, including the back wedge.
+- `scripts/safe-test.sh tests/test_finishing_polar.py` (new; replaces `tests/test_finishing.py`):
+  - No pose sits below the drop-cut height.
+  - Bridge versus split at `finish_bridge_mm`.
+  - Back-wedge coverage within `|r_min|`, and `BACK_WEDGE_UNREACHED` on a 120-wide-X box.
+  - `POLE_RESIDUAL` value.
+  - Slice fraction ≥ 90%.
+- `scripts/safe-test.sh tests/test_toolpath_pipeline.py tests/test_gouges.py tests/test_head2.py`:
+  - The stage vocabulary is `roughing`, `roughing_link`, `finishing`, `finishing_link`.
+  - Every link is vertical.
+  - Rapids are at `z_safe`.
+  - Default `demo` has zero errors.
+  - head_2 generates under `legacy_cylinder_config()`.
+  - `GOUGE` depth bound on demo_head.
+- `scripts/safe-test.sh tests/test_module_structure.py`:
+  - The facade equals the inventory, with the removed names absent.
+  - `links` holds only `vertical_link`.
+  - Size budget and acyclic imports hold.
+- `scripts/safe-test.sh tests/test_server_api.py`:
+  - An empty request yields box stock and `target_placement`.
+  - `/api/presets` marks `demo_head` as the default.
+  - `SCULPT_SLIDERS_IGNORED` on demo_head.
+- Deleted along with their code: `tests/test_tilt_check.py` and the φ-policy cases in `tests/test_kinematics.py`.
+- `scripts/safe-test.sh` (default tier: the re-captured `short_stock` golden, `peak_rss_mb ≤ 1536`, `wall_s ≤ 600`), then the heavy tier once (`base_head`, `head_2` and `demo_head_box` goldens, `demo_head_box` ≤ 250k frames).
+- `scripts/safe-test.sh --node`:
+  - `tests/test_cad_rig.mjs`: the tilt pivot stays at 0, and the rig tip matches.
+  - `tests/test_studio_modules.mjs`: the default preset is selected.
+  - The browser smoke passes.
+  - The worker audit on the default `demo` shows zero `SHANK_COLLISION`/`RAPID_COLLISION`.
+
+## Manual Verification
+
+- **Face-up carve end to end**:
+  - **WHEN** the studio loads with defaults and `SCULPT & SIMULATE` → `Carve to End` runs on `demo`
+  - **THEN**:
+    - the block is carved only from the top down to 20.5 mm
+    - the face is recognisable
+    - the tool never tilts
+    - links lift above the block
+    - no fault badge appears
+  - Record the diagnostics list (`SLOW_FEED_NEAR_AXIS` %, `POLE_RESIDUAL` mm, `UNREACHABLE_UNDERCUT_AREA` %, `BACK_WEDGE_UNREACHED` %) and the frame count and duration.
+- **Material and time saved**:
+  - **WHEN** the default `demo` is compared with a run on the same box using `relief_depth_mm = 45.5` (floor at `z_plinth`)
+  - **THEN** the default run's roughing frame count and duration are lower; record both
+- **Hardware note (owner)**:
+  - **WHEN** the tilt servo is mechanically fixed at φ = 0
+  - **THEN** the CAD reference pose's tool point (0, 0, 91.0) still measures within ±1 mm; record it, or mark it **pending owner**

@@ -71,8 +71,52 @@ export function stockPresetValue() {
   return checked ? checked.value : 'demo';
 }
 
+/** The selected stock shape; anything but `box` is the cylinder default. */
+export function stockShapeValue() {
+  const value = dom['stock-shape'] ? dom['stock-shape'].value : DEFAULT_CONFIG.stock.shape;
+  return value === 'box' ? 'box' : 'cylinder';
+}
+
+/**
+ * Show only the selected shape's rows: R_stock for a cylinder, X_stock and
+ * Y_stock for a box. H_stock is shared and always shown. Inactive rows are
+ * removed with the `hidden` attribute (the shell convention), so no layout
+ * animation runs.
+ */
+export function applyStockShape() {
+  const shape = stockShapeValue();
+  const rows = {
+    R_stock_row: shape === 'cylinder',
+    X_stock_row: shape === 'box',
+    Y_stock_row: shape === 'box',
+  };
+  for (const [id, visible] of Object.entries(rows)) {
+    if (dom[id]) dom[id].hidden = !visible;
+  }
+}
+
+/** The `stock_cfg` for the selected shape: its fields plus `shape`, nothing else. */
+export function stockConfigValue() {
+  const shape = stockShapeValue();
+  const read = (id, fallback) => Number(dom[id]?.value) || fallback;
+  const stock_cfg = { shape };
+  if (shape === 'box') {
+    stock_cfg.X_stock_mm = read('X_stock', DEFAULT_CONFIG.stock.X_stock_mm);
+    stock_cfg.Y_stock_mm = read('Y_stock', DEFAULT_CONFIG.stock.Y_stock_mm);
+  } else {
+    stock_cfg.R_stock_mm = read('R_stock', DEFAULT_CONFIG.stock.R_stock_mm);
+  }
+  stock_cfg.H_stock_mm = read('H_stock', DEFAULT_CONFIG.stock.H_stock_mm);
+  return stock_cfg;
+}
+
+if (dom['stock-shape']) {
+  dom['stock-shape'].addEventListener('change', applyStockShape);
+}
+applyStockShape();
+
 export async function sculptAndSimulate() {
-  if (state.generating) return;
+  if (state.generating || !state.presetsReady) return;
   state.generating = true;
   setStatusState('CARVING', '');
   setStatusText('Generating toolpath...');
@@ -88,18 +132,21 @@ export async function sculptAndSimulate() {
       const input = document.getElementById(id);
       sliders[id] = Number(input ? input.value : 0);
     }
-    const stockConfig = {
-      R_stock_mm: Number(dom['R_stock']?.value) || DEFAULT_CONFIG.stock.R_stock_mm,
-      H_stock_mm: Number(dom['H_stock']?.value) || DEFAULT_CONFIG.stock.H_stock_mm,
+    const stockConfig = stockConfigValue();
+    // The select holds the empty-value "Configured default" option until the
+    // presets load or when the API fails; that omits `mesh_path` so the server's
+    // configured default target applies.
+    const selectedPreset = dom['preset-select'] ? dom['preset-select'].value : '';
+    const jobBody = {
+      sliders,
+      preset: stockPresetValue(),
+      stock_cfg: stockConfig,
     };
+    if (selectedPreset) jobBody.mesh_path = `${selectedPreset}.stl`;
     const started = await jobRequest('/api/sculpt-and-sim/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sliders,
-        preset: stockPresetValue(),
-        stock_cfg: stockConfig,
-      }),
+      body: JSON.stringify(jobBody),
     });
 
     if (started.status === 429) {
@@ -174,6 +221,9 @@ export function loadSimulation(body) {
 
   if (body.config) {
     view.rig.configure(body.config);
+    // The wax grid is built once at start-up; a payload on another stock
+    // re-seeds the worker so the rendered block follows `config.stock`.
+    if (view.wax && view.wax.setStock) view.wax.setStock(body.config.stock);
     updateUnassignedNote();
     updateProvenance();
   }

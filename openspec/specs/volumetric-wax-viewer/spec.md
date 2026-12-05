@@ -11,7 +11,16 @@ The web viewer SHALL render the carver rig specified by "CAD-derived carver rig 
 - **THEN** `THREE.Clock` advances the simulation timeline, updates the orbit ring (`+theta`), Z-carriage (`h`), radial carriage (`r`), and tilt $\phi$ transforms from backend poses, keeps the wax static, and maintains interactive frame rates
 
 ### Requirement: Chunked volumetric SDF wax subtraction with undercut and scrub support
-The web viewer SHALL represent the cylindrical wax stock (`R_stock`, `H_stock`, seated on the stock seat plane `z = 0`) in a Web Worker (`wax_worker.js` wrapping `wax_sdf_core.js`) as a 3D float32 grid (default `128³` partitioned into `16³` chunks). The grid is initialized to the exact Euclidean cylinder SDF for $z \in [0, H_{\text{stock}}]$ with $\ge 2$ voxels of exterior padding on all sides. Each step SHALL subtract the **blade heated region**, the oriented prism (`blade_thickness_mm` × `blade_width_mm` × `heated_length_mm`) in the tool frame $(a_n, a_w, u)$ inflated by `melt_kerf_mm`, using `max(sdf, -d_heated)`. The worker SHALL build the tool frame from the frame's `tool_axis_wax` and `theta_s` ($a_w = \hat{e}_\theta$), mark touched chunks and adjacent boundary-neighbor chunks dirty, and remesh via Marching Cubes with a 1-voxel apron and global SDF gradient normals. Periodic SDF snapshots SHALL allow backward/forward scrubbing without freezing the main thread.
+The web viewer SHALL represent the wax stock, seated on the stock seat plane `z = 0`, in a Web Worker (`wax_worker.js` wrapping `wax_sdf_core.js`) as a 3D float32 grid (default `128³`, partitioned into `16³` chunks). The stock is a cylinder (`R_stock`, `H_stock`) or an axis-aligned box (`X_stock` × `Y_stock` × `H_stock`, centred on the orbit axis), selected by the payload's `config.stock.shape` (default `cylinder`).
+
+The grid is initialised to the exact Euclidean SDF of that shape (`cylinderSDF` or `boxSDF`) for $z \in [0, H_{\text{stock}}]$, with $\ge 2$ voxels of exterior padding on all sides. The grid span is `max(2·R_stock, H_stock)` for a cylinder and `max(X_stock, Y_stock, H_stock)` for a box. `query()` outside the modified region SHALL return the same analytic shape SDF.
+
+Each step SHALL subtract the **blade heated region**: the oriented prism (`blade_thickness_mm` × `blade_width_mm` × `heated_length_mm`) in the tool frame $(a_n, a_w, u)$, inflated by `melt_kerf_mm`, using `max(sdf, -d_heated)`. The worker SHALL:
+- build the tool frame from the frame's `tool_axis_wax` and `theta_s` ($a_w = \hat{e}_\theta$)
+- mark touched chunks and adjacent boundary-neighbor chunks dirty
+- remesh via Marching Cubes with a 1-voxel apron and global SDF gradient normals
+
+Periodic SDF snapshots SHALL allow backward and forward scrubbing without freezing the main thread.
 
 #### Scenario: Undercut carving updates dirty chunks and neighbors without seams
 - **WHEN** a $\phi$-tilted finishing segment sweeps beneath a nose or chin overhang across a chunk boundary
@@ -24,6 +33,10 @@ The web viewer SHALL represent the cylindrical wax stock (`R_stock`, `H_stock`, 
 #### Scenario: Scrubbing restores from nearest SDF snapshot
 - **WHEN** the user drags the timeline scrubber backward or forward to an arbitrary percentage
 - **THEN** the rig updates immediately while the Web Worker restores the nearest preceding SDF snapshot and replays intervening steps asynchronously
+
+#### Scenario: Box stock initialises exactly
+- **WHEN** a `WaxSDFCore` is created with `shape: "box"`, `X_stock: 100`, `Y_stock: 120`, `H_stock: 56`
+- **THEN** grid samples match `boxSDF` within 1e-3 at face centres, edges and corners, the initial mesh is a box of those dimensions within one voxel, and the Python `stock_signed_distance` agrees with `boxSDF` within 1e-6 on a shared point set
 
 ### Requirement: Current-stock rapid and shank collision diagnostics
 The simulator SHALL evaluate both `is_rapid` moves (`RAPID_COLLISION`, heated region plus unheated bodies) and cutting-move unheated tool bodies (`SHANK_COLLISION`) against the **current** carved SDF stock state using threshold `sdf < -0.5 * voxel_size`. The unheated bodies are the ⌀`2·shaft_radius_mm` shaft over $[\text{heated\_length}, 75]$ mm, the ⌀`2·body_radius_mm` cartridge body over $[75, 140]$ mm, and the explicitly dimensioned tilt-head box or capsule hull. All axial spans are measured from the tool reference point along `−u`; dimensions and poses are recorded in `machine_geometry.json` and sampled in the tool frame defined by `blade-tool-model`.

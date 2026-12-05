@@ -87,9 +87,13 @@ function audit(body, gridN) {
   }
   const { poses, rapid, count } = readTrajectory(body.trajectory);
   const tool = toolFromConfig(config.tool);
+  const stock = config.stock || {};
   const core = new WaxSDFCore({
-    R_stock: config.stock.R_stock_mm ?? 40,
-    H_stock: config.stock.H_stock_mm ?? 120,
+    shape: stock.shape === 'box' ? 'box' : 'cylinder',
+    R_stock: stock.R_stock_mm ?? 40,
+    X_stock: stock.X_stock_mm ?? 100,
+    Y_stock: stock.Y_stock_mm ?? 120,
+    H_stock: stock.H_stock_mm ?? 120,
     gridN,
     chunkSize: 16,
   });

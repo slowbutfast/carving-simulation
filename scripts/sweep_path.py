@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 
 import face_sculpt  # noqa: E402
 import kinematics  # noqa: E402
+import stock_geometry  # noqa: E402
 import toolpath_sim  # noqa: E402
 
 
@@ -68,7 +69,10 @@ def main() -> int:
             "heated_length_mm": tool["heated_length_mm"],
         },
         "stock": {
-            "R_stock_mm": config["stock"]["R_stock_mm"],
+            "shape": stock_geometry.stock_shape(config["stock"]),
+            "R_stock_mm": config["stock"].get("R_stock_mm"),
+            "X_stock_mm": config["stock"].get("X_stock_mm"),
+            "Y_stock_mm": config["stock"].get("Y_stock_mm"),
             "H_stock_mm": config["stock"]["H_stock_mm"],
         },
     }
