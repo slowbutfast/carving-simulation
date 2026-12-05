@@ -94,7 +94,7 @@
 
 - GRBL's character-counting streaming (keep ≤ 127 bytes of unacknowledged commands in the 128-byte RX buffer) for the sender, from the GRBL wiki's streaming notes. Approach only.
 - The project's existing "derived artifact with provenance" pattern (`machine_geometry.json` from the STEP, `presets/*.json` sidecars): `grbl_settings.py` writes a settings file where every value names its source and `verified` state.
-- Golden fixtures (`tests/fixtures/golden_*.json`) as post-processor inputs, so a trajectory change that would produce bad G-code fails here.
+- Synthetic φ = 0 trajectories built through `kinematics.build_trajectory` as post-processor and sender test inputs (the golden fixtures hold digests, not frames).
 
 ## Verified facts
 
@@ -114,6 +114,10 @@
 | Trajectory frames carry joints in radians for θ and φ | `frame["theta"]`, `frame["phi"]` in rad; `r`, `h` in mm; `t` in s; `is_rapid`; `stage` | `kinematics.build_trajectory`, `segment_timing` | 2026-12-05 | decays (`fixed-wrist-3dof` keeps the frame tuple, φ = 0) |
 | The simulator's timing has no acceleration term | `dt = max(ds/feed, max_i |dq_i|/v_max_i)` | `kinematics.segment_timing` docstring and code | 2026-12-05 | decays |
 | `pyserial` is not installed | `ModuleNotFoundError: No module named 'serial'` | `.venv/bin/python -I -c "import serial"` | 2026-12-05 | decays |
+| Golden fixtures hold digests, not frames | `golden_short_stock.json` keys: `canonical_version`, `captured_from`, `collision_events_per_code`, `diagnostic_codes`, `frame_block`, `frame_blocks`, `frame_count`, `sections`, `sha256`, `summary` | loaded the JSON and listed its keys | 2026-12-05 | stable |
+| The server's `/result` trajectory is float32 columnar | `t`, `r`, `theta`, `h`, `phi`, `r_s`, `theta_s`, `z_s`, `v_tip` as float32 base64 columns; `stage` as a uint8 index into `stage_names` | read `server_support/encoding.py` `_encode_trajectory` | 2026-12-05 | decays |
+| `machine_config.py` does not validate `v_max` keys | no `v_max` reference in `machine_config.py`; `kinematics.segment_timing` reads keys by name | grep | 2026-12-05 | decays |
+| `fixed-wrist-3dof` is parked at its 3.7 stop rule | `feat/fixed-wrist-3dof` @ `c00d22c` (not pushed); audit 487 → 33 runs over 88,276 frames; first run at frame 41934 (shaft, SDF −1.067, W margin −4.25 mm, roughing, non-rapid cut); replay oracle: 5 finishing frames (70461, 70602, 73741, 77856, 86410), margins 0.134–0.761 mm; `SHAFT_BLOCKED_AREA` 1.82 %; no goldens captured | the implementing agent's stop report and `openspec/changes/fixed-wrist-3dof/verification.md` "Stop rule: 3.7" | 2026-12-05 | decays |
 | The structure guard scans packages by name | `tests/test_module_structure.py` globs root `*.py`, listed packages and `static/**/*.js`; 700-line source / 900-line test budgets | Read | 2026-12-05 | stable |
 
 ## Unverified assumptions
@@ -129,8 +133,26 @@
 - **A USB-to-serial adapter is available.** Owner "not sure". Required only for stall homing.
 - **Stall homing stops before the stop block or the drum is damaged** at reduced `IRUN` and slow homing speed. The builder flagged the risk themselves; calibration starts at the lowest current that moves the ring.
 - **The joint frames of `fixed-wrist-3dof` keep the tuple `(t, r, θ, h, φ, …, is_rapid, stage)` with φ = 0.** Its spec says so; re-check after it merges.
+- **GRBL 1.1 and TMC2209 behaviour asserted in the 2026-12-05 review.** These are consistent with what this plan already knew but haven't been fetched; task 0.3 checks them:
+  - laser mode zeroes PWM on `G0`/`G4`/idle
+  - `$24–$27` are global
+  - `ALARM:1` needs `0x18` before `$X`
+  - `error:26` for a motion command with no axis words
+  - `GCONF.mstep_reg_select` (bit 7) hands microstepping to `CHOPCONF.MRES`, whose reset value is 256 microsteps
+  - `IFCNT` is 8-bit
+  - the single-wire UART echoes sent bytes
 
 ## Superseded claims
+
+The first five come from the 2026-12-05 peer review of this change; each fix is in the spec.
+- **"`$32=1` laser mode keeps `S` changes synchronised for the servo."** Laser mode forces PWM to zero on `G0`, `G4` and at idle, so the servo would lose its signal on every rapid and never reach neutral in the preamble's dwell. Replaced by `$32=0`.
+- **"Home first, then check `$$`."** A wrong `$23`/`$5`/`$100–$102` would be discovered by homing into a stop. Replaced by checking `$$` and the verified state before `$H`. GRBL answers `$$` in the alarm state.
+- **"`GCONF` with `mstep_reg_select`."** With the bit set and no `CHOPCONF` write, θ falls back to 256 microsteps (16× slow). Replaced by `mstep_reg_select = 0`, with jumpers authoritative.
+- **"Use the `short_stock` golden as the post-processor input."** Goldens are digests. Replaced by synthetic φ = 0 trajectories built in the test.
+- **"Measure the θ ratio with a 360° move."** θ travel is ~340° (stop block). Replaced by a 180° move from the home stop.
+- **"Per-axis `seek_rate`/`feed_rate`/`pull_off`."** GRBL's `$24–$27` are global. Replaced by shared `machine.homing` scalars.
+- **"`$X` after a far-end alarm."** A hard-limit alarm needs a soft reset first. Replaced by `0x18` → banner → `$H`.
+- **"Implement after `fixed-wrist-3dof` merges."** That change is parked at its stop rule. Replaced by implementing on `main` with synthetic test inputs; only the end-to-end dry run waits.
 
 - *2026-12-05, earlier in this session:* "θ ring tooth count unknown, ask the builder." **Superseded:** the CAD gives both 20T pulleys and the drum belt, so the ratio is estimated (≈ 26.7) and calibration measures it.
 - *2026-12-05, earlier in this session:* "Wire the two switches per axis normally-closed in series." **Superseded** by the owner's normally-open switches: wire in parallel, `$5=0`; accept no wire-break detection and add RC filtering.
