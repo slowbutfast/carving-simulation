@@ -99,6 +99,7 @@ export const state = {
   diagnostics: [],
   carvingToEnd: false,
   generating: false,
+  presetsReady: true,
   machineDetail: window.matchMedia('(min-width: 900px)').matches ? 'full' : 'tool',
   slidersEnabled: true,
   auditAll: false,

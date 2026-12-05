@@ -23,7 +23,9 @@ A generation SHALL start only from `#simulate-button` or the `Sculpt & Simulate`
 - **THEN** no generation request is sent, and the status copy is unchanged
 
 ### Requirement: Preset selection drives the generated target
-`#preset-select` SHALL be populated from `GET /api/presets`, selecting the entry marked `default: true` (or the first entry when none is marked). Every generation request SHALL include `mesh_path: "<selected id>.stl"`. Changing the selection SHALL NOT start a generation by itself.
+`#preset-select` SHALL be populated from `GET /api/presets`, selecting the entry marked `default: true` (or the first entry when none is marked). Every generation request SHALL include `mesh_path: "<selected id>.stl"` when a preset is selected. Changing the selection SHALL NOT start a generation by itself.
+
+Until `GET /api/presets` settles, no generation SHALL start from any trigger (`#simulate-button`, the `Sculpt & Simulate` menu item, or a direct call). Before the presets load, and after the presets API fails, `#preset-select` SHALL hold a single `Configured default` option with an empty value, and a generation request SHALL omit `mesh_path` so the server's configured `target_mesh.path` applies.
 
 #### Scenario: Default selection is sent
 - **WHEN** the presets API marks `demo_head` as the default and the user clicks `#simulate-button` without touching the select
@@ -32,6 +34,14 @@ A generation SHALL start only from `#simulate-button` or the `Sculpt & Simulate`
 #### Scenario: Another preset is generated on request
 - **WHEN** the user selects `head_2` and clicks `#simulate-button`
 - **THEN** the request body contains `mesh_path: "head_2.stl"`, and selecting it alone sent no request
+
+#### Scenario: The menu cannot generate before the presets settle
+- **WHEN** the `Sculpt & Simulate` menu item is activated while `GET /api/presets` is still pending
+- **THEN** no generation request is sent, and a later activation after the presets settle sends exactly one request carrying the selected preset
+
+#### Scenario: A failed presets API falls back to the server default
+- **WHEN** `GET /api/presets` fails and the user starts a generation
+- **THEN** `#preset-select` holds only the empty-value `Configured default` option, and the job request body has no `mesh_path`
 
 ## MODIFIED Requirements
 

@@ -116,7 +116,7 @@ if (dom['stock-shape']) {
 applyStockShape();
 
 export async function sculptAndSimulate() {
-  if (state.generating) return;
+  if (state.generating || !state.presetsReady) return;
   state.generating = true;
   setStatusState('CARVING', '');
   setStatusText('Generating toolpath...');
@@ -133,9 +133,9 @@ export async function sculptAndSimulate() {
       sliders[id] = Number(input ? input.value : 0);
     }
     const stockConfig = stockConfigValue();
-    // The selected bundled preset drives the target. An empty select (the
-    // presets API failed) omits `mesh_path` so the server's configured default
-    // target applies.
+    // The select holds the empty-value "Configured default" option until the
+    // presets load or when the API fails; that omits `mesh_path` so the server's
+    // configured default target applies.
     const selectedPreset = dom['preset-select'] ? dom['preset-select'].value : '';
     const jobBody = {
       sliders,

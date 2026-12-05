@@ -22,6 +22,8 @@
 | `xp-studio-ui` | `#### Scenario: Another preset is generated on request`<br>select `head_2` + click ⇒ body has `mesh_path: "head_2.stl"`, selecting alone sent nothing | `tests/test_studio_modules.mjs` — `sculptAndSimulate sends the selected preset as mesh_path` (`head_2.stl`), `changing the preset selection starts no generation` (no fetch, no `sculptAndSimulate`). Manual: select `head_2` → 3 s → `POSTS_AFTER_SELECT 0`; next click → `"mesh_path":"head_2.stl"`. | **PASS** |
 | `xp-studio-ui` | `### Requirement: Presets API marks the configured target as default` (PATCH-01) | `tests/test_server_ui.py` (three cases) + tightened `tests/test_browser_smoke.mjs` | **PASS** |
 | `xp-studio-ui` | `#### Scenario: head_2 is marked under the current default configuration` | `tests/test_server_ui.py::test_presets_marks_the_configured_target_as_default` (exactly one default, `head_2`), `test_presets_marks_an_overridden_target_as_default` (patched config → `base_head`), `test_presets_marks_no_entry_when_the_target_is_null`; smoke asserts exactly one default and selects it. | **PASS** |
+| `xp-studio-ui` | `#### Scenario: The menu cannot generate before the presets settle` (PATCH-02) | `tests/test_studio_modules.mjs` — "sculptAndSimulate waits for the presets to settle": a direct call while `/api/presets` is pending sends no job and leaves `state.generating` false; after it settles, one call sends exactly one job with `mesh_path: "head_2.stl"`. The gate lives in `sculptAndSimulate`, so the menu item is covered too. | **PASS** |
+| `xp-studio-ui` | `#### Scenario: A failed presets API falls back to the server default` (PATCH-02) | `tests/test_studio_modules.mjs` — "a failed presets API generates the server default": the select holds `value=""`/"Configured default" and no `base_head`; the job body has no own `mesh_path`. The existing fallback assertion now expects `value=""`. | **PASS** |
 | `xp-studio-ui` | `### Requirement: A generated toolpath loads in a headless browser` (MODIFIED) | `tests/test_browser_smoke.mjs` | **PASS** |
 | `xp-studio-ui` | `#### Scenario: The default model loads end to end after a click`<br>no request precedes the click, the payload loads after it, four assertions, ≤ 120 s | `tests/test_browser_smoke.mjs` — `ok 1`, `duration_ms 86749.459` (< 120 s). Asserts hint frame count = payload, `#status-text` `Ready · <N> frames` or the first warning code with the matching `#status-state`, transport enabled, no `pageerror`/`console.error`. | **PASS** |
 | `xp-studio-ui` | `#### Scenario: A client load regression is caught`<br>`loadSimulation` throws ⇒ the smoke names the error | `tests/test_browser_smoke.mjs` — the `setReplayMode('malformed')` branch deletes `trajectory`, then asserts `CLIENT_ERROR`, the `[carver] loadSimulation failed` console error, exactly one `pageerror` matching `/columns|undefined/i`. | **PASS** |
@@ -307,3 +309,44 @@ $ openspec validate fixed-wrist-3dof --strict     -> valid
 ```
 
 Heavy tier not run: PATCH-01 changes no generator or Python toolpath code.
+
+## PATCH-02 — Gate every trigger on presets and fall back to the server default
+
+### Reproduction before the fix
+
+```text
+$ scripts/safe-test.sh --node
+# Subtest: sculptAndSimulate waits for the presets to settle
+not ok 25 - sculptAndSimulate waits for the presets to settle
+# Subtest: a failed presets API generates the server default
+not ok 26 - a failed presets API generates the server default
+  error: 'the fallback option has an empty value'
+not ok 27 - the simulate button is enabled when the presets API fails
+  error: 'the fallback option defers to the server default'
+# fail 3
+```
+
+### Fix verification
+
+```text
+$ openspec validate generate-on-demand --strict   -> valid
+$ openspec validate fixed-wrist-3dof --strict     -> valid
+
+$ scripts/safe-test.sh --node
+# pass 76
+# fail 0
+# skipped 1
+safe-test: status=0 peak_rss_mb=249 wall_s=90 tier=default
+
+$ scripts/safe-test.sh
+Ran 369 tests in 245s
+OK (skipped=29)
+safe-test: status=0 peak_rss_mb=472 wall_s=247 tier=default
+```
+
+Goldens: `git diff --stat tests/fixtures/golden_*.json` is empty (client-only patch).
+
+`tests/test_studio_modules.mjs` is at 897 lines after compacting only the PATCH-02 tests
+and the one fallback assertion the handoff allowed changing; the 900-line test budget passes.
+
+Heavy tier not run: PATCH-02 changes no generator or Python toolpath code.

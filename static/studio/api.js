@@ -84,11 +84,12 @@ export function populatePresetMenu() {
 }
 
 export async function loadPresets() {
-  // A click before this settles would send the static fallback option's id, so
-  // the action button is held disabled for the round trip and released on both
-  // the success and the failure path.
+  // Every trigger (button, menu, direct call) reads `state.presetsReady`; the
+  // action button is also held disabled for the round trip for visible feedback.
+  // Clear it before the fetch and raise it in `finally` on both paths.
   const simulateButton = dom['simulate-button'];
   if (simulateButton) simulateButton.disabled = true;
+  state.presetsReady = false;
   try {
     const body = await requestJson('Load presets', '/api/presets');
     state.presets = (body && body.presets) || [];
@@ -106,7 +107,8 @@ export async function loadPresets() {
     populatePresetMenu();
   } catch (error) {
     if (dom['preset-select']) {
-      dom['preset-select'].innerHTML = '<option value="base_head">Base Head</option>';
+      dom['preset-select'].innerHTML =
+        '<option value="" selected>Configured default</option>';
     }
     if (dom['menu-presets']) {
       dom['menu-presets'].innerHTML = '<div class="menu-section-label">Presets Unavailable</div>';
@@ -114,6 +116,7 @@ export async function loadPresets() {
     setStatusText(`Preset API error: ${error.message}`);
   } finally {
     if (simulateButton) simulateButton.disabled = false;
+    state.presetsReady = true;
   }
 }
 

@@ -655,32 +655,66 @@ test('the simulate button stays disabled until the presets settle', async () => 
   }
 });
 
-test('the simulate button is enabled when the presets API fails', async () => {
-  const { api, nodes } = await studioHarness([
-    'preset-select',
-    'simulate-button',
-    'status-text',
-  ]);
-  nodes['simulate-button'].disabled = false;
-  const original = globalThis.fetch;
-  globalThis.fetch = async () => {
-    throw new Error('offline');
+test('sculptAndSimulate waits for the presets to settle', async () => {
+  const { context, api, simulation, nodes } = await studioHarness(['preset-select', 'simulate-button', 'sculpt-hint', 'status-text', 'status-state']);
+  const requests = []; let release = null;
+  const original = globalThis.fetch, originalError = console.error; console.error = () => {};
+  globalThis.fetch = (url, options = {}) => {
+    if (String(url).includes('/api/presets')) {
+      return new Promise((resolve) => {
+        release = () => resolve(jsonResponse({ presets: [{ id: 'head_2', default: true }] }));
+      });
+    }
+    requests.push(JSON.parse(options.body));
+    return Promise.resolve(jsonResponse({ status: 'accepted' }, 202));
+  };
+  try {
+    const pending = api.loadPresets();
+    await simulation.sculptAndSimulate();
+    assert.equal(requests.length, 0, 'no job before the presets settle');
+    assert.equal(context.state.generating, false, 'the aborted trigger is not generating');
+    release(); await pending;
+    nodes['preset-select'].value = 'head_2'; context.state.generating = false;
+    await simulation.sculptAndSimulate();
+    assert.deepEqual(requests.map((body) => body.mesh_path), ['head_2.stl']);
+  } finally {
+    globalThis.fetch = original;
+    console.error = originalError;
+  }
+});
+
+test('a failed presets API generates the server default', async () => {
+  const { context, api, simulation, nodes } = await studioHarness(['preset-select', 'simulate-button', 'sculpt-hint', 'status-text', 'status-state']);
+  const requests = [], original = globalThis.fetch, originalError = console.error;
+  console.error = () => {};
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).includes('/api/presets')) throw new Error('offline');
+    requests.push(JSON.parse(options.body));
+    return jsonResponse({ status: 'accepted' }, 202);
   };
   try {
     await api.loadPresets();
+    const html = String(nodes['preset-select'].innerHTML);
+    assert.match(html, /value=""/, 'the fallback option has an empty value');
+    assert.doesNotMatch(html, /base_head/, 'the fallback option does not name a preset');
+    nodes['preset-select'].value = ''; context.state.generating = false;
+    await simulation.sculptAndSimulate();
+    assert.equal(requests.length, 1, 'a failed presets API still allows generation');
+    assert.ok(!Object.hasOwn(requests[0], 'mesh_path'), 'the empty fallback omits mesh_path');
   } finally {
     globalThis.fetch = original;
+    console.error = originalError;
   }
-  assert.equal(
-    nodes['simulate-button'].disabled,
-    false,
-    'a failed presets fetch must not lock the button'
-  );
-  assert.match(
-    String(nodes['preset-select'].innerHTML),
-    /value="base_head"/,
-    'the static fallback option stays in the select'
-  );
+});
+
+test('the simulate button is enabled when the presets API fails', async () => {
+  const { api, nodes } = await studioHarness(['preset-select', 'simulate-button', 'status-text']);
+  nodes['simulate-button'].disabled = false;
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('offline'); };
+  try { await api.loadPresets(); } finally { globalThis.fetch = original; }
+  assert.equal(nodes['simulate-button'].disabled, false, 'a failed presets fetch must not lock the button');
+  assert.match(String(nodes['preset-select'].innerHTML), /value=""/, 'the fallback option defers to the server default');
 });
 
 test('sculptAndSimulate sends the selected preset as mesh_path', async () => {
