@@ -470,6 +470,283 @@ test('a playback-fault row names stage, joints and SDF depth', async () => {
   assert.match(text, /-0\.80/);
 });
 
+// ---------------------------------------------------------------------------
+// generate-on-demand: the idle load, explicit generation and preset selection
+// ---------------------------------------------------------------------------
+
+/** A reply shaped like the Response subset `requestJson` / `jobRequest` read. */
+function jsonResponse(body, status = 200) {
+  return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) };
+}
+
+/** The studio modules plus one recording DOM handle per id the tests touch. */
+async function studioHarness(ids) {
+  installRecordingDom();
+  const modules = {};
+  for (const [name, file] of [
+    ['context', 'context.js'],
+    ['status', 'status.js'],
+    ['api', 'api.js'],
+    ['simulation', 'simulation.js'],
+    ['transport', 'transport.js'],
+  ]) {
+    modules[name] = await import(pathToFileURL(path.join(STUDIO_DIR, file)).href);
+  }
+  const nodes = {};
+  for (const id of ids) {
+    nodes[id] = makeElement('div');
+    modules.context.dom[id] = nodes[id];
+  }
+  modules.nodes = nodes;
+  return modules;
+}
+
+const TRANSPORT_IDS = ['playBtn', 'nextBtn', 'prevBtn', 'endBtn', 'sim-scrubber'];
+
+test('showIdleState shows the idle copy and disables the transport', async () => {
+  const { status, nodes } = await studioHarness([
+    'status-state',
+    'status-text',
+    'sculpt-hint',
+    'sim-time',
+    ...TRANSPORT_IDS,
+  ]);
+  // A previous toolpath left the status bar and the transport dock live.
+  for (const id of TRANSPORT_IDS) nodes[id].disabled = false;
+  nodes['sim-time'].textContent = '12.30 / 40.00 s';
+  nodes['status-state'].textContent = 'PLAYING';
+  nodes['status-text'].textContent = 'Ready · 1,200 frames';
+  nodes['sculpt-hint'].textContent = '1,200 frames · demo · 9000 ms backend';
+
+  status.showIdleState();
+
+  assert.equal(nodes['status-state'].textContent, 'READY');
+  assert.equal(
+    nodes['status-text'].textContent,
+    'Select a model and click SCULPT & SIMULATE',
+    'the idle status text prompts for the click'
+  );
+  assert.equal(nodes['sculpt-hint'].textContent, 'no toolpath yet');
+  assert.equal(nodes['sim-time'].textContent, '0.00 / 0.00 s');
+  for (const id of TRANSPORT_IDS) {
+    assert.equal(nodes[id].disabled, true, `#${id} must be disabled while idle`);
+  }
+});
+
+test('the wax worker ready note does not clobber the idle hint', async () => {
+  const { context, status, nodes } = await studioHarness([
+    'status-state',
+    'status-text',
+    'sculpt-hint',
+    'sim-time',
+    ...TRANSPORT_IDS,
+  ]);
+  context.state.frames = null;
+  status.showIdleState();
+  status.handleWaxStatus({ type: 'ready', gridN: 128, voxelSize: 0.97 });
+  assert.equal(
+    nodes['sculpt-hint'].textContent,
+    'no toolpath yet',
+    'the wax grid note must leave the idle prompt in place'
+  );
+});
+
+test('start() shows the idle state instead of generating on load', () => {
+  const source = read(ENTRY);
+  assert.match(
+    source,
+    /import\s*\{[^}]*\bshowIdleState\b[^}]*\}\s*from\s*'\.\/studio\/status\.js'/,
+    'static/app.js must import showIdleState from ./studio/status.js'
+  );
+  const from = source.indexOf('function start()');
+  assert.ok(from >= 0, 'static/app.js must define start()');
+  const body = source.slice(from, source.indexOf('\n}\n', from));
+  assert.match(body, /showIdleState\(\)/, 'start() must call showIdleState()');
+  assert.doesNotMatch(body, /sculptAndSimulate\s*\(/, 'start() must not start a generation');
+  assert.doesNotMatch(body, /\bfetch\(|jobRequest\(/, 'start() must not request a toolpath');
+});
+
+test('transport.play() does nothing without frames', async () => {
+  const { context, transport, nodes } = await studioHarness([
+    'status-state',
+    'status-text',
+    'sim-time',
+  ]);
+  const sculpts = [];
+  const original = context.hooks.sculptAndSimulate;
+  context.hooks.sculptAndSimulate = () => sculpts.push('sculpt');
+  context.state.frames = null;
+  context.state.frameCount = 0;
+  context.state.index = 0;
+  context.state.playing = false;
+  context.state.generating = false;
+  nodes['status-text'].textContent = 'Select a model and click SCULPT & SIMULATE';
+  try {
+    transport.play();
+    assert.deepEqual(sculpts, [], 'Play must not start a generation');
+    assert.equal(context.state.playing, false, 'Play must not start playback');
+    assert.equal(
+      nodes['status-text'].textContent,
+      'Select a model and click SCULPT & SIMULATE',
+      'Play leaves the idle status copy alone'
+    );
+  } finally {
+    context.hooks.sculptAndSimulate = original;
+  }
+});
+
+test('loadPresets selects the preset marked default, or the first entry', async () => {
+  const { api, nodes } = await studioHarness(['preset-select', 'simulate-button']);
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = async () =>
+      jsonResponse({
+        presets: [
+          { id: 'base_head', label: 'Base Head' },
+          { id: 'demo_head', label: 'Demo Head (face-up)', default: true },
+        ],
+      });
+    await api.loadPresets();
+    assert.deepEqual(
+      nodes['preset-select'].children.map((option) => option.value),
+      ['base_head', 'demo_head'],
+      'every preset becomes an option'
+    );
+    assert.equal(nodes['preset-select'].value, 'demo_head', 'the default: true entry is selected');
+
+    globalThis.fetch = async () =>
+      jsonResponse({ presets: [{ id: 'base_head' }, { id: 'head_2' }] });
+    await api.loadPresets();
+    assert.equal(
+      nodes['preset-select'].value,
+      'base_head',
+      'the first entry is selected when none is marked default'
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('the simulate button stays disabled until the presets settle', async () => {
+  const { api, nodes } = await studioHarness(['preset-select', 'simulate-button']);
+  nodes['simulate-button'].disabled = false;
+  const original = globalThis.fetch;
+  let release = null;
+  globalThis.fetch = () =>
+    new Promise((resolve) => {
+      release = () => resolve(jsonResponse({ presets: [{ id: 'head_2' }] }));
+    });
+  try {
+    const pending = api.loadPresets();
+    assert.equal(
+      nodes['simulate-button'].disabled,
+      true,
+      'the button is disabled for the whole /api/presets round trip'
+    );
+    release();
+    await pending;
+    assert.equal(
+      nodes['simulate-button'].disabled,
+      false,
+      'the button is enabled once the presets settle'
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('the simulate button is enabled when the presets API fails', async () => {
+  const { api, nodes } = await studioHarness([
+    'preset-select',
+    'simulate-button',
+    'status-text',
+  ]);
+  nodes['simulate-button'].disabled = false;
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error('offline');
+  };
+  try {
+    await api.loadPresets();
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.equal(
+    nodes['simulate-button'].disabled,
+    false,
+    'a failed presets fetch must not lock the button'
+  );
+  assert.match(
+    String(nodes['preset-select'].innerHTML),
+    /value="base_head"/,
+    'the static fallback option stays in the select'
+  );
+});
+
+test('sculptAndSimulate sends the selected preset as mesh_path', async () => {
+  const { context, simulation, nodes } = await studioHarness([
+    'preset-select',
+    'simulate-button',
+    'sculpt-hint',
+    'status-text',
+    'status-state',
+  ]);
+  const requests = [];
+  const original = globalThis.fetch;
+  const originalError = console.error;
+  console.error = () => {};
+  globalThis.fetch = async (url, options = {}) => {
+    requests.push({ url: String(url), body: options.body ? JSON.parse(options.body) : null });
+    // 202 without a job id: the run stops right after the request is recorded.
+    return jsonResponse({ status: 'accepted' }, 202);
+  };
+  try {
+    nodes['preset-select'].value = 'head_2';
+    context.state.generating = false;
+    await simulation.sculptAndSimulate();
+    assert.equal(requests.length, 1, 'one job request per click');
+    assert.match(requests[0].url, /\/api\/sculpt-and-sim\/jobs$/);
+    assert.equal(requests[0].body.mesh_path, 'head_2.stl', 'the select value reaches the server');
+    assert.equal(requests[0].body.preset, 'demo', 'the stock preset still travels');
+
+    nodes['preset-select'].value = '';
+    context.state.generating = false;
+    await simulation.sculptAndSimulate();
+    assert.equal(requests.length, 2);
+    assert.ok(
+      !Object.hasOwn(requests[1].body, 'mesh_path'),
+      'an empty select omits mesh_path so the server default applies'
+    );
+  } finally {
+    globalThis.fetch = original;
+    console.error = originalError;
+  }
+});
+
+test('changing the preset selection starts no generation', async () => {
+  const { context, api, nodes } = await studioHarness(['preset-select', 'model-note']);
+  const requests = [];
+  const sculpts = [];
+  const originalFetch = globalThis.fetch;
+  const originalSculpt = context.hooks.sculptAndSimulate;
+  context.hooks.sculptAndSimulate = () => sculpts.push('sculpt');
+  context.state.presets = [{ id: 'base_head' }, { id: 'head_2' }];
+  nodes['preset-select'].value = 'base_head';
+  globalThis.fetch = async (url) => {
+    requests.push(String(url));
+    return jsonResponse({});
+  };
+  try {
+    api.selectPreset('head_2');
+    assert.equal(nodes['preset-select'].value, 'head_2', 'the select follows the choice');
+    assert.deepEqual(requests, [], 'selecting a preset must not call the API');
+    assert.deepEqual(sculpts, [], 'selecting a preset must not generate');
+  } finally {
+    globalThis.fetch = originalFetch;
+    context.hooks.sculptAndSimulate = originalSculpt;
+  }
+});
+
 test('jobs.js reports the first human-readable failure', async () => {
   installDomStubs();
   const jobs = await import(pathToFileURL(path.join(STUDIO_DIR, 'jobs.js')).href);

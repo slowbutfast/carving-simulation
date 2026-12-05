@@ -92,14 +92,20 @@ export async function sculptAndSimulate() {
       R_stock_mm: Number(dom['R_stock']?.value) || DEFAULT_CONFIG.stock.R_stock_mm,
       H_stock_mm: Number(dom['H_stock']?.value) || DEFAULT_CONFIG.stock.H_stock_mm,
     };
+    // The selected bundled preset drives the target. An empty select (the
+    // presets API failed) omits `mesh_path` so the server's configured default
+    // target applies.
+    const selectedPreset = dom['preset-select'] ? dom['preset-select'].value : '';
+    const jobBody = {
+      sliders,
+      preset: stockPresetValue(),
+      stock_cfg: stockConfig,
+    };
+    if (selectedPreset) jobBody.mesh_path = `${selectedPreset}.stl`;
     const started = await jobRequest('/api/sculpt-and-sim/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sliders,
-        preset: stockPresetValue(),
-        stock_cfg: stockConfig,
-      }),
+      body: JSON.stringify(jobBody),
     });
 
     if (started.status === 429) {

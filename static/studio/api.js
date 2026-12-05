@@ -84,6 +84,11 @@ export function populatePresetMenu() {
 }
 
 export async function loadPresets() {
+  // A click before this settles would send the static fallback option's id, so
+  // the action button is held disabled for the round trip and released on both
+  // the success and the failure path.
+  const simulateButton = dom['simulate-button'];
+  if (simulateButton) simulateButton.disabled = true;
   try {
     const body = await requestJson('Load presets', '/api/presets');
     state.presets = (body && body.presets) || [];
@@ -95,7 +100,8 @@ export async function loadPresets() {
         option.textContent = preset.label || preset.name || preset.id;
         dom['preset-select'].appendChild(option);
       }
-      if (state.presets.length) dom['preset-select'].value = state.presets[0].id;
+      const selected = state.presets.find((preset) => preset.default) ?? state.presets[0];
+      if (selected) dom['preset-select'].value = selected.id;
     }
     populatePresetMenu();
   } catch (error) {
@@ -106,6 +112,8 @@ export async function loadPresets() {
       dom['menu-presets'].innerHTML = '<div class="menu-section-label">Presets Unavailable</div>';
     }
     setStatusText(`Preset API error: ${error.message}`);
+  } finally {
+    if (simulateButton) simulateButton.disabled = false;
   }
 }
 

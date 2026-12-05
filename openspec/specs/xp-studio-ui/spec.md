@@ -50,34 +50,21 @@ so `scripts/safe-test.sh --node` fails too.
 - **THEN** ESLint reports zero errors
 
 ### Requirement: A generated toolpath loads in a headless browser
-`tests/test_browser_smoke.mjs` SHALL start `uvicorn server:app` from the repository's
-`.venv` on an ephemeral `127.0.0.1` port. It SHALL drive `/` in headless Chromium through
-`playwright-core` (pinned to the cached browser revision), with WebGL enabled. It SHALL wait
-for the generation the page starts on load (`start()` calls `sculptAndSimulate()`), which
-carves the server's configured default target (`machine_config.json` `target_mesh`,
-currently `presets/head_2.stl`; preset `demo`). It SHALL read the real `/result` payload
-and SHALL assert all of the following:
+`tests/test_browser_smoke.mjs` SHALL start `uvicorn server:app` from the repository's `.venv` on an ephemeral `127.0.0.1` port. It SHALL drive `/` in headless Chromium through `playwright-core` (pinned to the cached browser revision), with WebGL enabled.
+
+It SHALL first assert that the page sends no generation request while idle: it waits for `#preset-select` to be populated, then for at least 2 more seconds. It SHALL then click `#simulate-button`, which generates the selected preset (the server's configured default target, preset `demo`). It SHALL read the real `/result` payload and SHALL assert all of the following:
 - `#sculpt-hint` reports a positive frame count equal to the payload's `frame_count`;
-- `#status-text` reads `Ready · <N> frames` when the payload has no warning or fault
-  diagnostic, or the code of the payload's first warning/fault diagnostic otherwise, with
-  `#status-state` reflecting `READY`, `WARNING` or `ERROR` accordingly;
+- `#status-text` reads `Ready · <N> frames` when the payload has no warning or fault diagnostic, or the code of the payload's first warning/fault diagnostic otherwise, with `#status-state` reflecting `READY`, `WARNING` or `ERROR` accordingly;
 - `#sim-scrubber` and the transport buttons are enabled;
 - no `pageerror` event and no `console.error` occurred.
 
-Because the committed default target (`head_2`) is an expected-warning baseline, the real
-run exercises the warning branch. It SHALL then load that same real payload a second time
-with `sliders_enabled` inverted and its diagnostics cleared, and SHALL assert
-`#status-text` reads `Ready · <N> frames`.
-It does this by intercepting the job endpoints (`POST /api/sculpt-and-sim/jobs`, the job
-status and `/result`) in the browser, so both slider branches run without a second
-backend generation. The test SHALL stop the server and the browser on every exit path. If the pinned
-Chromium is absent, it SHALL fail with installation instructions, unless
-`SKIP_BROWSER_TESTS=1` is set, in which case it SHALL report itself as skipped with that
-reason.
+When the committed default target is an expected-warning baseline, the real run exercises the warning branch. The test SHALL then load that same real payload a second time with `sliders_enabled` inverted and its diagnostics cleared, and SHALL assert `#status-text` reads `Ready · <N> frames`. It does this by intercepting the job endpoints (`POST /api/sculpt-and-sim/jobs`, the job status and `/result`) in the browser, and triggering the second load with a second click, so both slider branches run without a second backend generation.
 
-#### Scenario: The default model loads end to end
+The test SHALL stop the server and the browser on every exit path. If the pinned Chromium is absent, it SHALL fail with installation instructions, unless `SKIP_BROWSER_TESTS=1` is set, in which case it SHALL report itself as skipped with that reason.
+
+#### Scenario: The default model loads end to end after a click
 - **WHEN** the node lane runs with the pinned Chromium installed
-- **THEN** the default target's toolpath loads from the real server, the four assertions hold, and the test passes within 120 s
+- **THEN** no generation request precedes the click, the default target's toolpath loads from the real server after the click, the four assertions hold, and the test passes within 120 s
 
 #### Scenario: A client load regression is caught
 - **WHEN** `loadSimulation` throws (for example the original `sliderIds` defect is reintroduced)
@@ -86,6 +73,10 @@ reason.
 #### Scenario: Missing browser is loud, not silent
 - **WHEN** the pinned Chromium revision is not installed and `SKIP_BROWSER_TESTS` is unset
 - **THEN** the test fails with the command that installs it
+
+#### Scenario: Auto-start regression is caught
+- **WHEN** `start()` is changed back to call `sculptAndSimulate()`
+- **THEN** the smoke test fails on the idle assertion, naming the unexpected request
 
 ### Requirement: Client load failures are reported apart from job failures
 `static/app.js` SHALL report an exception thrown while loading a finished job's payload
@@ -147,3 +138,36 @@ when the sliders are disabled.
 #### Scenario: A target with landmarks keeps the sliders
 - **WHEN** a payload with `sliders_enabled: true` loads (the replayed payload in the browser smoke test)
 - **THEN** every facial slider is enabled and `#sliderNote` is hidden
+
+### Requirement: Generation starts only on user request
+Loading the studio SHALL NOT start a toolpath generation. Until the user starts one:
+- no `POST /api/sculpt-and-sim/jobs` or `POST /api/sculpt-and-sim` request SHALL be sent
+- `#status-state` SHALL show `READY`, and `#status-text` SHALL read `Select a model and click SCULPT & SIMULATE`
+- `#sculpt-hint` SHALL read `no toolpath yet`
+- `#playBtn`, `#nextBtn`, `#prevBtn`, `#endBtn` and `#sim-scrubber` SHALL be disabled
+- `#simulate-button` SHALL be enabled
+
+A generation SHALL start only from `#simulate-button` or the `Sculpt & Simulate` menu item. Activating Play (button, menu or keyboard) while no toolpath is loaded SHALL do nothing.
+
+#### Scenario: Opening the studio sends no generation request
+- **WHEN** the studio is loaded and left idle for 5 seconds
+- **THEN** no request to `/api/sculpt-and-sim/jobs` or `/api/sculpt-and-sim` has been made, and the idle copy and control states above hold
+
+#### Scenario: The button starts the first generation
+- **WHEN** the user clicks `#simulate-button` on the idle studio
+- **THEN** exactly one job is started, for the selected preset, and on completion the transport controls are enabled
+
+#### Scenario: Play does not generate
+- **WHEN** Play is triggered through the menu or keyboard on the idle studio
+- **THEN** no generation request is sent, and the status copy is unchanged
+
+### Requirement: Preset selection drives the generated target
+`#preset-select` SHALL be populated from `GET /api/presets`, selecting the entry marked `default: true` (or the first entry when none is marked). Every generation request SHALL include `mesh_path: "<selected id>.stl"`. Changing the selection SHALL NOT start a generation by itself.
+
+#### Scenario: Default selection is sent
+- **WHEN** the presets API marks `demo_head` as the default and the user clicks `#simulate-button` without touching the select
+- **THEN** `#preset-select` shows `demo_head`, and the job request body contains `mesh_path: "demo_head.stl"`
+
+#### Scenario: Another preset is generated on request
+- **WHEN** the user selects `head_2` and clicks `#simulate-button`
+- **THEN** the request body contains `mesh_path: "head_2.stl"`, and selecting it alone sent no request

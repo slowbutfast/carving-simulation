@@ -4,14 +4,17 @@
  * The node lane never executed `static/app.js`, so a one-identifier rename miss
  * (`sliderIds`) broke every generation and no test noticed.  This test spawns
  * the real FastAPI server on an ephemeral `127.0.0.1` port, drives the studio in
- * headless Chromium (WebGL through SwiftShader), and generates the configured
- * default target (`machine_config.json` `target_mesh`, currently `head_2`).
+ * headless Chromium (WebGL through SwiftShader), and generates the preset the
+ * studio selects in `#preset-select`.
  *
- * Three runs share one real backend generation:
- *   1. the page generates on load (`start()` calls `sculptAndSimulate()`); the
- *      captured `/result` payload is asserted against the DOM;
+ * Generation is on demand: the page loads idle, the test proves no job request
+ * was sent while it sat there, and the click on `#simulate-button` starts the
+ * run.  Three runs share one real backend generation:
+ *   1. the click generates the selected preset; the captured `/result` payload
+ *      is asserted against the DOM;
  *   2. the same payload is replayed through `page.route` with `sliders_enabled`
- *      inverted, so the other slider branch runs without a second generation;
+ *      inverted, triggered by a second click, so the other slider branch runs
+ *      without a second generation;
  *   3. a malformed payload makes `loadSimulation` throw, proving the
  *      `CLIENT_ERROR` path (status text, diagnostic, console stack, pageerror).
  *
@@ -39,6 +42,8 @@ const SKIP = process.env.SKIP_BROWSER_TESTS === '1';
 const SLIDER_IDS = ['nose', 'brow', 'cheeks', 'jaw', 'chin'];
 const TRANSPORT_IDS = ['sim-scrubber', 'playBtn', 'nextBtn', 'prevBtn', 'endBtn'];
 const JOB_URL = /\/api\/sculpt-and-sim\/jobs(?:\/.*)?$/;
+/** Every generation endpoint: the sync POST and the async job API. */
+const GENERATION_URL = /\/api\/sculpt-and-sim(\/jobs(?:\/.*)?)?$/;
 
 /** Set while a server is alive so an aborted run never leaves it behind. */
 let server = null;
@@ -229,8 +234,61 @@ test('the default toolpath loads in a headless browser', { timeout: 120_000 }, a
     });
 
     const base = `http://127.0.0.1:${port}`;
-    // `start()` generates on load, so the status and result requests are
-    // registered before navigation.  It is the only real generation in the test.
+    // Record every generation request from the first navigation. The idle
+    // studio must not send one (generate-on-demand).
+    const generationRequests = [];
+    const jobBodies = [];
+    page.on('request', (request) => {
+      const pathname = new URL(request.url()).pathname;
+      if (!GENERATION_URL.test(pathname)) return;
+      generationRequests.push(`${request.method()} ${pathname}`);
+      if (request.method() === 'POST' && pathname.endsWith('/jobs')) {
+        jobBodies.push(JSON.parse(request.postData() || '{}'));
+      }
+    });
+    await page.goto(`${base}/`, { waitUntil: 'load' });
+
+    // Idle: the presets arrive from the API, the status prompts for the click,
+    // the transport dock is inert — and no job has been requested.
+    const presetList = await (await fetch(`${base}/api/presets`)).json();
+    await page.waitForFunction(
+      (count) => document.querySelectorAll('#preset-select option').length === count,
+      presetList.presets.length,
+      { timeout: 30_000 }
+    );
+    assert.equal(await page.textContent('#status-state'), 'READY', 'the idle status cell is READY');
+    assert.equal(
+      await page.textContent('#status-text'),
+      'Select a model and click SCULPT & SIMULATE',
+      'the idle status text prompts for the click'
+    );
+    assert.equal(await page.textContent('#sculpt-hint'), 'no toolpath yet', 'the idle hint');
+    assert.equal(await page.textContent('#sim-time'), '0.00 / 0.00 s', 'the idle time readout');
+    for (const id of TRANSPORT_IDS) {
+      assert.equal(await page.isDisabled(`#${id}`), true, `#${id} is disabled while idle`);
+    }
+    assert.equal(
+      await page.isDisabled('#simulate-button'),
+      false,
+      '#simulate-button is enabled once the presets settle'
+    );
+
+    // Wait out the window in which a load-time generation would have fired.
+    await page.waitForTimeout(2_000);
+    assert.deepEqual(
+      generationRequests,
+      [],
+      `the idle studio must not generate; it sent ${JSON.stringify(generationRequests)}`
+    );
+
+    const selectedId = await page.inputValue('#preset-select');
+    assert.equal(
+      selectedId,
+      presetList.presets.find((preset) => preset.default)?.id ?? presetList.presets[0].id,
+      'the default: true preset is selected, or the first entry when none is marked'
+    );
+
+    // The click is the first real generation: register the waiters before it.
     const realStatus = page.waitForResponse(
       (reply) =>
         reply.request().method() === 'GET' &&
@@ -243,7 +301,14 @@ test('the default toolpath loads in a headless browser', { timeout: 120_000 }, a
         /\/api\/sculpt-and-sim\/jobs\/[^/]+\/result$/.test(new URL(response.url()).pathname),
       { timeout: 60_000 }
     );
-    await page.goto(`${base}/`, { waitUntil: 'load' });
+    await page.click('#simulate-button');
+
+    assert.equal(jobBodies.length, 1, 'the click starts exactly one job');
+    assert.equal(
+      jobBodies[0].mesh_path,
+      `${selectedId}.stl`,
+      'the selected preset reaches the server as mesh_path'
+    );
 
     const statusBody = await (await realStatus).json();
     for (const key of ['job_id', 'status', 'phase', 'progress', 'message', 'elapsed_ms']) {
@@ -271,8 +336,8 @@ test('the default toolpath loads in a headless browser', { timeout: 120_000 }, a
     );
     assert.equal(
       payload.sliders_enabled,
-      false,
-      'the head_2 default target has no landmark sidecar'
+      fs.existsSync(path.join(ROOT, 'presets', `${selectedId}_landmarks.json`)),
+      `sliders_enabled follows the presets/${selectedId} landmark sidecar`
     );
 
     await page.waitForFunction(

@@ -34,7 +34,7 @@ import {
   updateRigAt,
   updateStatusCells,
 } from './studio/transport.js';
-import { setStatusState, setStatusText } from './studio/status.js';
+import { setStatusState, setStatusText, showIdleState } from './studio/status.js';
 import { switchMobileTab, syncSliderOutputs, wireEvents } from './studio/shell.js';
 
 Object.assign(hooks, {
@@ -70,7 +70,9 @@ function start() {
   updateProvenance();
   loadLimits();
   loadPresets();
-  sculptAndSimulate();
+  // No generation on load (`generate-on-demand`): the studio opens idle and
+  // starts a job only from #simulate-button or the Sculpt & Simulate menu item.
+  showIdleState();
 }
 
 try {
