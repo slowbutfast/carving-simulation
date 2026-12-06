@@ -350,6 +350,25 @@ The **only** 12 errors are the deliberately-deferred Section 4–5 tests, which 
 
 Every other test passes (427 passing, 30 skipped). No failure and no RSS-budget breach (peak 476 MiB ≤ 1536). This is the expected Phase-1 state.
 
+## Section 6 — Speed cap and goldens
+
+### 6.1 `v_max.h_mm_s` 60 → 15
+
+`machine_config.json` now carries `"h_mm_s": 15.0`. That is the only generation-behaviour change; the rationale stays in `machine.controller.note` (step-rate ceiling), not in `v_max`. Generated `$112` follows to `900.000` mm/min, which the committed-config settings test already asserts.
+
+No test pinned the old committed value. `tests/test_machine_settings.py` still sets `h_mm_s = 60.0` **locally** to exercise the infeasible-speed refusal (48,000 steps/s), which is the spec scenario and must stay 60.
+
+```
+$ scripts/safe-test.sh tests/test_machine_settings.py tests/test_machine_drivetrain.py \
+    tests/test_machine_sender.py tests/test_machine_postprocess.py tests/test_export_frames.py
+...
+----------------------------------------------------------------------
+Ran 50 tests in 6.276s
+
+OK
+safe-test: status=0 peak_rss_mb=131 wall_s=7 tier=default
+```
+
 ## Resolved assumptions & still-unverified
 
 - **Resolved (0.3):** GRBL laser-mode gating, global `$24–$27`, `ALARM:1` reset-before-`$X`, `error:26`, Uno pin swap, `HOMING_CYCLE_n`; TMC2209 `GCONF` bits, `CHOPCONF.MRES` reset, 8-bit `IFCNT`, UART reply/echo, CRC8, StallGuard4 DIAG threshold.
@@ -385,5 +404,5 @@ Expected: each `OK` with `status=0`. Sections 4–5 are green; Sections 6–7 (s
 
 - `machine.transport.SerialTransport` imports `pyserial` lazily inside `__init__`; `requirements-machine.txt` pins `pyserial`, and no `machine` module imports `serial` at import time (enforced by `tests/test_module_structure.py`).
 - The pinned APIs are implemented: `Tmc2209(transport, address=0)` with `configure_for_homing`/`restore_run_current`/`read_sg_result`; `sender.send(config, program, grbl=..., tmc=..., ...) -> RunResult(ok, alarm_code, failed_line, failed_frame, lines_sent, message)`; `calibrate.run(config, grbl=..., tmc=..., operator=..., out_path=...) -> CalibrationResult(ok, message)`.
-- The committed `v_max.h_mm_s` is still 60 (task 6.1 not done). Settings feasibility was verified at h = 15 locally in the tests; the infeasible case (h 60, microsteps 16) refuses as required.
+- The committed `v_max.h_mm_s` is now 15 (task 6.1). Settings feasibility was verified at h = 15 locally in the tests; the infeasible case (h 60, microsteps 16) refuses as required.
 - `machine/*.py` all stay well under 700 lines (transport 509, calibrate 468, sender 433, settings 252, postprocess 252, tmc2209 223, drivetrain 116).

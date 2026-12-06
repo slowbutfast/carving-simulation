@@ -68,7 +68,7 @@
 
 ## 6. Speed cap and goldens
 
-- [ ] 6.1 Set `v_max.h_mm_s` to 15 (the rationale lives in `machine.controller.note`, not in `v_max`).
+- [x] 6.1 Set `v_max.h_mm_s` to 15 (the rationale lives in `machine.controller.note`, not in `v_max`).
 - [ ] 6.2 Re-capture every golden on the branch with `scripts/extract_golden.py after --change machine-control-grbl --reason "v_max.h_mm_s 60→15 (step-rate ceiling)"` after sections 1–5 pass. Record the before/after frame count and simulated duration against 0.2.
 
 ## 7. Verification & Empirical Audit
