@@ -383,13 +383,24 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     # The CLI cannot recover the line -> frame map from a plain .nc; report None.
     program = type("Program", (), {"lines": lines, "line_to_frame": {}})()
 
+    calibration = drivetrain.load_calibration(args.calibration)
     grbl = None
     tmc = None
     try:
         if args.dry_run:
             from machine.transport import FakeGrbl
 
-            grbl = FakeGrbl()
+            # A dry run has no controller to read ``$$`` from, so the emulator
+            # reports the settings the generator expects (as the tests do).
+            # The real ``--port`` branch below still compares against hardware.
+            try:
+                generated = grbl_settings.generate(
+                    config, calibration=calibration or None
+                )
+            except ValueError as exc:
+                print(f"machine.sender: settings generation refused: {exc}", file=sys.stderr)
+                return 2
+            grbl = FakeGrbl(settings={setting.n: setting.value for setting in generated})
         elif args.port:
             from machine.transport import SerialTransport
 
@@ -401,7 +412,6 @@ def _cli(argv: Sequence[str] | None = None) -> int:
 
             tmc = SerialTransport(args.tmc_port, baud=115200)
 
-        calibration = drivetrain.load_calibration(args.calibration)
         result = send(
             config,
             program,

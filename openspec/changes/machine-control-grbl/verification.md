@@ -479,6 +479,85 @@ tier-invariant checks that deliberately skip when `RUN_HEAVY_TESTS=1` (2).
 All full-scale goldens and the real-target generation pass at the new
 `h_mm_s = 15`.
 
+### 7.2 End-to-end default-demo export, post-process and dry run
+
+The merged branch: every frame is φ = 0, so the pre-merge "refuse the first
+tilted frame" branch does not apply. All scratch artefacts stay in `.scratch/`
+and are not committed.
+
+**Export** (default target, `demo_head_box`):
+
+```
+$ python scripts/export_frames.py -o .scratch/default-frames.json
+export_frames: demo_head_box (demo) -> .scratch/default-frames.json  frames 87810  duration 3796.426 s  rapid 21170
+```
+
+87,810 frames and 3,796.426 s — exactly the 6.2 after-table, and the same frame
+count as the R.1 baseline.
+
+**Post-process.** The committed `machine_config.json` has
+`machine.servo.neutral_s: null` (correctly refused until calibration), so the
+first attempt refused, as the spec requires:
+
+```
+$ python -m machine.postprocess .scratch/default-frames.json -o .scratch/default.nc
+machine.postprocess: machine.servo.neutral_s is null; run machine.calibrate before post-processing
+```
+
+I did **not** write `machine_calibration.json`. Instead a throwaway overlay in
+`.scratch/calibration.json` (`{"servo_neutral_s": 700.0}`, the same placeholder
+the sender tests use) was passed with `--calibration`:
+
+```
+$ python -m machine.postprocess .scratch/default-frames.json \
+    --calibration .scratch/calibration.json -o .scratch/default.nc
+$ wc -l .scratch/default.nc
+87815 .scratch/default.nc
+```
+
+No frame was refused: all 87,810 frames have φ = 0 and pass the travel and
+stock-top checks. The program is 87,815 lines. Reading the `PostResult`
+directly reports `planned_seconds = 3768.974` (1.047 h), slightly below the
+simulated 3,796.426 s because the post-processor coalesces held frames into
+dwells.
+
+**Dry run.** The first sender run exposed a stale emulator default in the CLI:
+`machine.sender --dry-run` built `FakeGrbl()` with the hardcoded
+`DEFAULT_GRBL_SETTINGS`, which no longer matches the committed generator after
+6.1 and the 3-DOF rebase (`$23` 0 vs 2, `$132` 160.000 vs 160.491), so it
+refused before homing:
+
+```
+machine.sender: controller settings differ from the generated file; refusing before homing: $23: controller 0, generated 2; $132: controller 160.000, generated 160.491
+```
+
+This is a defect in the dry-run emulator, not in the program. **Fix (the only
+`machine/` change in Section 7):** `machine/sender.py`'s `_cli` now seeds the
+dry-run `FakeGrbl` with `grbl_settings.generate(config, calibration)` — exactly
+what the sender tests already do — while the real `--port` branch still reads
+`$$` from the controller and refuses on any mismatch. `tests/test_machine_sender.py`
+stays green (8 tests, below). With the overlay and the two dry-run
+acknowledgements (`--yes-heater-ready`, `--allow-unverified`, the latter because
+`$100`–`$102` are still estimates pending calibration):
+
+```
+$ python -m machine.sender --dry-run --yes-heater-ready --allow-unverified \
+    --calibration .scratch/calibration.json .scratch/default.nc
+streamed 87815 line(s) with at most 127 unacknowledged bytes
+```
+
+Exit 0, no ALARM, no error. Summary: **87,810 frames → 87,815 G-code lines,
+planned 3,768.974 s, 127 max unacknowledged bytes, no refusal.**
+
+```
+$ scripts/safe-test.sh tests/test_machine_sender.py
+...
+Ran 8 tests in 0.119s
+
+OK
+safe-test: status=0 peak_rss_mb=15 wall_s=0 tier=default
+```
+
 ## Resolved assumptions & still-unverified
 
 - **Resolved (0.3):** GRBL laser-mode gating, global `$24–$27`, `ALARM:1` reset-before-`$X`, `error:26`, Uno pin swap, `HOMING_CYCLE_n`; TMC2209 `GCONF` bits, `CHOPCONF.MRES` reset, 8-bit `IFCNT`, UART reply/echo, CRC8, StallGuard4 DIAG threshold.

@@ -74,7 +74,7 @@
 ## 7. Verification & Empirical Audit
 
 - [x] 7.1 Run `scripts/safe-test.sh` (default tier, `peak_rss_mb ≤ 1536`, `wall_s ≤ 600`), `scripts/safe-test.sh --node`, and the heavy tier once.
-- [ ] 7.2 Export the default demo with `scripts/export_frames.py` and post-process it.
+- [x] 7.2 Export the default demo with `scripts/export_frames.py` and post-process it.
   - If `fixed-wrist-3dof` has merged: dry-run it through `machine.sender --dry-run` and record the planned time and line count.
   - If not: record the expected refusal on the first tilted frame (index and stage).
 - [ ] 7.3 Populate verification.md:
