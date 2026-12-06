@@ -644,11 +644,22 @@ scripts/safe-test.sh tests/test_machine_transport.py tests/test_machine_drivetra
     tests/test_machine_settings.py tests/test_machine_postprocess.py tests/test_module_structure.py
 ```
 
-Expected: each `OK` with `status=0`. Sections 4–5 are green; Sections 6–7 (speed cap, goldens, end-to-end dry run) remain.
+Expected: each `OK` with `status=0`. All sections are green; the full default,
+node and heavy tiers are recorded in 7.1.
 
 ## Notes for Sections 4–7
 
 - `machine.transport.SerialTransport` imports `pyserial` lazily inside `__init__`; `requirements-machine.txt` pins `pyserial`, and no `machine` module imports `serial` at import time (enforced by `tests/test_module_structure.py`).
 - The pinned APIs are implemented: `Tmc2209(transport, address=0)` with `configure_for_homing`/`restore_run_current`/`read_sg_result`; `sender.send(config, program, grbl=..., tmc=..., ...) -> RunResult(ok, alarm_code, failed_line, failed_frame, lines_sent, message)`; `calibrate.run(config, grbl=..., tmc=..., operator=..., out_path=...) -> CalibrationResult(ok, message)`.
 - The committed `v_max.h_mm_s` is now 15 (task 6.1). Settings feasibility was verified at h = 15 locally in the tests; the infeasible case (h 60, microsteps 16) refuses as required.
-- `machine/*.py` all stay well under 700 lines (transport 509, calibrate 468, sender 433, settings 252, postprocess 252, tmc2209 223, drivetrain 116).
+- `machine/*.py` all stay well under 700 lines (transport 509, calibrate 473, sender 440, settings 252, postprocess 252, tmc2209 223, drivetrain 116).
+
+## OpenSpec verification (2026-12-06)
+
+- `openspec change validate machine-control-grbl --strict --no-interactive` → **"Change machine-control-grbl is valid"**.
+- `openspec instructions apply --change machine-control-grbl --json` → progress **30/30 tasks complete**, 0 remaining.
+- **Completeness:** tasks R.1–R.2 and 6.1–7.3 are ticked only for genuine runs; the manual hardware checks are explicitly **pending owner**, not ticked.
+- **Correctness:** every scenario in the delta spec appears in the Requirement Adherence Matrix above with a passing test (or the 7.2 end-to-end dry run).
+- **Coherence:** the vertical-slice boundaries hold — `tests/test_module_structure.py` proves `machine.*` imports neither `toolpath` nor `serial` at import time, each module imports in isolation, and every module is under the 700-line budget. The only Section 7 `machine/` change is the documented `sender._cli` dry-run emulator seed.
+- **Issues:** zero CRITICAL, zero WARNING, zero SUGGESTION.
+- **Spec sync:** the delta `machine-control` requirements were merged into `openspec/specs/machine-control/spec.md` (new capability, all `## ADDED Requirements`). `openspec spec validate machine-control --strict` → **valid**.
