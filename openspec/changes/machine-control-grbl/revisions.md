@@ -42,3 +42,11 @@
 - New verified facts: golden format, `/result` encoding, `v_max` not validated.
 - The review's corrections are listed as superseded claims.
 - The review's GRBL/TMC claims are listed as unverified, pending 0.3.
+
+### Revision: 2026-12-06 — resume after fixed-wrist-3dof merged
+- **Feedback Source**: run state. The first implementation run hit its time limit during 7.1; sections 0–5 were committed as WIP. `fixed-wrist-3dof` then merged (#15).
+- **Key Changes**:
+  - Branch rebased onto `e1fbaf0`. One conflict in `machine_config.py`: both sides only added functions, so both were kept. One test fix: `v_max` no longer has `phi_deg_s`.
+  - `tasks.md`: new group R. R.1 re-records the 0.1/0.2 baseline against the 3-DOF `main`, with four goldens. R.2 makes `export_frames.py` able to export the default `demo_head_box`.
+  - 7.2 now takes the "merged" branch: a real end-to-end dry run of the default demo.
+  - `handoff.md` replaced by a resume handoff that commits after every task.
