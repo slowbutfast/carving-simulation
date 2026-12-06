@@ -405,6 +405,80 @@ OK (skipped=13)
 safe-test: status=0 peak_rss_mb=148 wall_s=43 tier=default
 ```
 
+## Section 7 — Verification & Empirical Audit
+
+### 7.1 Test tiers (2026-12-06)
+
+All runs went through `scripts/safe-test.sh` in the foreground, serialised under
+the shared lock. The default and heavy tiers were run on this tree at
+`ba37b03`; the node lane is the run the interrupted attempt completed on the
+same tree at 10:51 (`ba37b03`, unchanged since).
+
+**Default tier** (`scripts/safe-test.sh`):
+
+```
+safe-test: available_mb=5278 threshold_mb=4608
+...
+Ran 452 tests in 336.945s
+
+OK (skipped=26)
+safe-test: status=0 peak_rss_mb=791 wall_s=338 tier=default
+```
+
+Within budget: `peak_rss_mb=791 ≤ 1536`, `wall_s=338 ≤ 600`.
+
+**Node lane** (`scripts/safe-test.sh --node`). The static correctness lint
+(`eslint .`) passes, then `node --test` including the real-browser smoke test:
+
+```
+safe-test: available_mb=5303 threshold_mb=4608
+> carving-simulation@0.1.0 test:node
+> eslint . && node --experimental-vm-modules --test tests/test_wax_sdf.mjs tests/test_wax_worker.mjs tests/test_cad_rig.mjs tests/test_xp_ui_lint.mjs tests/test_studio_modules.mjs tests/test_browser_smoke.mjs
+...
+# Subtest: the default toolpath loads in a headless browser
+ok 1 - the default toolpath loads in a headless browser
+...
+# audit gate: 87810 frames, 0 collision runs, 175.7 s at grid 128
+# Subtest: rig tip tracks 22 committed fixed-wrist demo frames within 0.1 mm
+ok 2 - rig tip tracks 22 committed fixed-wrist demo frames within 0.1 mm
+...
+1..77
+# tests 77
+# suites 0
+# pass 76
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 304991.020234
+safe-test: status=0 peak_rss_mb=797 wall_s=306 tier=default
+```
+
+**Audit gate: 0 collision runs on the default demo** (87,810 frames), as
+required. The one skip is the browser smoke test's non-default viewport case.
+
+**Heavy tier.** The handoff's 8 GiB command needs `SAFE_TEST_MIN_AVAIL_MB=9216`,
+but the container offers ~5.3 GiB, so it would exit `75` on the memory floor.
+The documented cap-coupled fallback was used instead
+(`AS_KB=4718592`, floor `5120`, budget `4096`; floor is above
+`max(5120, 4718592/1024 + 512) = 5120`):
+
+```
+$ RUN_HEAVY_TESTS=1 SAFE_TEST_AS_KB=4718592 SAFE_TEST_MIN_AVAIL_MB=5120 \
+    SAFE_TEST_BUDGET_MB=4096 scripts/safe-test.sh
+safe-test: available_mb=5306 threshold_mb=5120
+...
+Ran 452 tests in 562.074s
+
+OK (skipped=6)
+safe-test: status=0 peak_rss_mb=890 wall_s=563 tier=heavy
+```
+
+Six skips are the dev-only `cadquery-ocp` extraction tests (4) plus the
+tier-invariant checks that deliberately skip when `RUN_HEAVY_TESTS=1` (2).
+All full-scale goldens and the real-target generation pass at the new
+`h_mm_s = 15`.
+
 ## Resolved assumptions & still-unverified
 
 - **Resolved (0.3):** GRBL laser-mode gating, global `$24–$27`, `ALARM:1` reset-before-`$X`, `error:26`, Uno pin swap, `HOMING_CYCLE_n`; TMC2209 `GCONF` bits, `CHOPCONF.MRES` reset, 8-bit `IFCNT`, UART reply/echo, CRC8, StallGuard4 DIAG threshold.
