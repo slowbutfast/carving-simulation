@@ -5,6 +5,9 @@ so `M3 S<n>` drives the tilt servo instead of a spindle. **No firmware source is
 vendored in this repository**; this directory records the fork, the small
 `config.h` edits and how to build and flash it.
 
+Once it's flashed, follow [`BRINGUP.md`](BRINGUP.md) step by step: settings, wiring
+check, servo hold, jog directions, homing, calibration, air cut, then scrap wax.
+
 ## Chosen fork
 
 - **Repository:** <https://github.com/vankesteren/grbl-servo>
