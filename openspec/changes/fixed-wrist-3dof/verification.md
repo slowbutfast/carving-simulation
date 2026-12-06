@@ -172,7 +172,7 @@ The heavy tier did **not** use the mandated 8 GiB command: the container had 5.9
 
 ### Open points for the owner
 
-- The spec scenario added by the PATCH-01 handoff ("A segment that dips into wax between two clear samples is not emitted") was replaced by the guard-band scenarios, since segment gating was not needed. If you still want swept-segment coverage, that is a separate change.
+- ~~The spec scenario added by the PATCH-01 handoff ("A segment that dips into wax between two clear samples is not emitted") was replaced by the guard-band scenarios, since segment gating was not needed.~~ Superseded by PATCH-02: finishing segments are gated (`StockModel.clears_segments`), and roughing spacing is pinned inside the guard band. See "PATCH-02".
 - Hardware reference-pose measurement and carved-face recognisability: **pending owner**.
 
 ## PATCH-02 resolution
