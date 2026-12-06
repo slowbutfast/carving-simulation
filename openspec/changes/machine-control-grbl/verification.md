@@ -46,6 +46,27 @@ Measured with `tests/_phase_probe.py`'s target builder through the safe runner. 
 
 These are the **before** numbers for the 6.2 comparison. The committed goldens currently store `frame_count` 85,440 / 94,871 / 36,851; the current code reproduces `head_2` exactly but not `base_head`/`short_stock`, so the 0.2 baseline (not the older golden count) is the reference the re-capture must match.
 
+## Resume task R.2 — `scripts/export_frames.py` default target
+
+`scripts/export_frames.py` gains a `demo_head_box` target built exactly like `tests/_phase_probe.py build_target("demo_head_box")`: `legacy_cylinder_config()`, `target_mesh.path = presets/demo_head.stl`, `stock = box_stock()`. `DEFAULT_TARGET = "demo_head_box"` and the `--target` default now points at it, so `python scripts/export_frames.py -o frames.json` exports the committed default demo. `FRAME_KEYS` and the float64 serialisation are unchanged.
+
+New default-tier test `tests/test_export_frames.py`:
+- exporting `short_stock` yields one frame per generated frame, a count equal to the probe's committed golden (`21,806`), every `phi == 0.0` as a Python float, and exactly the eight `FRAME_KEYS`;
+- a value that changes under float32 (`0.1 + 1e-9`) survives unchanged, proving the export is float64;
+- `demo_head_box` is the default, is in `TARGETS`, and its target builder resolves to the placed `presets/demo_head.stl` on the 56 mm box stock (build only), without generating.
+
+```
+$ scripts/safe-test.sh tests/test_export_frames.py
+test_demo_head_box_is_the_default_and_resolves ... ok
+test_export_is_float64_not_float32 ... ok
+test_short_stock_export_has_float64_frames_and_phi_zero ... ok
+----------------------------------------------------------------------
+Ran 3 tests in 5.890s
+
+OK
+safe-test: status=0 peak_rss_mb=130 wall_s=6 tier=default
+```
+
 ## 0.3 Reference results (GRBL 1.1 and TMC2209)
 
 Fetched 2026-12-05; recorded with source, licence and date in `research.md` (External research + Verified facts). **No fetched reference contradicts the spec; the 0.3 stop rule did not fire.**

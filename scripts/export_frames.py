@@ -1,6 +1,9 @@
 """Export a trajectory as float64 frames JSON for ``machine.postprocess``.
 
-    python scripts/export_frames.py --target head_2 --preset demo -o frames.json
+    python scripts/export_frames.py -o frames.json
+
+The default target is ``demo_head_box``, the committed default demo: the placed
+``presets/demo_head.stl`` on the 100 x 120 x 56 box stock, ``demo`` preset.
 
 The server's ``/result`` payload stores ``t`` as float32, which is too coarse for
 inverse-time (G93) feed. This script writes the frames the generator produced,
@@ -27,7 +30,8 @@ import toolpath_sim  # noqa: E402
 from tests import _fixtures  # noqa: E402
 
 FRAME_KEYS = ("t", "r", "theta", "h", "phi", "z_s", "is_rapid", "stage")
-TARGETS = ("head_2", "base_head", "short_stock", "config")
+DEFAULT_TARGET = "demo_head_box"
+TARGETS = ("demo_head_box", "head_2", "base_head", "short_stock", "config")
 
 
 def _build_target(target: str, config_path: str | None):
@@ -35,6 +39,16 @@ def _build_target(target: str, config_path: str | None):
         if not config_path:
             raise SystemExit("--target config requires --config <path>")
         config = kinematics.load_config(config_path)
+        return face_sculpt.load_base_head(config), config
+    if target == "demo_head_box":
+        # Built exactly as `tests/_phase_probe.py` builds it: the committed
+        # default configuration, the placed face-up bust on the box stock.
+        config = _fixtures.legacy_cylinder_config()
+        placed = dict(config.get("target_mesh") or {})
+        placed["path"] = "presets/demo_head.stl"
+        config["target_mesh"] = placed
+        config["stock"] = _fixtures.box_stock()
+        config = kinematics.load_config(config)
         return face_sculpt.load_base_head(config), config
     if target == "base_head":
         config = _fixtures.legacy_cylinder_config()
@@ -75,7 +89,7 @@ def _export(frames):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--target", choices=TARGETS, default="head_2")
+    parser.add_argument("--target", choices=TARGETS, default=DEFAULT_TARGET)
     parser.add_argument("--config", default=None)
     parser.add_argument("--preset", default="demo")
     parser.add_argument("-o", "--out", required=True)
