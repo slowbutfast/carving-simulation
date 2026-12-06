@@ -73,3 +73,20 @@ The first attempt implemented the original tasks and is staged, uncommitted, in 
 - [x] P01.6 Fix `test_vertical_link_emits_lift_traverse_and_descent` and `test_non_zero_sliders_on_demo_head_emit_sculpt_sliders_ignored` against the spec ("Vertical links only"; the `SCULPT_SLIDERS_IGNORED` scenario): change whichever of code or test contradicts the spec, and say which in verification.md
 - [x] P01.7 Re-run the audit gate (`scripts/safe-test.sh --node`): 0 runs; `SHAFT_BLOCKED_AREA ≤ 5 %`; then tick 3.7 and resume 5.3 and 6.1–6.3 unchanged
 - [x] P01.8 Update verification.md (classification table, the grid-256 result, decision taken, before/after numbers) and mark PATCH-01 resolved in patch.md
+
+## Patch 02: Finishing swept-segment gap, guard-band record, and tasks 6.2/6.3
+
+- [ ] P02.1 Write failing tests:
+  - in `tests/test_finishing_polar.py`, the spec scenario "A finishing segment that dips into wax between two clear samples is not emitted" (synthetic `W`, samples 2 mm apart, endpoints clear, interpolated pose blocked)
+  - in `tests/test_roughing_relief.py`, "Roughing sample spacing stays inside the guard band's coverage" (`_ring_passes` at the stock circumradius with the committed config). This one is expected to pass already; record that
+- [ ] P02.2 Densify the finishing gate in `toolpath/finishing.py:_emit_ring`. A candidate sample is clear only if the poses interpolated linearly in `(θ, z_tip)` from the previous emitted sample, no more than `shaft_lateral_margin_mm` apart, also clear. Reuse `StockModel.clears` on the densified arrays; a small helper in `stock_model.py` is allowed. Don't change `_ring_passes`, the stamp or the margin
+- [ ] P02.3 Re-run the default demo and record frames, `SHAFT_BLOCKED_AREA` and the full-scale oracle. If `SHAFT_BLOCKED_AREA > 5 %`, stop and report. If the path changed, re-capture all four goldens with `--change fixed-wrist-3dof --reason "PATCH-02 finishing segment gate"` and re-run `scripts/safe-test.sh --node` (0 audit runs)
+- [ ] P02.4 Add a research.md decision entry for `shaft_lateral_margin_mm` = 0.75, covering:
+  - the sweep table
+  - the 0.36-point headroom
+  - its deviation from the PATCH-01 handoff
+  - the trade-off between blocked area and agreement with the audit grid
+- [ ] P02.5 Do task 6.2 and task 6.3:
+  - **6.2:** the tests.md manual verification. The hardware reference pose and face recognisability stay **pending owner**
+  - **6.3:** the Requirement Adherence Matrix for every scenario in the change's specs, resolved assumptions, the deletion inventory, the 0.1 conflict list, and logs
+- [ ] P02.6 Run the default tier, the node lane and the heavy tier once; update verification.md; mark PATCH-02 resolved; take PR #15 out of draft

@@ -56,3 +56,39 @@
 - **Target Files**: `toolpath/roughing.py`, `toolpath/finishing.py`, `toolpath/stock_model.py`, `tests/test_stock_model.py`, `tests/test_roughing_relief.py`, `tests/test_finishing_polar.py`, `tests/test_browser_smoke.mjs`, `toolpath/links.py` | `tests/test_path_builder.py`, `server.py` | `tests/test_fixed_wrist_defaults.py`, `openspec/changes/fixed-wrist-3dof/{verification,research,tasks,patch}.md`
 - **Resolution Strategy**: as above; the full protocol is in `handoff-patch.md`.
 - **Status**: RESOLVED (see verification.md, "PATCH-01 resolution"; segment gating was superseded by the clearance sign fix plus `shaft_lateral_margin_mm`)
+
+### [PATCH-02] Finishing swept-segment gap, guard-band record, and tasks 6.2/6.3
+- **Date**: 2026-12-05
+- **Feedback Source**: Code Review (PR #15 at `68edbb8`)
+- **Feedback Summary**:
+  - **Overview.** PATCH-01 fixed the real defect, the `clears` sign. It also added a 0.75 mm lateral guard band, and the audit is now clean at grid 128 and 256 with 0 oracle violations. It replaced the swept-segment scenario on the grounds that segment gating "was not needed". On the default demo that holds empirically, because the oracle and the audit both test the resampled frames, which are denser than the gate's samples. As a property of the generator it does not hold, and no record explains why 0.75 was chosen.
+  - **Defects:**
+    1. **Finishing segments aren't covered** (Logic Bug, Important).
+       - `_emit_ring` (`toolpath/finishing.py:57`) gates samples only. Its samples come from `roughing._ring_passes` (`finishing.py:217`), which clamps the step to ≥ 2° (`roughing.py:53-55`). That's 0.75 mm at r = 21.5, 1.57 mm at r = 45 and 2.15 mm at r = 61.6, so `finish_arc_step_mm` (0.5) only applies inside r ≈ 14 mm.
+       - Within a run `z_tip` varies. A pose between two samples is covered by the lower endpoint's guard-banded check only within `shaft_lateral_margin_mm` (0.75) of it. Beyond r ≈ 21.5 mm the shaft between samples can dip into wax neither endpoint checked.
+       - The default demo passes only because its frames happen to clear. No test covers any other target.
+    2. **The guard band's coverage of roughing isn't pinned** (Missing invariant, Minor). Roughing runs share one `z_tip`, so the guard band covers their segments while the spacing is ≤ `2·√(2·R·m + m²)`, with R = shaft radius and m = margin. That's 4.15 mm at R = 2.5 and m = 0.75. At the 2° step that holds out to r ≈ 119 mm against a ~78 mm stock circumradius. Nothing fails if the margin, the stock or the clamp changes.
+    3. **The guard-band margin isn't recorded** (Documentation, Minor). 0.75 mm was found by a sweep: 0.5 → 2 violations; 1.0 → 5.65 %, over the limit. That leaves 0.36 percentage points of `SHAFT_BLOCKED_AREA` headroom (4.64 % against the 5 % stop rule). It also departs from the PATCH-01 handoff, which forbade changing the clearance sample set outside decision B2. The sweep is in verification.md; research.md has no decision entry.
+    4. **Tasks 6.2 and 6.3 are open** (Incomplete, Important). These are the manual verification, the Requirement Adherence Matrix and the resolved assumptions.
+  - **Suspected targets:** `toolpath/finishing.py` (`_emit_ring`), `toolpath/stock_model.py` (an optional helper), `tests/test_finishing_polar.py`, `tests/test_roughing_relief.py`, `openspec/changes/fixed-wrist-3dof/{research,verification,tasks}.md`, and the four goldens (only if the path changes).
+  - **Root cause:** the swept-segment requirement was dropped on the strength of an empirical result for one target. The 2° clamp in `_ring_passes` makes finishing far coarser than `finish_arc_step_mm` suggests.
+  - **Resolution strategy:**
+    - Densify the finishing gate in `_emit_ring` only: for each candidate sample, test interpolated `(θ, z_tip)` poses no more than `shaft_lateral_margin_mm` apart from the previous emitted sample, reusing the vectorised `StockModel.clears`.
+    - Add the roughing spacing-invariant test.
+    - Record the margin decision in research.md.
+    - Re-run the default demo. If the path changed: re-capture the goldens, re-run the audit gate (0 runs) and keep `SHAFT_BLOCKED_AREA ≤ 5 %`. If finishing densification pushes it over 5 %, stop and report.
+    - Finish 6.2 and 6.3.
+- **Reported Issue / Raw Trace**:
+  ```
+  PR #15 review (68edbb8), Important:
+    spec L44: dropping the swept-segment scenario relies on sample spacing staying inside the guard band.
+    roughing (constant z_tip): need d <= 2*sqrt(2*2.5*0.75 + 0.75^2) = 4.15 mm; 2 deg step = 2.15 mm at r = 61.6  -> holds
+    finishing (z_tip varies): need d <= m = 0.75 mm; _ring_passes clamps the step to >= 2 deg:
+      r = 21.5 -> 0.75 mm, r = 45 -> 1.57 mm, r = 61.6 -> 2.15 mm  -> does NOT hold beyond r ~ 21.5 mm
+  verification.md: margin sweep 0.5 -> 2 violations / 4.11 %; 0.75 -> 0 / 4.64 %; 1.0 -> 0 / 5.65 % (over the limit)
+  tasks.md: 6.2, 6.3 unchecked
+  ```
+- **Root Cause**: as above.
+- **Target Files**: `toolpath/finishing.py`, `toolpath/stock_model.py` (optional helper), `tests/test_finishing_polar.py`, `tests/test_roughing_relief.py`, `tests/fixtures/golden_*.json` (only if the path changes), `openspec/changes/fixed-wrist-3dof/{research,verification,tasks,patch}.md`
+- **Resolution Strategy**: as above; the protocol is in `handoff-patch.md`.
+- **Status**: PENDING
