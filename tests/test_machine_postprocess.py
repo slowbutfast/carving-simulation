@@ -208,6 +208,48 @@ class PostprocessTest(unittest.TestCase):
             postprocess.postprocess(frames, config)
         self.assertIn("stock", str(caught.exception).lower())
 
+    def test_an_unwrapped_theta_past_the_stop_is_refused(self):
+        config = _short_config()
+        frames = [
+            _frame(0.0, 40.0, 0.0, 200.0),
+            _frame(1.0, 40.0, math.radians(190.0), 200.0),
+        ]
+        with self.assertRaises(postprocess.PostprocessError) as caught:
+            postprocess.postprocess(frames, config)
+        message = str(caught.exception)
+        self.assertIn("frame 1", message)
+        self.assertIn("theta=190.000 deg", message)
+
+        inside = [
+            _frame(0.0, 40.0, 0.0, 200.0),
+            _frame(1.0, 40.0, math.radians(169.9), 200.0),
+        ]
+        result = postprocess.postprocess(inside, config)
+        _number, line = _find_line(result, "G1 ")
+        self.assertIn("Y169.900", line)
+
+    def test_a_sub_threshold_drift_still_reaches_the_machine(self):
+        config = _short_config()
+        frames = [_frame(0.0, 40.0, 0.0, 150.0)]
+        for index in range(1, 2000):
+            frames.append(_frame(index * 0.01, 40.0, 0.0, 150.0 + index * 0.0003))
+
+        result = postprocess.postprocess(frames, config)
+        last_z = None
+        for line in result.lines:
+            for word in line.split():
+                if word.startswith("Z"):
+                    last_z = float(word[1:])
+        self.assertIsNotNone(last_z)
+        self.assertLessEqual(abs(last_z - frames[-1]["h"]), 0.0005)
+
+        for line in result.lines:
+            if line.startswith("G1 "):
+                self.assertTrue(
+                    any(word.startswith(("X", "Y", "Z")) for word in line.split()),
+                    line,
+                )
+
 
 class PostprocessCliTest(unittest.TestCase):
     def _write_frames(self, directory: Path, config: dict) -> Path:
