@@ -77,7 +77,7 @@
 - [x] 7.2 Export the default demo with `scripts/export_frames.py` and post-process it.
   - If `fixed-wrist-3dof` has merged: dry-run it through `machine.sender --dry-run` and record the planned time and line count.
   - If not: record the expected refusal on the first tilted frame (index and stage).
-- [ ] 7.3 Populate verification.md:
+- [x] 7.3 Populate verification.md:
   - the Requirement Adherence Matrix
   - the 0.3 reference results
   - the assumptions resolved and still unverified (step angle, microstepping, θ ratio, step-rate ceiling, servo resolution)

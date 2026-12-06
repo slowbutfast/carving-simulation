@@ -2,9 +2,9 @@
 
 ## Executive Summary & Environment
 
-- **Status:** Phase 1 complete: tasks 0.1–0.3, all of Section 1 (1.1–1.8), Section 2 (2.1–2.2) and Section 3 (3.1–3.3). **Phase 2:** Section 4 (4.1–4.3) and Section 5 (5.1–5.4) are implemented and passing — see "Passing runs (Sections 4–5)". Sections 6–7 remain deferred.
-- **Date:** 2026-12-05.
-- **Branch:** `feat/machine-control-grbl` (from `origin/plan/machine-control-grbl`).
+- **Status:** Complete. Tasks 0.1–0.3, Sections 1–5, the resume tasks R.1–R.2 and Sections 6–7 are implemented and passing. **Resume (2026-12-06):** rebased onto `main` @ `e1fbaf0` (`fixed-wrist-3dof` merged); the speed cap is 15 mm/s, all four goldens are re-captured with unchanged frame counts, and the default demo exports, post-processes and dry-runs end to end. Manual hardware checks remain **pending owner**.
+- **Date:** 2026-12-05 (original); resume 2026-12-06.
+- **Branch:** `exec/machine-control-grbl` (from `origin/feat/machine-control-grbl`; `feat/machine-control-grbl` is the original branch).
 - **OS/runner:** Linux; `scripts/safe-test.sh`; interpreter `.venv/bin/python` (Python 3.11.2, NumPy 2.4.6, trimesh 5.2.1). The worktree has a git-ignored `.venv` symlink to the repo venv so the mandated runner can execute.
 - **Test policy:** every run below went through `scripts/safe-test.sh` in the foreground. No raw `unittest`, no background runs.
 
@@ -90,17 +90,46 @@ Fetched 2026-12-05; recorded with source, licence and date in `research.md` (Ext
 
 ## Requirement Adherence Matrix
 
-| Requirement | Verifying test file | Status |
-| :--- | :--- | :--- |
-| Machine configuration block with provenance | `tests/test_machine_drivetrain.py::MachineConfigBlockTest` | **PASS** |
-| Drivetrain-derived steps per unit | `tests/test_machine_drivetrain.py::DrivetrainStepsTest` | **PASS** |
-| Generated GRBL settings with step-rate feasibility | `tests/test_machine_settings.py` | **PASS** |
-| G93 joint-space post-processor | `tests/test_machine_postprocess.py` | **PASS** |
-| TMC2209 UART stall-homing configuration | `tests/test_machine_tmc2209.py::DatagramTest` + `ConfigureForHomingTest` | **PASS** |
-| Streaming sender with homing, settings check and safe stop | `tests/test_machine_sender.py::SenderTest` | **PASS** |
-| Measured calibration | `tests/test_machine_calibrate.py::MeasuredCalibrationTest` | **PASS** |
-| Firmware and wiring record | `tests/test_machine_calibrate.py::FirmwareRecordTest` | **PASS** |
-| Machine package structure | `tests/test_module_structure.py::MachinePackageTest` + `IsolationTest` + `SizeBudgetTest` | **PASS** |
+Every scenario in `specs/machine-control/spec.md` is listed. All are automated
+tests in the default tier unless noted; the full default run above passes
+(452 tests, 26 skipped, `peak_rss_mb=791`, `wall_s=338`).
+
+| Requirement | Scenario | Verifying test | Status |
+| :--- | :--- | :--- | :--- |
+| Machine configuration block with provenance | The committed machine block validates and is marked unverified | `test_machine_drivetrain.MachineConfigBlockTest.test_committed_machine_block_validates` + `test_every_drivetrain_value_carries_provenance` + `test_only_h_lead_is_verified` | **PASS** |
+| Machine configuration block with provenance | Stall homing without a driver block is rejected | `test_machine_drivetrain.MachineConfigBlockTest.test_stall_homing_without_driver_is_rejected_by_key_path` | **PASS** |
+| Drivetrain-derived steps per unit | Default drivetrain numbers | `test_machine_drivetrain.DrivetrainStepsTest.test_default_drivetrain_numbers` | **PASS** |
+| Drivetrain-derived steps per unit | Calibration overrides the estimate | `test_machine_drivetrain.DrivetrainStepsTest.test_calibration_overrides_the_estimate_and_reports_its_source` | **PASS** |
+| Generated GRBL settings with step-rate feasibility | Committed settings are feasible | `test_machine_settings.SettingsTest.test_committed_settings_are_feasible_and_have_the_expected_values` + `test_every_line_carries_a_source_and_verified_comment` | **PASS** |
+| Generated GRBL settings with step-rate feasibility | Infeasible speed is refused | `test_machine_settings.SettingsTest.test_infeasible_speed_is_refused_naming_axis_required_and_ceiling` | **PASS** |
+| G93 joint-space post-processor | Segment durations match the simulator | `test_machine_postprocess.PostprocessTest.test_segment_durations_match_the_simulator` | **PASS** |
+| G93 joint-space post-processor | Joint units are converted | `test_machine_postprocess.PostprocessTest.test_joint_units_are_converted` | **PASS** |
+| G93 joint-space post-processor | The approach never cuts straight from home | `test_machine_postprocess.PostprocessTest.test_the_approach_never_cuts_straight_from_home` | **PASS** |
+| G93 joint-space post-processor | A held frame becomes a dwell | `test_machine_postprocess.PostprocessTest.test_a_held_frame_becomes_a_dwell_and_no_g1_lacks_axis_words` | **PASS** |
+| G93 joint-space post-processor | Columnar results are refused | `test_machine_postprocess.PostprocessCliTest.test_cli_refuses_a_columnar_result_payload` | **PASS** |
+| G93 joint-space post-processor | Tilted frames are refused | `test_machine_postprocess.PostprocessTest.test_phi_is_refused_and_names_the_frame` (still required; merged branch emits φ = 0) | **PASS** |
+| TMC2209 UART stall-homing configuration | Datagram encoding matches the datasheet | `test_machine_tmc2209.DatagramTest.test_sgthrs_write_encoding_matches_the_spec_scenario` + `test_crc8_matches_the_datasheet_algorithm` + `test_read_request_encoding` | **PASS** |
+| TMC2209 UART stall-homing configuration | Microstepping stays on the pins | `test_machine_tmc2209.ConfigureForHomingTest.test_gconf_bits_and_no_chopconf_write` | **PASS** |
+| TMC2209 UART stall-homing configuration | Echo and counter wrap are handled | `test_machine_tmc2209.ConfigureForHomingTest.test_echo_is_stripped` + `test_ifcnt_wrap_255_to_0_is_accepted` | **PASS** |
+| TMC2209 UART stall-homing configuration | A lost write is detected | `test_machine_tmc2209.ConfigureForHomingTest.test_a_lost_write_raises_naming_the_register` | **PASS** |
+| Streaming sender with homing, settings check and safe stop | A dry run streams a full program | `test_machine_sender.SenderTest.test_a_dry_run_streams_the_full_program`; also the real 87,815-line dry run in 7.2 | **PASS** |
+| Streaming sender with homing, settings check and safe stop | An alarm stops the run and names the frame | `test_machine_sender.SenderTest.test_an_alarm_stops_the_run_and_names_the_frame` | **PASS** |
+| Streaming sender with homing, settings check and safe stop | A settings mismatch refuses to run | `test_machine_sender.SenderTest.test_a_settings_mismatch_refuses_before_homing_and_names_both_values` | **PASS** |
+| Streaming sender with homing, settings check and safe stop | Unverified steps per unit refuse to stream | `test_machine_sender.SenderTest.test_unverified_steps_per_unit_refuse_before_homing` | **PASS** |
+| Streaming sender with homing, settings check and safe stop | No heater confirmation, no motion | `test_machine_sender.SenderTest.test_no_heater_confirmation_means_no_motion` | **PASS** |
+| Measured calibration | Travel is measured against a simulated machine | `test_machine_calibrate.MeasuredCalibrationTest.test_travel_is_measured_against_a_simulated_machine` | **PASS** |
+| Measured calibration | A discrete steps/unit error is caught by travel | `test_machine_calibrate.MeasuredCalibrationTest.test_a_discrete_steps_unit_error_is_caught_by_travel` | **PASS** |
+| Measured calibration | A far-end alarm is recovered with a reset | `test_machine_calibrate.MeasuredCalibrationTest.test_a_far_end_alarm_is_recovered_with_a_reset` | **PASS** |
+| Measured calibration | The θ ratio move stays inside travel | `test_machine_calibrate.MeasuredCalibrationTest.test_the_theta_ratio_move_stays_inside_travel` | **PASS** |
+| Measured calibration | An unexpected alarm aborts calibration | `test_machine_calibrate.MeasuredCalibrationTest.test_an_unexpected_alarm_aborts_calibration` | **PASS** |
+| Firmware and wiring record | Wiring covers every switch and driver signal | `test_machine_calibrate.FirmwareRecordTest.test_wiring_covers_every_switch_and_driver_signal` + `test_firmware_readme_pins_the_fork_and_homing_cycles` | **PASS** |
+| Machine package structure | The default test tier runs without pyserial | `test_module_structure.MachinePackageTest.test_machine_package_imports_nothing_from_generation_or_serial` + `test_a_module_level_serial_import_is_rejected` + `IsolationTest.test_every_module_imports_alone` | **PASS** |
+
+Supporting merged-branch checks: `test_kinematics.TestFixedWristForwardKinematics.test_frames_carry_phi_zero`,
+`test_timing_has_no_phi_term`, `test_removed_config_keys_fail_validation_by_name`,
+and the four re-captured goldens (Section 6.2) all pass. `tests/test_export_frames.py`
+proves the export is float64 with every `phi == 0.0` and matches the probe frame
+count.
 
 ## Failing TDD runs (Section 1, recorded before implementation)
 
@@ -560,8 +589,36 @@ safe-test: status=0 peak_rss_mb=15 wall_s=0 tier=default
 
 ## Resolved assumptions & still-unverified
 
-- **Resolved (0.3):** GRBL laser-mode gating, global `$24–$27`, `ALARM:1` reset-before-`$X`, `error:26`, Uno pin swap, `HOMING_CYCLE_n`; TMC2209 `GCONF` bits, `CHOPCONF.MRES` reset, 8-bit `IFCNT`, UART reply/echo, CRC8, StallGuard4 DIAG threshold.
-- **Still unverified (hardware):** motor step angle (1.8°), microstepping jumpers, θ drive ratio (θ ≈ 237.33 steps/° estimate), the ~30 kHz step-rate ceiling, servo resolution/neutral, PDN_UART/DIAG board exposure, USB-to-serial adapter, stall-homing safety at reduced current. These stay `verified: false` in the config and are the calibration/settings jobs in Sections 5–6.
+**0.3 reference results** (GRBL 1.1 and TMC2209) are recorded above with source,
+licence and date in `research.md`; no fetched claim contradicts the spec, so the
+0.3 stop rule did not fire.
+
+| Assumption | Current value / where | Status | How it is resolved |
+| :--- | :--- | :--- | :--- |
+| GRBL 1.1 laser-mode, `$24–$27`, `ALARM:1`/`$X`, `error:26`, Uno pin swap, `HOMING_CYCLE_n` | `research.md` (0.3) | **Verified** (documentation) | Datasheet/source read 2026-12-05 |
+| TMC2209 `GCONF` bits, `CHOPCONF.MRES`, 8-bit `IFCNT`, UART reply/echo, CRC8, StallGuard4 | `research.md` (0.3); tests | **Verified** (documentation + test vectors) | Datasheet read; CRC8/encoding tests |
+| Motor step angle 1.8° (`steps_per_rev` 200) | `machine.drivetrain.*.steps_per_rev` | **Unverified** (`verified: false`) | `machine.calibrate` travel ratio; a ×2/×4/×16 error is discrete and caught by the 0.9–1.1 check |
+| Microstepping r 1/16, θ 1/16 on the MS1/MS2 pins, h 1/4 | `machine.drivetrain.*.microsteps`; `WIRING.md` | **Unverified** | Jumpers set by hand; travel ratio catches a ×4/×16 mismatch (the ×2 scenario is tested) |
+| θ drive ratio 534/20 (≈ 237.33 steps/°) | `machine.drivetrain.theta.driven_teeth` | **Unverified** | `machine.calibrate` 180° ratio: `current × 180 / measured` |
+| Step-rate ceiling ~30 kHz | `machine.controller.max_step_rate_hz` | **Unverified** (owner estimate) | Cap `v_max.h_mm_s` at 15 → 3,000 steps/s at 200 steps/mm, a 10× margin; the 60 mm/s infeasible case is tested |
+| Servo resolution / neutral | `machine.servo.*`, `neutral_s: null` | **Unverified** | `machine.calibrate` steps `S` until the cutter is vertical; post-processor refuses while null |
+| r/h travel spans 186 mm / 160.49 mm, θ 340° | `machine_geometry.json` + `limits` | **Unverified** | `machine.calibrate` far-end jog with the 0.9–1.1 ratio check |
+| PDN_UART / DIAG board exposure, 1 kΩ USB-serial, stall-homing current | `WIRING.md`, `machine.tmc2209` | **Unverified** | Manual wiring/homing checks below |
+| GRBL firmware fork and `$32=0` behaviour | `firmware/README.md`, `grbl_settings` | **Fork verified/pinned; behaviour on hardware unverified** | Manual settings-apply and servo-hold checks below |
+
+## Manual hardware checks — PENDING OWNER
+
+Copied from `tests.md` §Manual Verification. None is required to merge, and none
+was run: this environment has no machine. **Status: pending owner.**
+
+| Check | Command / action | Expected | Status |
+| :--- | :--- | :--- | :--- |
+| Settings apply | `python -m machine.grbl_settings --apply --port <uno>` | Each `$n` echoed with source and confirmed; `$$` matches the file | **PENDING OWNER** |
+| Wiring check | Press each limit switch with GRBL idle and poll `?` | `Pn:` shows the right axis letter for every switch (catches the Z-limit/spindle swap) | **PENDING OWNER** |
+| Servo hold | `M3 S<neutral>`, a `G0`, then `G4 P2` | Servo holds neutral throughout (confirms `$32=0`) | **PENDING OWNER** |
+| Homing | `$H` (h, then r, then θ) | Cutter rises first; r reaches the outer stop; θ stops at the block by stall (or switch); `?` reports `Idle` | **PENDING OWNER** |
+| Calibration | `python -m machine.calibrate --port <uno> [--tmc-port <adapter>]` | `machine_calibration.json` records r/h travel (ratio 0.9–1.1), θ steps/°, servo `neutral_s`, all `verified: true` | **PENDING OWNER** |
+| Dry run, then scrap-wax run | Export → post-process → `--dry-run`, then the real run with the heater confirmed | Dry run reports the planned time; the real run completes or stops on an alarm naming a frame; actual vs planned time recorded here | **PENDING OWNER** |
 
 ## Nomenclature & code symbol audit
 
