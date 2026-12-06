@@ -96,44 +96,33 @@ class SerialTransport:
 #: Keys GRBL prints as integers rather than three-decimal floats.
 _INT_SETTINGS = frozenset({0, 1, 2, 3, 4, 5, 6, 10, 13, 20, 21, 22, 23, 26, 31, 32})
 
-#: A plausible, self-consistent default ``$$`` for transport-only tests. Sender
-#: tests pass the generator's own settings so a comparison has something to
-#: agree with.
+#: The default ``$$`` for transport-only tests, equal to
+#: ``grbl_settings.generate(load_config())`` on the committed configuration.
+#: ``tests/test_machine_transport.py`` pins that equality so the pair cannot
+#: drift again; sender tests pass the generator's own settings.
 DEFAULT_GRBL_SETTINGS: dict[int, float] = {
-    0: 10,
-    1: 25,
-    2: 0,
-    3: 0,
-    4: 0,
-    5: 0,
-    6: 0,
-    10: 1,
-    11: 0.01,
-    12: 0.002,
-    13: 0,
-    20: 1,
-    21: 1,
-    22: 1,
-    23: 0,
+    5: 0.0,
+    20: 1.0,
+    21: 1.0,
+    22: 1.0,
+    23: 2.0,
     24: 100.0,
     25: 1000.0,
-    26: 250,
+    26: 250.0,
     27: 1.0,
-    30: 1000,
-    31: 0,
-    32: 0,
+    32: 0.0,
     100: 80.0,
-    101: 237.333,
+    101: 237.33333333333334,
     102: 200.0,
     110: 3600.0,
-    111: 3437.747,
+    111: 3437.746770784939,
     112: 900.0,
     120: 200.0,
     121: 90.0,
     122: 50.0,
     130: 186.0,
     131: 340.0,
-    132: 160.0,
+    132: 160.4909,
 }
 
 _RX_BUFFER_BYTES = 128

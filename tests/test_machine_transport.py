@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import unittest
 
-from machine.transport import FakeGrbl, FakeTmc2209, Transport, _crc8
+import machine_config
+from machine import grbl_settings
+from machine.transport import (
+    DEFAULT_GRBL_SETTINGS,
+    FakeGrbl,
+    FakeTmc2209,
+    Transport,
+    _crc8,
+)
 
 
 def _read_until_ok(fake: FakeGrbl, limit: int = 200) -> list[bytes]:
@@ -174,6 +182,15 @@ class FakeTmc2209Test(unittest.TestCase):
     def test_transport_protocol_is_structurally_satisfied(self):
         self.assertIsInstance(FakeGrbl(), Transport)
         self.assertIsInstance(FakeTmc2209(), Transport)
+
+
+class DefaultGrblSettingsTest(unittest.TestCase):
+    def test_default_settings_equal_the_generated_settings(self):
+        generated = {
+            setting.n: setting.value
+            for setting in grbl_settings.generate(machine_config.load_config())
+        }
+        self.assertEqual(DEFAULT_GRBL_SETTINGS, generated)
 
 
 if __name__ == "__main__":

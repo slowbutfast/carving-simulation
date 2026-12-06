@@ -363,7 +363,14 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--port", default=None)
     parser.add_argument("--baud", type=int, default=None)
     parser.add_argument("--tmc-port", default=None)
-    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "emulate a controller loaded with the generated settings; a dry run "
+            "does not read or compare against a real controller's $$"
+        ),
+    )
     parser.add_argument("--yes-heater-ready", action="store_true")
     parser.add_argument("--allow-unverified", action="store_true")
     args = parser.parse_args(argv)
