@@ -90,3 +90,11 @@
 
 - [x] R.1 Re-record 0.1 (the "merged" case: rebased onto `e1fbaf0`) and the 0.2 baseline on this tree, with `v_max.h_mm_s` = 60 for all four golden targets (`base_head`, `head_2`, `short_stock`, `demo_head_box`; `demo_head_box` is the default demo). Keep the old 0.2 table, marked superseded. The new table is the "before" for 6.2
 - [x] R.2 Add a `demo_head_box` target to `scripts/export_frames.py`, built exactly as `tests/_phase_probe.py` builds it, and make it the default `--target`. Add a test that the exported frames all have φ = 0 and match the probe's frame count
+
+## Patch 01: Post-processor θ travel check and sub-threshold word drift
+
+- [ ] P01.1 Write failing tests in `tests/test_machine_postprocess.py` for the two new spec scenarios: "An unwrapped theta past the stop is refused" (θ = 190°) and "A sub-threshold drift still reaches the machine" (2,000 frames, +0.0003 mm `h` each). Run them and record the failures
+- [ ] P01.2 `machine/postprocess.py`: check θ unwrapped in degrees in `_check_limits`, and compare axis words against the last written `X/Y/Z` (seeded by the two approach lines) instead of the previous frame. Rapids and `G1`s both update the last written value; dropped rapids and `G4` dwells don't
+- [ ] P01.3 `machine/transport.py`: bring `DEFAULT_GRBL_SETTINGS` up to date with `grbl_settings.generate(load_config())`, and add a test in `tests/test_machine_transport.py` that pins the two equal, so the default can't drift again. Don't change the `FakeGrbl()` signature; 13 tests use the default. `machine/sender.py`: the `--dry-run` help says it emulates a controller loaded with the generated settings and does not compare against a real `$$`
+- [ ] P01.4 Re-run the machine suites; re-run 7.2's post-process + dry run on the default demo (frame count, line count, planned time); fix the 7.2 explanation of planned vs simulated time
+- [ ] P01.5 Run the default tier; update verification.md; mark PATCH-01 resolved; push to `exec/machine-control-grbl` (PR #16)

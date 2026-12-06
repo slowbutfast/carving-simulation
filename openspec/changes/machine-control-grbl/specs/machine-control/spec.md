@@ -63,12 +63,12 @@ Output SHALL be a text file with one `$n=value` per line, and each line SHALL be
 - The preamble is `G21 G90 G93 G54`, `M3 S<servo.neutral_s>`, then a `G4` dwell of the servo settle time.
 - **Approach.** The sender leaves the tool at the home pose (h at the top). The program then moves `G0 X<r0> Y<θ0>` at the current h, followed by `G0 Z<h0>`, where `(r0, θ0, h0)` is `frames[0]`. Nothing ever moves in one straight line from home to the first cut.
 - **Motion.** Every later frame becomes one line: `G0` when the frame is rapid, else `G1` with `F = 60 / dt` (inverse minutes), where `dt` is its time difference from the previous frame.
-- **Words.** Axis words are `X = r` (mm), `Y = θ` in degrees, and `Z = h` (mm), with 3 decimals. Axis words that did not change by ≥ 0.0005 are omitted. A non-rapid frame whose words are all omitted and whose `dt > 0` becomes `G4 P<dt>` (seconds), so the program never emits a `G1` without axis words (GRBL `error:26`) and the time the iron spends there is kept. A rapid frame with no change is dropped.
+- **Words.** Axis words are `X = r` (mm), `Y = θ` in degrees, and `Z = h` (mm), with 3 decimals. An axis word is omitted when it differs by less than 0.0005 from the value **last written** for that axis (the approach lines count as written), not from the previous frame. A slow drift below 0.0005 per frame therefore still reaches the machine once it accumulates, instead of being dropped every frame. A non-rapid frame whose words are all omitted and whose `dt > 0` becomes `G4 P<dt>` (seconds), so the program never emits a `G1` without axis words (GRBL `error:26`) and the time the iron spends there is kept. A rapid frame with no change is dropped.
 - The program ends with `M5`, `G94`, `M2`.
 
 The post-processor SHALL refuse, without writing anything, when any of these hold:
 - any frame has `|φ| > 1e-9`, naming the frame (until the `nostril-tilt` change)
-- any joint lies outside the soft-limit travel
+- any joint lies outside the soft-limit travel. θ is checked **unwrapped**, in the same degrees that are written to `Y`: the orbit has a hard stop and cannot wrap, so θ = 190° is out of a [−170°, 170°] travel even though it wraps to −170°
 - `servo.neutral_s` is null
 - a `G1` segment has `dt ≤ 0`
 - `frames[0]` is below the stock top (`z_s` under the configured stock height), because the approach is a rapid
@@ -90,6 +90,14 @@ It SHALL also return a line → source-frame index map covering every motion and
 #### Scenario: A held frame becomes a dwell
 - **WHEN** two consecutive non-rapid frames have identical joints and `dt = 0.25`
 - **THEN** the second emits `G4 P0.250`, and no line is a `G1` without axis words
+
+#### Scenario: An unwrapped theta past the stop is refused
+- **WHEN** a φ = 0 frame has `theta` = 190° (in radians) and the travel is [−170°, 170°]
+- **THEN** post-processing refuses and names the frame and `theta=190.000 deg`, although 190° wraps to −170°
+
+#### Scenario: A sub-threshold drift still reaches the machine
+- **WHEN** 2,000 non-rapid frames each raise `h` by 0.0003 mm with `dt` > 0
+- **THEN** the `Z` word last written in the program is within 0.0005 mm of the final frame's `h`
 
 #### Scenario: Columnar results are refused
 - **WHEN** the CLI is given a server `/result` JSON (with `columns`)
