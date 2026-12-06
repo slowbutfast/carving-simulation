@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 
 import face_sculpt  # noqa: E402
 import kinematics  # noqa: E402
+import stock_geometry  # noqa: E402
 import toolpath.heightmap as heightmap  # noqa: E402
 import toolpath.roughing as roughing  # noqa: E402
 from toolpath import stock_model  # noqa: E402
@@ -317,6 +318,26 @@ class TestGrooveShaftClearance(unittest.TestCase):
             and _wax_zs(self.joints[index], self.config) < height - 1e-6
         ]
         self.assertTrue(descents, "no non-rapid descent below H_stock")
+
+
+class TestRoughingSpacingInsideTheGuardBand(unittest.TestCase):
+    def test_roughing_sample_spacing_stays_inside_the_guard_band_coverage(self):
+        config = load_config()
+        tool = config["tool"]
+        margin = float(config["toolpath"]["shaft_lateral_margin_mm"])
+        shaft = float(tool["shaft_radius_mm"])
+        bound = 2.0 * math.sqrt(2.0 * shaft * margin + margin * margin)
+        radius = stock_geometry.stock_circumradius(config["stock"])
+        ordered = roughing._ring_passes(
+            radius, config, float(config["toolpath"]["finish_arc_step_mm"])
+        )
+        forward = [theta for _azimuth, theta, sign in ordered if sign > 0.0]
+        self.assertGreater(len(forward), 1)
+        spacings = [
+            abs(second - first) * radius
+            for first, second in zip(forward, forward[1:])
+        ]
+        self.assertLessEqual(max(spacings), bound + 1e-9)
 
 
 class TestRoughingRapidsStayAboveTheStock(unittest.TestCase):

@@ -60,15 +60,15 @@ The first attempt implemented the original tasks and is staged, uncommitted, in 
 ## 6. Verification & Empirical Audit
 
 - [x] 6.1 Run `scripts/safe-test.sh` (default tier, `peak_rss_mb ≤ 1536`, `wall_s ≤ 600`), `scripts/safe-test.sh --node` (including the audit gate; a `SKIP_BROWSER_TESTS=1` run does not satisfy it), and the heavy tier once
-- [ ] 6.2 Do the manual verification in tests.md; record the diagnostics (including `SHAFT_BLOCKED_AREA`) and the material/time comparison against the 1.1 baseline and the blocked attempt; mark the hardware reference-pose measurement **pending owner** if it isn't measured
-- [ ] 6.3 Populate verification.md with the Requirement Adherence Matrix, resolved assumptions (frame budget, gouge tolerance, pole residual, near-axis heat, `SHAFT_BLOCKED_AREA`, `W` vs voxel-audit agreement), the deletion inventory, the 0.1 conflict list, and verbatim execution logs including the audit gate output
+- [x] 6.2 Do the manual verification in tests.md; record the diagnostics (including `SHAFT_BLOCKED_AREA`) and the material/time comparison against the 1.1 baseline and the blocked attempt; mark the hardware reference-pose measurement **pending owner** if it isn't measured — done; face recognisability and the hardware reference pose are **pending owner**; the 45.5 mm comparison is infeasible (run rejected), see verification.md
+- [x] 6.3 Populate verification.md with the Requirement Adherence Matrix, resolved assumptions (frame budget, gouge tolerance, pole residual, near-axis heat, `SHAFT_BLOCKED_AREA`, `W` vs voxel-audit agreement), the deletion inventory, the 0.1 conflict list, and verbatim execution logs including the audit gate output
 
 ## Patch 01: Close the shaft-clearance gaps behind the 3.7 stop rule
 
 - [x] P01.1 Reproduce: run `scripts/safe-test.sh tests/test_path_builder.py tests/test_fixed_wrist_defaults.py` and the heavy oracle (`RUN_HEAVY_TESTS=1 scripts/safe-test.sh test_stock_model.TestReplayOracle`); record the failures verbatim. Do not re-run the node lane to reproduce the 33 runs; the stop report already records them
 - [x] P01.2 Classify (one script, one run): save the default `/api/sculpt-and-sim` response to `.scratch/default-result.json`; run `node scripts/audit_collisions.mjs .scratch/default-result.json --grid 128` and the oracle replay over the same frames; for every audit run and oracle violation record frame range, stage, rapid, body, worst SDF, oracle margin, and whether the frame is a generator sample or lies between samples. Label class A (oracle also fails) or class B (audit only). Then run the audit once at `--grid 256` on the same file and record runs, wall time and RSS
-- [x] P01.3 Write failing tests for segment coverage: the new spec scenario "A segment that dips into wax between two clear samples is not emitted" for both `_emit_gated_run` (roughing) and `_emit_ring` (finishing) — superseded: segment gating was not needed; replaced by the `clears` sign fix and `shaft_lateral_margin_mm` (see verification.md PATCH-01 resolution)
-- [x] P01.4 Gate segments, not just poses, in `toolpath/roughing.py:_emit_gated_run` and `toolpath/finishing.py:_emit_ring`: a sample counts as clear only if the interpolated poses from the previous emitted sample (`≤ heightmap_cell_mm` apart in arc length and linear in `z_tip`) also clear; reuse `StockModel.clears` with densified arrays. The heavy oracle must report 0 violations — superseded, see P01.3
+- [x] P01.3 Write failing tests for segment coverage: the new spec scenario "A segment that dips into wax between two clear samples is not emitted" for both `_emit_gated_run` (roughing) and `_emit_ring` (finishing) — superseded by PATCH-02 (finishing segment gate)
+- [x] P01.4 Gate segments, not just poses, in `toolpath/roughing.py:_emit_gated_run` and `toolpath/finishing.py:_emit_ring`: a sample counts as clear only if the interpolated poses from the previous emitted sample (`≤ heightmap_cell_mm` apart in arc length and linear in `z_tip`) also clear; reuse `StockModel.clears` with densified arrays. The heavy oracle must report 0 violations — superseded by PATCH-02
 - [x] P01.5 Resolve class B by the decision table in `handoff-patch.md` §5 (finer audit grid if the runs are voxel artifacts; JS-vs-Python tool-body cross-check if not); stop and report if neither applies
 - [x] P01.6 Fix `test_vertical_link_emits_lift_traverse_and_descent` and `test_non_zero_sliders_on_demo_head_emit_sculpt_sliders_ignored` against the spec ("Vertical links only"; the `SCULPT_SLIDERS_IGNORED` scenario): change whichever of code or test contradicts the spec, and say which in verification.md
 - [x] P01.7 Re-run the audit gate (`scripts/safe-test.sh --node`): 0 runs; `SHAFT_BLOCKED_AREA ≤ 5 %`; then tick 3.7 and resume 5.3 and 6.1–6.3 unchanged
@@ -76,17 +76,17 @@ The first attempt implemented the original tasks and is staged, uncommitted, in 
 
 ## Patch 02: Finishing swept-segment gap, guard-band record, and tasks 6.2/6.3
 
-- [ ] P02.1 Write failing tests:
+- [x] P02.1 Write failing tests:
   - in `tests/test_finishing_polar.py`, the spec scenario "A finishing segment that dips into wax between two clear samples is not emitted" (synthetic `W`, samples 2 mm apart, endpoints clear, interpolated pose blocked)
   - in `tests/test_roughing_relief.py`, "Roughing sample spacing stays inside the guard band's coverage" (`_ring_passes` at the stock circumradius with the committed config). This one is expected to pass already; record that
-- [ ] P02.2 Densify the finishing gate in `toolpath/finishing.py:_emit_ring`. A candidate sample is clear only if the poses interpolated linearly in `(θ, z_tip)` from the previous emitted sample, no more than `shaft_lateral_margin_mm` apart, also clear. Reuse `StockModel.clears` on the densified arrays; a small helper in `stock_model.py` is allowed. Don't change `_ring_passes`, the stamp or the margin
-- [ ] P02.3 Re-run the default demo and record frames, `SHAFT_BLOCKED_AREA` and the full-scale oracle. If `SHAFT_BLOCKED_AREA > 5 %`, stop and report. If the path changed, re-capture all four goldens with `--change fixed-wrist-3dof --reason "PATCH-02 finishing segment gate"` and re-run `scripts/safe-test.sh --node` (0 audit runs)
-- [ ] P02.4 Add a research.md decision entry for `shaft_lateral_margin_mm` = 0.75, covering:
+- [x] P02.2 Densify the finishing gate in `toolpath/finishing.py:_emit_ring`. A candidate sample is clear only if the poses interpolated linearly in `(θ, z_tip)` from the previous emitted sample, no more than `shaft_lateral_margin_mm` apart, also clear. Reuse `StockModel.clears` on the densified arrays; a small helper in `stock_model.py` is allowed. Don't change `_ring_passes`, the stamp or the margin
+- [x] P02.3 Re-run the default demo and record frames, `SHAFT_BLOCKED_AREA` and the full-scale oracle. If `SHAFT_BLOCKED_AREA > 5 %`, stop and report. If the path changed, re-capture all four goldens with `--change fixed-wrist-3dof --reason "PATCH-02 finishing segment gate"` and re-run `scripts/safe-test.sh --node` (0 audit runs)
+- [x] P02.4 Add a research.md decision entry for `shaft_lateral_margin_mm` = 0.75, covering:
   - the sweep table
   - the 0.36-point headroom
   - its deviation from the PATCH-01 handoff
   - the trade-off between blocked area and agreement with the audit grid
-- [ ] P02.5 Do task 6.2 and task 6.3:
+- [x] P02.5 Do task 6.2 and task 6.3:
   - **6.2:** the tests.md manual verification. The hardware reference pose and face recognisability stay **pending owner**
   - **6.3:** the Requirement Adherence Matrix for every scenario in the change's specs, resolved assumptions, the deletion inventory, the 0.1 conflict list, and logs
-- [ ] P02.6 Run the default tier, the node lane and the heavy tier once; update verification.md; mark PATCH-02 resolved; take PR #15 out of draft
+- [x] P02.6 Run the default tier, the node lane and the heavy tier once; update verification.md; mark PATCH-02 resolved; take PR #15 out of draft

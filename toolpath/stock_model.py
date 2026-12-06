@@ -164,6 +164,82 @@ class StockModel:
 
         return self._violation(rs, theta, z_tip) <= 1e-9
 
+    def clears_segments(
+        self,
+        rs: Any,
+        theta: Any,
+        z_tip: Any,
+        max_step: float,
+        pose_clear: Any | None = None,
+    ) -> np.ndarray:
+        """Per sample: does it and the segment from the previous sample clear?
+
+        The incoming segment is interpolated linearly in ``(r, theta, z_tip)``
+        and probed at most ``max_step`` mm apart in arc length, so a varying
+        ``z_tip`` cannot dip into wax between two clear endpoints. The first
+        sample has no incoming segment and reduces to :meth:`clears`.
+
+        ``pose_clear`` optionally supplies the caller's already-computed
+        per-sample :meth:`clears` result, so the endpoint probes are not run
+        twice when the caller has just evaluated them.
+        """
+
+        r_a = np.atleast_1d(np.asarray(rs, dtype=np.float64))
+        t_a = np.atleast_1d(np.asarray(theta, dtype=np.float64))
+        z_a = np.atleast_1d(np.asarray(z_tip, dtype=np.float64))
+        r_a, t_a, z_a = np.broadcast_arrays(r_a, t_a, z_a)
+        shape = r_a.shape
+        r_flat = r_a.reshape(-1)
+        t_flat = t_a.reshape(-1)
+        z_flat = z_a.reshape(-1)
+        if pose_clear is None:
+            clear = self.clears(r_flat, t_flat, z_flat).reshape(-1)
+        else:
+            clear = np.asarray(pose_clear, dtype=bool).reshape(-1).copy()
+            if clear.size != r_flat.size:
+                raise ValueError("pose_clear must match the pose shape")
+        step = float(max_step)
+        if r_flat.size < 2 or step <= 0.0:
+            return clear.reshape(shape)
+
+        counts = np.empty(r_flat.size - 1, dtype=np.int64)
+        for index in range(1, r_flat.size):
+            dr = r_flat[index] - r_flat[index - 1]
+            arc = math.hypot(
+                dr, abs(t_flat[index] - t_flat[index - 1]) * abs(r_flat[index])
+            )
+            counts[index - 1] = max(1, int(math.ceil(arc / step)))
+        interior = counts - 1
+        total = int(interior.sum())
+        if total:
+            segment = np.repeat(np.arange(1, r_flat.size), interior)
+            starts = np.repeat(np.cumsum(interior) - interior, interior)
+            fraction = (np.arange(total) - starts + 1.0) / counts[segment - 1]
+            previous = segment - 1
+            blocked = np.zeros(r_flat.size, dtype=np.float64)
+            # Smaller blocks than the endpoint probe keep this extra check's
+            # allocator high-water below the finishing memory budget.
+            block = max(1, min(int(STOCK_MODEL_CHUNK_POSITIONS), 1024))
+            for begin in range(0, total, block):
+                stop = min(begin + block, total)
+                slice_ = slice(begin, stop)
+                r_mid = r_flat[previous[slice_]] + fraction[slice_] * (
+                    r_flat[segment[slice_]] - r_flat[previous[slice_]]
+                )
+                t_mid = t_flat[previous[slice_]] + fraction[slice_] * (
+                    t_flat[segment[slice_]] - t_flat[previous[slice_]]
+                )
+                z_mid = z_flat[previous[slice_]] + fraction[slice_] * (
+                    z_flat[segment[slice_]] - z_flat[previous[slice_]]
+                )
+                blocked += np.bincount(
+                    segment[slice_],
+                    weights=(~self.clears(r_mid, t_mid, z_mid)).astype(np.int64),
+                    minlength=r_flat.size,
+                )
+            clear &= blocked == 0
+        return clear.reshape(shape)
+
     def min_clearance(self, rs: Any, theta: Any, z_tip: Any) -> np.ndarray:
         """Per pose: ``min over samples (z_tip + z_offset - tolerance - W)``.
 

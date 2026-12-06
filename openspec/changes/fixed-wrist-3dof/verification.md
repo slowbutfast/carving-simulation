@@ -175,6 +175,124 @@ The heavy tier did **not** use the mandated 8 GiB command: the container had 5.9
 - The spec scenario added by the PATCH-01 handoff ("A segment that dips into wax between two clear samples is not emitted") was replaced by the guard-band scenarios, since segment gating was not needed. If you still want swept-segment coverage, that is a separate change.
 - Hardware reference-pose measurement and carved-face recognisability: **pending owner**.
 
+## PATCH-02 resolution
+
+PR #15's review found that PATCH-01's decision to drop swept-segment coverage rested on one target being clean, not on a generator invariant.
+
+### Why segments still matter (finishing only)
+
+Finishing takes its samples from `_ring_passes` (`toolpath/roughing.py:53-55`), which caps the sample count at `ceil(span / 2°)`. Adjacent samples are therefore `2° · r` apart: 0.75 mm at r = 21.5, 1.57 mm at r = 45, 2.15 mm at r = 61.6. `finish_arc_step_mm` (0.5 mm) only applies inside r ≈ 14.3 mm. `z_tip` follows the drop-cut height along a finishing run, so a pose between two samples can sit lower than both endpoints' checks cover, and the 0.75 mm guard band around the lower endpoint does not reach across wider segments. The default demo passed because the replay oracle and the browser audit test the densely resampled frames; that is evidence for one target.
+
+Roughing is covered by the guard band alone: a roughing run shares one `z_tip`, so segments up to `2·√(2·R·m + m²)` = 4.153 mm (R = 2.5, m = 0.75) are safe. The 2° clamp gives 2.73 mm at the stock circumradius (78.1 mm); `test_roughing_sample_spacing_stays_inside_the_guard_band_coverage` pins the bound and passes (it was expected to pass already).
+
+### Fix
+
+`StockModel.clears_segments` (`toolpath/stock_model.py`) tests the poses interpolated linearly in `(r, θ, z_tip)` between consecutive samples, at most `shaft_lateral_margin_mm` apart in arc length. `finishing._emit_ring` ends a run at the first sample whose incoming segment fails, exactly as a failing sample does. `_ring_passes`, the stamp and the 0.75 mm margin are unchanged. The agent that implemented this was cut off by its 1800 s limit mid-edit with one real bug (`np.bincount` weights are float64 but were accumulated into an int64 array); it is fixed here and the full suite re-run.
+
+### Result (default demo)
+
+| | PATCH-01 | PATCH-02 |
+| :--- | ---: | ---: |
+| Frames | 86,680 | 87,810 |
+| `SHAFT_BLOCKED_AREA` | 4.64 % | 4.64 % |
+| Replay oracle violations | 0 | 0 |
+| Audit runs (grid 128) | 0 | 0 |
+
+The segment gate adds vertical links but does not change the cleared set. The four goldens were re-captured by the agent for this path and verified by the default tier (`test_the_committed_goldens_are_present_and_current` and the pipeline digests pass).
+
+### Task 6.2 — manual verification
+
+| Item | Result |
+| :--- | :--- |
+| Carved only from the top down to 20.5 mm | `z_floor` 20.5; roughing stops at the relief floor (`test_roughing_stops_at_the_relief_floor`, `test_demo_roughing_stops_at_20_5`) |
+| Tool never tilts | frames carry `phi = 0` (`test_frames_carry_phi_zero`; node `the tilt pivot stays at zero on every fixed-wrist frame`) |
+| Links lift above the block / no fault badge | vertical links only (`test_vertical_link_emits_lift_traverse_and_descent`, `test_rapids_only_at_or_above_h_stock`); the audit reports 0 fault runs |
+| Diagnostics | `POLE_RESIDUAL` 2.558 mm; `SHAFT_BLOCKED_AREA` 4.64 %; `UNREACHABLE_UNDERCUT_AREA` 0.84 %; `SINGULARITY_HIGH_THETA_DOT` (r_s 1.881 mm); no `SLOW_FEED_NEAR_AXIS` or `BACK_WEDGE_UNREACHED` on the default |
+| Frame count and duration | 87,810 frames (22,247 roughing, 8,208 finishing, 21,170 rapid, the rest links); path time 3,077.6 s, of which roughing 2,287.4 s; generation 36.5 s. Blocked attempt: 72,961 frames / 50.8 s generation |
+| Material and time vs `relief_depth_mm = 45.5` | **Not comparable: the full-depth run is rejected.** With the floor at the plinth (z = 10) generation emits no frames: `SOFT_LIMIT_EXCEEDED` (h = 70.000 mm below the 71.009 mm low bound, at a roughing link) and `SHAFT_BLOCKED_AREA` 7.12 %. The relief floor is what keeps the default run inside the machine's `h` limit |
+| Face recognisability | **pending owner** (visual judgement) |
+| Hardware reference pose (0, 0, 91.0) within ±1 mm | **pending owner** (needs the physical rig) |
+
+### Task 6.3 — Requirement Adherence Matrix
+
+| Capability | Scenario | Verified by |
+| :--- | :--- | :--- |
+| face-sculpt-sim | Drop-cut height clears the target for every body | `test_heightmap` `test_default_tier_oracle` / `test_full_oracle` |
+| | Blade orientation follows θ | `test_heightmap` `test_blade_orientation_follows_theta` |
+| | Hidden overhang is reported | `test_heightmap` `test_hidden_overhang_is_reported` |
+| | Every emitted pose clears the replayed stock | `test_stock_model` `TestReplayOracle` (short default tier, full-scale heavy), `test_roughing_relief` `test_no_emitted_pose_fails_the_replayed_clearance` |
+| | A shaft edge closer to a wax step than the guard band is not cleared | `test_stock_model` `test_a_guard_band_blocks_a_shaft_edge_closer_than_the_margin` (+ `without_a_guard_band` baseline) |
+| | A finishing segment that dips into wax between two clear samples is not emitted | `test_finishing_polar` `test_a_finishing_segment_that_dips_between_two_clear_samples_is_not_emitted` |
+| | Roughing sample spacing stays inside the guard band's coverage | `test_roughing_relief` `test_roughing_sample_spacing_stays_inside_the_guard_band_coverage` |
+| | The default path is clean at the viewer's resolution | node lane audit gate (`test_browser_smoke.mjs`): 87,810 frames, 0 runs at grid 128; one-off grid 256 on the PATCH-01 path: 0 runs |
+| | A slot narrower than the shaft is widened, not entered | `test_roughing_relief` `test_groove_stops_before_the_shaft_enters_the_walls` |
+| | Roughing stops at the relief floor | `test_roughing_stops_at_the_relief_floor`, `test_demo_roughing_stops_at_20_5` |
+| | No roughing cut gouges the allowance | `test_no_roughing_cut_gouges_the_allowance` |
+| | Plunges enter cleared columns | `test_plunges_enter_previously_cut_columns`, `test_descents_below_the_stock_top_are_non_rapid` |
+| | Ridge-leaving stepover is rejected | `test_ridge_leaving_stepover_is_rejected` (+ `test_ring_overlapping_stepover_is_accepted`) |
+| | Roughing leaves no ridge between rings | `test_roughing_leaves_no_ridge_between_rings` |
+| | Finishing follows the surface without gouging | `test_finishing_polar` `test_no_pose_sits_below_the_drop_cut_height` |
+| | Finishing feeds by slicing | `test_finishing_feeds_by_slicing` |
+| | Pole residual is reported | `test_pole_residual_matches_the_target_range` |
+| | Shaft-blocked surface is bounded and reported | `test_a_narrow_pocket_reports_shaft_blocked_area`, `test_default_demo_shaft_blocked_area_is_at_most_five_percent` |
+| | Rapids stay above the stock | `test_rapids_only_at_or_above_h_stock` (roughing and finishing) |
+| | Default path is limit-clean | `test_roughing_relief` `test_no_joint_violates_limits`; the default demo reports no `SOFT_LIMIT_EXCEEDED` |
+| | Default target is the placed bust on box stock | `test_fixed_wrist_defaults` `test_empty_request_uses_box_stock_and_the_placement_floor`; `test_target_placement` |
+| | `head_2` remains valid and generates | `test_head2`, golden `head_2` (`test_golden`, `test_toolpath_pipeline`) |
+| | Non-zero sliders on a mesh without landmarks emit `SCULPT_SLIDERS_IGNORED` | `test_fixed_wrist_defaults` `test_non_zero_sliders_on_demo_head_emit_sculpt_sliders_ignored` |
+| | Committed demo_head preset is valid and bounded | `test_import_head_mesh`, `test_target_placement` `test_mesh_path_demo_head_reports_the_placement` |
+| | Excess deviation aborts the import | `test_import_head_mesh` `test_excess_deviation_aborts_and_writes_nothing` |
+| | Sidecar provenance | `test_import_head_mesh` `test_sidecar_records_provenance_and_the_default_placement`, `test_sidecar_records_the_owner_provenance` |
+| | Unknown provenance keys are rejected | `test_import_head_mesh` (provenance schema checks) |
+| carver-kinematics | Forward kinematics algebra | `test_kinematics` `test_forward_kinematics_algebra` |
+| | CAD reference pose reproduces the CAD tool reference point | `test_cad_reference_pose_reproduces_the_cad_reference_point` |
+| | Round trip | `test_round_trip` |
+| | Out-of-bounds joint target rejected | `test_out_of_bounds_joint_target_rejected`, `test_height_limit_is_enforced` |
+| | Signed-r solution avoids a configured orbit stop | `test_signed_r_solution_avoids_a_configured_orbit_stop` |
+| | Non-zero φ is rejected | `test_non_zero_phi_is_rejected` |
+| | Pure orbit rotation reports relative tip speed | `test_pure_orbit_rotation_reports_relative_tip_speed` |
+| | Near-axis trajectory triggers singularity warning | `test_near_axis_fast_rotation_emits_singularity` |
+| | Slow feed near the axis is quantified | `test_slow_feed_near_axis_is_quantified` |
+| volumetric-wax-viewer | Playback animates three joints with a fixed wrist | `test_cad_rig.mjs` (rig tip tracks 22 fixed-wrist frames; tilt pivot stays at zero) |
+| | A face-up carve emits no shank or rapid collisions | node audit gate, 0 runs at grid 128 |
+| module-structure | One link builder | `test_path_builder` `test_links_defines_only_vertical_link`, `test_links_imports_neither_stage` |
+| | Inventory and facade agree | `test_module_structure` `test_facade_defines_nothing_and_exports_the_inventory` |
+| xp-studio-ui | demo_head is marked as the default | `test_fixed_wrist_defaults` `test_presets_marks_demo_head_as_the_default`, `test_server_ui` `test_presets_marks_the_configured_target_as_default` |
+| toolpath-performance | Four goldens match after re-capture | `test_golden` `test_the_committed_goldens_are_present_and_current`; heavy-tier full-target digests |
+| | Default target fits the budgets | default tier `peak_rss_mb 803 ≤ 1536`, `wall_s 330 ≤ 600`; heavy tier `peak_rss_mb 1010`, `wall_s 555` |
+
+Two rows rest on test files I mapped by name rather than by reading every assertion: the `demo_head` import scenarios (`test_import_head_mesh`) and "Unknown provenance keys are rejected". If either is thin, it is a test gap, not a failing check.
+
+### Resolved assumptions
+
+- **Frame budget:** the default demo is 87,810 frames (blocked attempt 72,961), inside `api.max_frames`.
+- **Gouge tolerance:** pinned by `test_no_roughing_cut_gouges_the_allowance` and `test_no_pose_sits_below_the_drop_cut_height`; the heightmap reads the max of four cells so it cannot under-read a cliff.
+- **Pole residual:** 2.558 mm inside the 3.4 mm pole disk, reported as `POLE_RESIDUAL` (info).
+- **Near-axis heat:** `SINGULARITY_HIGH_THETA_DOT` fires at r_s = 1.881 mm (3.097 rad/s needed, 3.0 allowed); no `SLOW_FEED_NEAR_AXIS` on the default.
+- **`SHAFT_BLOCKED_AREA`:** 4.64 % against the 5 % stop rule, 0.36 points of headroom (see research.md, PATCH-02).
+- **`W` vs voxel-audit agreement:** 0 audit runs at grid 128 on the final path (one-off grid 256 on the PATCH-01 path also 0), and 0 oracle violations. The oracle keeps the true 2.5 mm shaft radius and `shaft_clearance_tol_mm`, so it is not the same model checked twice. PATCH-01's sign fix is what made the two agree.
+
+### Deletion inventory (tasks 4.1, 4.2)
+
+- Deleted: `toolpath/tilt_check.py`, `toolpath/placement.py`, the section-slicing functions in `toolpath/sections.py`, `entry_moves` / `exit_moves` / `_safe_radius` (and helpers) in `toolpath/links.py`, `kinematics.phi_selection_policy`, `inverse_kinematics_with_policy`, `_project_normal`, `PHI_POLICY_CLAMPED` (also from `static/studio/context.js`), `tests/test_tilt_check.py`, `tests/test_finishing.py` (replaced by `tests/test_finishing_polar.py`).
+- Pruned: the `toolpath_sim.py` facade and `tests/fixtures/facade_inventory.json`.
+- Spec requirements removed: 4-DOF forward kinematics; undercut-aware inverse kinematics; synthetic shadow-aware roughing and undercut-capable finishing; tilt-check sweep; pre-normalized `head_2` default requirement; 4-DOF kinematic rig; clearance link moves; toolpath package behind the facade.
+- `test_deleted_phi_policy_symbols_are_gone` and `test_removed_config_keys_fail_validation_by_name` pin the removals.
+
+### 0.1 conflict list
+
+See "Task 0.1 — staged-work import and conflict list" below; it was not reopened by either patch.
+
+### Gate results (final tree, PATCH-02)
+
+| Gate | Result |
+| :--- | :--- |
+| `scripts/safe-test.sh` (default) | 365 tests OK (26 skipped), `peak_rss_mb=803`, `wall_s=330` |
+| `scripts/safe-test.sh --node` | 77 tests, 76 pass / 0 fail / 1 skip; `# audit gate: 87810 frames, 0 collision runs, 172.4 s at grid 128`; `peak_rss_mb=773`, `wall_s=297` |
+| Heavy tier | 365 tests OK (6 skipped), `peak_rss_mb=1010`, `wall_s=555`, `tier=heavy` (full-scale oracle included) |
+
+The heavy tier again ran under a 4.5 GiB cap (`SAFE_TEST_AS_KB=4718592 SAFE_TEST_MIN_AVAIL_MB=5120 SAFE_TEST_BUDGET_MB=4096`) because the container had ~5.4 GiB free, below the mandated command's 9216 MiB floor.
+
 ## Task 0.1 — staged-work import and conflict list
 
 Command:
@@ -262,4 +380,14 @@ shank + 1 shaft rapid = 487) before any replan implementation.
 
 ## Empirical Execution Logs
 
-_(filled in 6.3)_
+PATCH-02 final tree (verbatim):
+
+```
+safe-test: status=0 peak_rss_mb=803 wall_s=330 tier=default        # Ran 365 tests, OK (skipped=26)
+# audit gate: 87810 frames, 0 collision runs, 172.4 s at grid 128
+# tests 77  # pass 76  # fail 0  # skipped 1
+safe-test: status=0 peak_rss_mb=773 wall_s=297 tier=default        # --node
+safe-test: status=0 peak_rss_mb=1010 wall_s=555 tier=heavy         # Ran 365 tests, OK (skipped=6)
+```
+
+Earlier logs (the blocked attempt, the 3.7 stop, PATCH-01) are quoted in the sections above.

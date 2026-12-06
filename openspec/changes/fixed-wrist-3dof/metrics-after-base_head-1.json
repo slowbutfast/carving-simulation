@@ -11,12 +11,12 @@
   },
   "preset": "demo",
   "environment": {
-    "git_commit": "7a11c3df24790e074b76020fc24465c5652b37d9",
+    "git_commit": "ecfeeced9ee2d926a62a701074e62a68da6f458e",
     "git_dirty": true,
-    "timestamp_utc": "2026-12-05T21:23:07+00:00",
+    "timestamp_utc": "2026-12-06T03:15:19+00:00",
     "cpu_count": 3,
     "mem_limit_mb": 12288.0,
-    "mem_available_start_mb": 10774.2,
+    "mem_available_start_mb": 10329.7,
     "python": "3.11.2",
     "numpy": "2.4.6",
     "trimesh": "5.2.1",
@@ -25,30 +25,30 @@
     "mesh_vertices": 2562,
     "peak_method": "clear_refs",
     "inside_engine": "bucketed",
-    "address_space_cap_kb": "4194304",
+    "address_space_cap_kb": null,
     "instrumented": false
   },
   "totals": {
-    "wall_s": 10.179,
-    "phase_wall_sum_s": 6.259,
+    "wall_s": 11.257,
+    "phase_wall_sum_s": 7.338,
     "frames": 55913,
     "unreachable_percent": 43.53886574364477,
-    "rss_at_start_mb": 86.8,
-    "process_peak_mb": 171.4,
-    "ru_maxrss_after_resets_mb": 171.4,
+    "rss_at_start_mb": 86.7,
+    "process_peak_mb": 169.9,
+    "ru_maxrss_after_resets_mb": 157.5,
     "collision_events": 1
   },
   "phases": [
     {
       "phase": "roughing",
-      "wall_s": 3.366,
-      "rss_before_mb": 109.0,
-      "rss_after_mb": 115.3,
-      "peak_mb": 115.3,
+      "wall_s": 4.32,
+      "rss_before_mb": 95.1,
+      "rss_after_mb": 106.4,
+      "peak_mb": 115.6,
       "progress": {
         "callbacks": 12,
-        "max_gap_s": 0.491,
-        "p95_gap_s": 0.491
+        "max_gap_s": 0.579,
+        "p95_gap_s": 0.579
       },
       "counters": {
         "inside_test": {
@@ -73,18 +73,18 @@
           "exact_distance_calls": 0
         }
       },
-      "share_pct": 53.8
+      "share_pct": 58.9
     },
     {
       "phase": "finishing",
-      "wall_s": 0.434,
-      "rss_before_mb": 115.3,
-      "rss_after_mb": 116.4,
-      "peak_mb": 116.4,
+      "wall_s": 0.545,
+      "rss_before_mb": 106.4,
+      "rss_after_mb": 109.3,
+      "peak_mb": 114.7,
       "progress": {
         "callbacks": 24,
-        "max_gap_s": 0.027,
-        "p95_gap_s": 0.026
+        "max_gap_s": 0.034,
+        "p95_gap_s": 0.034
       },
       "counters": {
         "inside_test": {
@@ -109,18 +109,18 @@
           "exact_distance_calls": 0
         }
       },
-      "share_pct": 6.9
+      "share_pct": 7.4
     },
     {
       "phase": "resample",
-      "wall_s": 0.317,
-      "rss_before_mb": 116.4,
-      "rss_after_mb": 130.9,
-      "peak_mb": 130.9,
+      "wall_s": 0.318,
+      "rss_before_mb": 109.3,
+      "rss_after_mb": 124.6,
+      "peak_mb": 124.6,
       "progress": {
         "callbacks": 39,
-        "max_gap_s": 0.071,
-        "p95_gap_s": 0.025
+        "max_gap_s": 0.07,
+        "p95_gap_s": 0.027
       },
       "counters": {
         "inside_test": {
@@ -145,18 +145,18 @@
           "exact_distance_calls": 0
         }
       },
-      "share_pct": 5.1
+      "share_pct": 4.3
     },
     {
       "phase": "trajectory",
-      "wall_s": 0.706,
-      "rss_before_mb": 130.9,
-      "rss_after_mb": 169.9,
-      "peak_mb": 169.9,
+      "wall_s": 0.712,
+      "rss_before_mb": 124.6,
+      "rss_after_mb": 163.5,
+      "peak_mb": 163.5,
       "progress": {
         "callbacks": 2,
-        "max_gap_s": 0.706,
-        "p95_gap_s": 0.706
+        "max_gap_s": 0.712,
+        "p95_gap_s": 0.712
       },
       "counters": {
         "inside_test": {
@@ -181,18 +181,18 @@
           "exact_distance_calls": 0
         }
       },
-      "share_pct": 11.3
+      "share_pct": 9.7
     },
     {
       "phase": "gouges",
-      "wall_s": 0.105,
-      "rss_before_mb": 169.9,
-      "rss_after_mb": 171.4,
-      "peak_mb": 171.4,
+      "wall_s": 0.107,
+      "rss_before_mb": 163.5,
+      "rss_after_mb": 157.5,
+      "peak_mb": 169.9,
       "progress": {
         "callbacks": 3,
-        "max_gap_s": 0.101,
-        "p95_gap_s": 0.101
+        "max_gap_s": 0.103,
+        "p95_gap_s": 0.103
       },
       "counters": {
         "inside_test": {
@@ -217,18 +217,18 @@
           "exact_distance_calls": 0
         }
       },
-      "share_pct": 1.7
+      "share_pct": 1.5
     },
     {
       "phase": "feed_class",
-      "wall_s": 1.331,
-      "rss_before_mb": 171.4,
-      "rss_after_mb": 169.6,
-      "peak_mb": 171.4,
+      "wall_s": 1.336,
+      "rss_before_mb": 157.5,
+      "rss_after_mb": 155.6,
+      "peak_mb": 157.5,
       "progress": {
         "callbacks": 22,
-        "max_gap_s": 0.095,
-        "p95_gap_s": 0.095
+        "max_gap_s": 0.096,
+        "p95_gap_s": 0.096
       },
       "counters": {
         "inside_test": {
@@ -253,7 +253,7 @@
           "exact_distance_calls": 0
         }
       },
-      "share_pct": 21.3
+      "share_pct": 18.2
     }
   ],
   "digest": {

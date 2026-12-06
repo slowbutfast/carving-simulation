@@ -21,6 +21,7 @@ import toolpath.finishing as finishing  # noqa: E402
 import toolpath.heightmap as heightmap  # noqa: E402
 import toolpath.roughing as roughing  # noqa: E402
 from toolpath import stock_model  # noqa: E402
+from toolpath.path_builder import PathBuilder  # noqa: E402
 from tests._fixtures import _demo_params, box_config, load_config  # noqa: E402
 from tests._tiers import heavy  # noqa: E402
 
@@ -256,6 +257,82 @@ class TestFinishingRapidsStayAboveTheStock(unittest.TestCase):
                     checked += 1
             previous_z = z_s
         self.assertGreater(checked, 5)
+
+
+class TestFinishingSegmentGate(unittest.TestCase):
+    """The gate must cover the swept segment, not just its two endpoints."""
+
+    def test_a_finishing_segment_that_dips_between_two_clear_samples_is_not_emitted(self):
+        # The arithmetic under test is the interpolation, so use a point-sized
+        # shaft probe: every silhouette sample enters the gate identically, and
+        # a point keeps the synthetic ridge local to the segment. The 1.0 mm
+        # margin makes the gate probe the midpoint of the 2 mm segment.
+        config = box_config(X_stock_mm=40.0, Y_stock_mm=40.0, H_stock_mm=40.0)
+        config["toolpath"] = {
+            **config["toolpath"],
+            "shaft_lateral_margin_mm": 1.0,
+            "shaft_clearance_tol_mm": 0.25,
+        }
+        span, cell, z_floor = 16.0, 0.25, 5.0
+        count = int(math.ceil(2.0 * span / cell)) + 1
+        hm = heightmap.Heightmap(
+            grid=np.full((count, count), z_floor),
+            x0=-span,
+            y0=-span,
+            cell=cell,
+            z_floor=z_floor,
+            silhouette=heightmap.silhouette(config),
+        )
+        model = stock_model.build(config, hm)
+        model.silhouette = np.array(
+            [[0.0, 0.0, float(config["tool"]["blade_length_mm"])]]
+        )
+        model.grid[:] = z_floor
+
+        radius = 10.0
+        thetas = np.array([0.0, 2.0 / radius])  # 2 mm of arc apart
+        drops = np.array([5.1, 7.0])  # the midpoint z_tip is lower than 7.0
+        midpoint = float(thetas.mean())
+        mx = radius * math.cos(midpoint)
+        my = radius * math.sin(midpoint)
+        ridge_i = int(round((mx - model.x0) / model.cell))
+        ridge_j = int(round((my - model.y0) / model.cell))
+        model.grid[ridge_i, ridge_j] = 20.0
+
+        # Both endpoint poses clear; only the interpolated midpoint sees the ridge.
+        self.assertTrue(
+            bool(np.all(model.clears(np.full(2, radius), thetas, drops)))
+        )
+
+        builder = PathBuilder(config, kinematics.DiagnosticCollector())
+        z_safe = float(config["stock"]["H_stock_mm"]) + float(
+            config["stock"]["retract_clearance_mm"]
+        )
+        cuts, cleared = finishing._emit_ring(
+            builder,
+            radius=radius,
+            sign=1.0,
+            thetas=thetas,
+            drops=drops,
+            z_floor=z_floor,
+            bridge=8.0,
+            z_safe=z_safe,
+            home=(radius, 0.0, z_safe),
+            config=config,
+            model=model,
+        )
+
+        self.assertEqual(cuts, 2)
+        self.assertTrue(bool(np.all(cleared)))
+        finishing_moves = [
+            index for index, stage in enumerate(builder.stages) if stage == "finishing"
+        ]
+        self.assertEqual(len(finishing_moves), 2)
+        self.assertIn(
+            "finishing_link",
+            builder.stages[finishing_moves[0] + 1 : finishing_moves[1]],
+            "the second sample was emitted without a vertical link",
+        )
 
 
 @heavy

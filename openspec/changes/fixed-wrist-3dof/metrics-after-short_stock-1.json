@@ -11,12 +11,12 @@
   },
   "preset": "demo",
   "environment": {
-    "git_commit": "7a11c3df24790e074b76020fc24465c5652b37d9",
+    "git_commit": "ecfeeced9ee2d926a62a701074e62a68da6f458e",
     "git_dirty": true,
-    "timestamp_utc": "2026-12-05T21:22:20+00:00",
+    "timestamp_utc": "2026-12-06T03:15:50+00:00",
     "cpu_count": 3,
     "mem_limit_mb": 12288.0,
-    "mem_available_start_mb": 10786.2,
+    "mem_available_start_mb": 10305.3,
     "python": "3.11.2",
     "numpy": "2.4.6",
     "trimesh": "5.2.1",
@@ -25,30 +25,30 @@
     "mesh_vertices": 2562,
     "peak_method": "clear_refs",
     "inside_engine": "bucketed",
-    "address_space_cap_kb": "4194304",
+    "address_space_cap_kb": null,
     "instrumented": false
   },
   "totals": {
-    "wall_s": 5.647,
-    "phase_wall_sum_s": 2.694,
+    "wall_s": 5.689,
+    "phase_wall_sum_s": 2.736,
     "frames": 21806,
     "unreachable_percent": 42.41269040920036,
-    "rss_at_start_mb": 87.2,
-    "process_peak_mb": 127.6,
-    "ru_maxrss_after_resets_mb": 127.6,
+    "rss_at_start_mb": 87.4,
+    "process_peak_mb": 127.1,
+    "ru_maxrss_after_resets_mb": 127.1,
     "collision_events": 1
   },
   "phases": [
     {
       "phase": "roughing",
-      "wall_s": 1.462,
-      "rss_before_mb": 93.4,
-      "rss_after_mb": 105.8,
-      "peak_mb": 112.3,
+      "wall_s": 1.497,
+      "rss_before_mb": 93.0,
+      "rss_after_mb": 105.3,
+      "peak_mb": 112.5,
       "progress": {
         "callbacks": 4,
-        "max_gap_s": 0.518,
-        "p95_gap_s": 0.518
+        "max_gap_s": 0.537,
+        "p95_gap_s": 0.537
       },
       "counters": {
         "inside_test": {
@@ -73,18 +73,18 @@
           "exact_distance_calls": 0
         }
       },
-      "share_pct": 54.3
+      "share_pct": 54.7
     },
     {
       "phase": "finishing",
-      "wall_s": 0.124,
-      "rss_before_mb": 105.8,
-      "rss_after_mb": 106.3,
-      "peak_mb": 110.1,
+      "wall_s": 0.131,
+      "rss_before_mb": 105.3,
+      "rss_after_mb": 105.9,
+      "peak_mb": 110.2,
       "progress": {
         "callbacks": 9,
-        "max_gap_s": 0.021,
-        "p95_gap_s": 0.021
+        "max_gap_s": 0.023,
+        "p95_gap_s": 0.023
       },
       "counters": {
         "inside_test": {
@@ -109,14 +109,14 @@
           "exact_distance_calls": 0
         }
       },
-      "share_pct": 4.6
+      "share_pct": 4.8
     },
     {
       "phase": "resample",
-      "wall_s": 0.134,
-      "rss_before_mb": 106.3,
-      "rss_after_mb": 111.8,
-      "peak_mb": 111.8,
+      "wall_s": 0.137,
+      "rss_before_mb": 105.9,
+      "rss_after_mb": 111.3,
+      "peak_mb": 111.3,
       "progress": {
         "callbacks": 20,
         "max_gap_s": 0.037,
@@ -149,14 +149,14 @@
     },
     {
       "phase": "trajectory",
-      "wall_s": 0.263,
-      "rss_before_mb": 111.8,
-      "rss_after_mb": 126.8,
-      "peak_mb": 126.8,
+      "wall_s": 0.264,
+      "rss_before_mb": 111.3,
+      "rss_after_mb": 126.4,
+      "peak_mb": 126.4,
       "progress": {
         "callbacks": 2,
-        "max_gap_s": 0.263,
-        "p95_gap_s": 0.263
+        "max_gap_s": 0.264,
+        "p95_gap_s": 0.264
       },
       "counters": {
         "inside_test": {
@@ -181,14 +181,14 @@
           "exact_distance_calls": 0
         }
       },
-      "share_pct": 9.8
+      "share_pct": 9.6
     },
     {
       "phase": "gouges",
       "wall_s": 0.029,
-      "rss_before_mb": 126.8,
-      "rss_after_mb": 127.6,
-      "peak_mb": 127.6,
+      "rss_before_mb": 126.4,
+      "rss_after_mb": 127.1,
+      "peak_mb": 127.1,
       "progress": {
         "callbacks": 2,
         "max_gap_s": 0.029,
@@ -221,14 +221,14 @@
     },
     {
       "phase": "feed_class",
-      "wall_s": 0.682,
-      "rss_before_mb": 127.6,
-      "rss_after_mb": 125.6,
-      "peak_mb": 127.6,
+      "wall_s": 0.678,
+      "rss_before_mb": 127.1,
+      "rss_after_mb": 125.2,
+      "peak_mb": 127.1,
       "progress": {
         "callbacks": 22,
         "max_gap_s": 0.042,
-        "p95_gap_s": 0.041
+        "p95_gap_s": 0.04
       },
       "counters": {
         "inside_test": {
@@ -253,7 +253,7 @@
           "exact_distance_calls": 0
         }
       },
-      "share_pct": 25.3
+      "share_pct": 24.8
     }
   ],
   "digest": {

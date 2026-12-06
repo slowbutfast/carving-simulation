@@ -2,13 +2,13 @@
  "canonical_version": 1,
  "captured_from": {
   "change": "fixed-wrist-3dof",
-  "git_commit": "7a11c3df24790e074b76020fc24465c5652b37d9",
+  "git_commit": "ecfeeced9ee2d926a62a701074e62a68da6f458e",
   "inside_engine": "bucketed",
   "label": "after",
-  "reason": "fixed-wrist-3dof: relief roughing, polar finishing and the W-gated generator (shaft clearance sign per spec, 0.75 mm lateral guard band) replace the radial-cylinder path",
+  "reason": "PATCH-02 finishing segment gate",
   "source": "metrics-after-base_head-1.json",
   "target": "base_head",
-  "timestamp_utc": "2026-12-05T21:23:07+00:00"
+  "timestamp_utc": "2026-12-06T03:15:19+00:00"
  },
  "collision_events_per_code": {
   "UNREACHABLE_UNDERCUT_AREA": 1

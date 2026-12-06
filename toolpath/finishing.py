@@ -86,14 +86,26 @@ def _emit_ring(
             rs = np.full(len(remaining), sign * radius)
             th = np.array([float(thetas[index]) for index in remaining])
             zs = np.maximum(np.array([float(drops[index]) for index in remaining]), z_floor)
-            clear = model.clears(rs, th, zs)
-            if not bool(clear[0]):
-                next_clear = np.flatnonzero(clear)
+            pose_clear = model.clears(rs, th, zs)
+            if not bool(pose_clear[0]):
+                next_clear = np.flatnonzero(pose_clear)
                 if next_clear.size == 0:
                     break
                 start += int(next_clear[0])
                 continue
-            count = _leading_true(clear)
+            count = _leading_true(pose_clear)
+            if count > 1:
+                margin = float(
+                    config.get("toolpath", {}).get("shaft_lateral_margin_mm", 0.0)
+                )
+                segment_clear = model.clears_segments(
+                    rs[:count],
+                    th[:count],
+                    zs[:count],
+                    margin,
+                    pose_clear=pose_clear[:count],
+                )
+                count = _leading_true(segment_clear)
             prefix = remaining[:count]
             links.vertical_link(
                 builder,
