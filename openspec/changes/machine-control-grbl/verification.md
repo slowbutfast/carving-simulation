@@ -369,6 +369,42 @@ OK
 safe-test: status=0 peak_rss_mb=131 wall_s=7 tier=default
 ```
 
+### 6.2 Golden re-capture
+
+Re-ran the same temporary probe with `PROBE_LABEL=after` (h = 15), wrote `metrics-after-<target>-1.json`, then:
+
+```
+$ .venv/bin/python scripts/extract_golden.py after --change machine-control-grbl \
+    --reason "v_max.h_mm_s 60→15 (step-rate ceiling)"
+base_head   aba4486f3167d842  frames  55913  60 KiB -> tests/fixtures/golden_base_head.json
+head_2      738ed76e34345b97  frames  61781  67 KiB -> tests/fixtures/golden_head_2.json
+short_stock df57bec1f4b5581f  frames  21806  24 KiB -> tests/fixtures/golden_short_stock.json
+demo_head_box27e5a03faa7e1307  frames  87810  95 KiB -> tests/fixtures/golden_demo_head_box.json
+```
+
+Before (R.1) vs after (6.2):
+
+| Target | Frames before | Frames after | Δ frames | Duration before (s) | Duration after (s) | Δ duration (s) | Rapid frames |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `base_head` | 55,913 | 55,913 | 0 | 2221.696 | 2628.562 | +406.866 | 8,230 |
+| `head_2` | 61,781 | 61,781 | 0 | 2417.485 | 2887.385 | +469.900 | 8,641 |
+| `short_stock` | 21,806 | 21,806 | 0 | 863.122 | 987.461 | +124.339 | 3,716 |
+| `demo_head_box` | 87,810 | 87,810 | 0 | 3077.558 | 3796.426 | +718.868 | 21,170 |
+
+Every frame count is unchanged; only durations grow, so the speed cap changed timing, not geometry, and the 6.2 stop rule did not fire. Rapid-frame counts are unchanged. All four goldens now record `captured_from.change = "machine-control-grbl"`, `label = "after"`, `source = metrics-after-<target>-1.json` and the reason above. The `metrics-after-*.json` files are committed beside the change.
+
+Golden checks after the re-capture (default tier — `short_stock` is the only full-size golden checked here; the other three are heavy):
+
+```
+$ scripts/safe-test.sh tests/test_toolpath_pipeline.py tests/test_golden.py tests/test_export_frames.py
+...
+----------------------------------------------------------------------
+Ran 44 tests in 42.071s
+
+OK (skipped=13)
+safe-test: status=0 peak_rss_mb=148 wall_s=43 tier=default
+```
+
 ## Resolved assumptions & still-unverified
 
 - **Resolved (0.3):** GRBL laser-mode gating, global `$24–$27`, `ALARM:1` reset-before-`$X`, `error:26`, Uno pin swap, `HOMING_CYCLE_n`; TMC2209 `GCONF` bits, `CHOPCONF.MRES` reset, 8-bit `IFCNT`, UART reply/echo, CRC8, StallGuard4 DIAG threshold.
