@@ -43,13 +43,6 @@ def _value(leaf: Any) -> Any:
     return leaf["value"] if isinstance(leaf, Mapping) else leaf
 
 
-def _wrap_deg(angle_deg: float) -> float:
-    wrapped = math.fmod(angle_deg + 180.0, 360.0)
-    if wrapped < 0.0:
-        wrapped += 360.0
-    return wrapped - 180.0
-
-
 def _neutral(config: Mapping[str, Any], calibration: Mapping[str, Any] | None) -> float:
     servo = config["machine"]["servo"]
     value = servo.get("neutral_s")
@@ -80,7 +73,7 @@ def _check_limits(frame: Mapping[str, Any], index: int, config: Mapping[str, Any
     h_lo, h_hi = (float(v) for v in limits["h_limits_mm"])
     r = float(frame["r"])
     h = float(frame["h"])
-    theta_deg = _wrap_deg(float(frame["theta"]) * RAD2DEG)
+    theta_deg = float(frame["theta"]) * RAD2DEG
     t_lo, t_hi = (float(v) for v in limits["theta_limits_deg"])
     if not (r_lo - 1e-9 <= r <= r_hi + 1e-9):
         raise PostprocessError(
@@ -111,18 +104,25 @@ def _rapid_seconds(
     )
 
 
-def _axis_words(
-    previous: Mapping[str, Any], current: Mapping[str, Any]
-) -> list[str]:
+def _axis_words(last: dict[str, float], current: Mapping[str, Any]) -> list[str]:
+    """Words that move from the position last written, updating it in place."""
+
     words: list[str] = []
-    if abs(float(current["r"]) - float(previous["r"])) >= WORD_EPSILON:
-        words.append(f"X{float(current['r']):.3f}")
+    r = float(current["r"])
+    r_word = f"{r:.3f}"
+    if abs(r - last["X"]) >= WORD_EPSILON:
+        words.append(f"X{r_word}")
+        last["X"] = float(r_word)
     theta_deg = float(current["theta"]) * RAD2DEG
-    previous_theta_deg = float(previous["theta"]) * RAD2DEG
-    if abs(theta_deg - previous_theta_deg) >= WORD_EPSILON:
-        words.append(f"Y{theta_deg:.3f}")
-    if abs(float(current["h"]) - float(previous["h"])) >= WORD_EPSILON:
-        words.append(f"Z{float(current['h']):.3f}")
+    theta_word = f"{theta_deg:.3f}"
+    if abs(theta_deg - last["Y"]) >= WORD_EPSILON:
+        words.append(f"Y{theta_word}")
+        last["Y"] = float(theta_word)
+    h = float(current["h"])
+    h_word = f"{h:.3f}"
+    if abs(h - last["Z"]) >= WORD_EPSILON:
+        words.append(f"Z{h_word}")
+        last["Z"] = float(h_word)
     return words
 
 
@@ -164,16 +164,21 @@ def postprocess(
     planned = 0.0
 
     first = frames[0]
-    lines.append(f"G0 X{float(first['r']):.3f} Y{float(first['theta']) * RAD2DEG:.3f}")
+    last = {
+        "X": float(f"{float(first['r']):.3f}"),
+        "Y": float(f"{float(first['theta']) * RAD2DEG:.3f}"),
+        "Z": float(f"{float(first['h']):.3f}"),
+    }
+    lines.append(f"G0 X{last['X']:.3f} Y{last['Y']:.3f}")
     line_to_frame[len(lines)] = 0
-    lines.append(f"G0 Z{float(first['h']):.3f}")
+    lines.append(f"G0 Z{last['Z']:.3f}")
     line_to_frame[len(lines)] = 0
 
     for index in range(1, len(frames)):
         previous = frames[index - 1]
         current = frames[index]
         dt = float(current["t"]) - float(previous["t"])
-        words = _axis_words(previous, current)
+        words = _axis_words(last, current)
         is_rapid = bool(current.get("is_rapid", False))
         if is_rapid:
             if not words:
