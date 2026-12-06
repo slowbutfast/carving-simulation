@@ -647,6 +647,21 @@ still equals its frame `dt` (worst error 1.7 × 10⁻¹⁰ s). The default demo 
 sub-threshold drift long enough to add a line, so the line count and planned
 time are unchanged.
 
+Default tier after P01.5:
+
+```
+$ scripts/safe-test.sh
+Ran 455 tests in 335.477s
+
+OK (skipped=26)
+safe-test: status=0 peak_rss_mb=795 wall_s=336 tier=default
+```
+
+The node lane and heavy tier were not re-run: PATCH-01 changes only the
+post-processor's word selection and limits, the emulator's default constant and
+a CLI help string. It does not touch the browser code, the generator or any
+golden, so neither lane covers a changed behaviour.
+
 ## Resolved assumptions & still-unverified
 
 **0.3 reference results** (GRBL 1.1 and TMC2209) are recorded above with source,

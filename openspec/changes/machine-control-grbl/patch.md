@@ -48,4 +48,4 @@
 - **Root Cause**: as above.
 - **Target Files**: `machine/postprocess.py`, `machine/transport.py`, `machine/sender.py`, `tests/test_machine_postprocess.py`, `tests/test_machine_transport.py`, `tests/test_machine_sender.py`, `openspec/changes/machine-control-grbl/{verification,tasks,patch,research}.md`
 - **Resolution Strategy**: as above; the protocol is in `handoff-patch.md`.
-- **Status**: PENDING
+- **Status**: RESOLVED (2026-12-06)
