@@ -31,7 +31,64 @@
   "v_max": {
     "r_mm_s": 60.0,
     "theta_rad_s": 1.0,
-    "h_mm_s": 60.0
+    "h_mm_s": 15.0
+  },
+  "machine": {
+    "controller": {
+      "firmware": "grbl-1.1-servo",
+      "baud": 115200,
+      "max_step_rate_hz": 30000,
+      "rx_buffer_bytes": 128,
+      "note": "v_max.h_mm_s is capped at 15 mm/s (task 6.1): 15 mm/s x 200 steps/mm (T8x4 at 1/4 microstep) = 3000 steps/s, under the Uno's ~30 kHz ceiling; 60 mm/s would need 12000 steps/s at 1/4 and 48000 at 1/16. The value stays in v_max; this note records the step-rate rationale."
+    },
+    "drivetrain": {
+      "r": {
+        "steps_per_rev": {"value": 200, "verified": false, "source": "NEMA17 1.8 deg assumption; check the motor label"},
+        "microsteps": {"value": 16, "verified": false, "source": "A4988 MS1-MS3 jumpers not yet set; 1/16 chosen for resolution"},
+        "belt_pitch_mm": {"value": 2.0, "verified": false, "source": "GT2 belt, CAD Radial_Pulley_GT2_20T_9mm"},
+        "pulley_teeth": {"value": 20, "verified": false, "source": "CAD Radial_Pulley_GT2_20T_9mm"},
+        "accel": {"value": 200, "verified": false, "source": "conservative estimate; tune on hardware"}
+      },
+      "theta": {
+        "steps_per_rev": {"value": 200, "verified": false, "source": "NEMA17 1.8 deg assumption; check the motor label"},
+        "microsteps": {"value": 16, "verified": false, "source": "TMC2209 MS1/MS2 jumpers not yet set; 1/16 chosen for resolution"},
+        "belt_pitch_mm": {"value": 2.0, "verified": false, "source": "GT2 belt, CAD Orbit_Pulley_GT2_20T_9mm"},
+        "pulley_teeth": {"value": 20, "verified": false, "source": "CAD Orbit_Pulley_GT2_20T_9mm"},
+        "driven_teeth": {"value": 534, "verified": false, "source": "CAD Orbit_Belt_GT2_9mm_OnDrum pitch circumference ~340 mm / 2 mm pitch"},
+        "accel": {"value": 90, "verified": false, "source": "conservative estimate; tune on hardware"}
+      },
+      "h": {
+        "steps_per_rev": {"value": 200, "verified": false, "source": "NEMA17 1.8 deg assumption; check the motor label"},
+        "microsteps": {"value": 4, "verified": false, "source": "A4988 MS1-MS3 jumpers not yet set; 1/4 keeps the step rate low"},
+        "lead_mm": {"value": 4.0, "verified": true, "source": "owner: '4mm T8x4'; CAD Z_LeadScrew_T8_286"},
+        "accel": {"value": 50, "verified": false, "source": "conservative estimate; tune on hardware"}
+      }
+    },
+    "homing": {
+      "seek_rate": 1000.0,
+      "feed_rate": 100.0,
+      "pull_off": 1.0,
+      "debounce_ms": 250,
+      "r": {"method": "switch", "direction": "max"},
+      "theta": {"method": "stall", "direction": "min"},
+      "h": {"method": "switch", "direction": "max"}
+    },
+    "tmc2209": {
+      "uart_port": {"value": null, "verified": false, "source": "USB-to-serial adapter not yet selected"},
+      "address": {"value": 0, "verified": false, "source": "MS1/MS2 address jumpers unverified"},
+      "homing_irun": {"value": 8, "verified": false, "source": "starts at 8/31; raise to the lowest current that moves the ring"},
+      "run_irun": {"value": 31, "verified": false, "source": "full run current; tune on hardware"},
+      "sgthrs": {"value": 100, "verified": false, "source": "conservative StallGuard4 threshold; tune with SG_RESULT"},
+      "tcoolthrs": {"value": 200, "verified": false, "source": "lower velocity for StallGuard activation; tune on hardware"}
+    },
+    "servo": {
+      "model": "MG90D-270",
+      "range_deg": 270,
+      "pulse_min_us": 500,
+      "pulse_max_us": 2500,
+      "s_max": 1000,
+      "neutral_s": null
+    }
   },
   "limits": {
     "r_limits_mm": [
