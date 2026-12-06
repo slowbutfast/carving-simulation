@@ -12,7 +12,29 @@
 
 **Case applied: still parked, not merged.** `feat/fixed-wrist-3dof` is at `c00d22c` ("wip(fixed-wrist-3dof): park at the 3.7 audit stop rule"); `git merge-base --is-ancestor feat/fixed-wrist-3dof origin/main` reports **not merged**. `origin/main` is `cfcd610`. Per architecture decision 16, Sections 1–5 are implemented on today's `main` with synthetic φ = 0 test inputs; only the end-to-end dry run (task 7.2) waits for that change.
 
-## 0.2 Baseline (v_max.h_mm_s = 60, before the speed-cap change)
+**0.1 (resume, 2026-12-06): merged.** `fixed-wrist-3dof` merged as PR #15 (`e1fbaf0`). Sections 0–5 were rebased onto it (`8e9d4f8`); the one fallout was `test_v_max_gains_no_keys` still expecting the removed `v_max.phi_deg_s`, fixed in `44aa5b1`. On `exec/machine-control-grbl` (branched from `origin/feat/machine-control-grbl` @ `b0bc513`), `git merge-base --is-ancestor e1fbaf0 HEAD` succeeds. Consequence for this change: every frame carries `phi = 0`, the default demo is `demo_head` on the 100 × 120 × 56 box (`demo_head_box`), and there are four goldens — `base_head`, `head_2`, `short_stock`, `demo_head_box`. The pre-merge 0.2 table below is kept for history but is superseded by the resume table.
+
+## 0.2 Baseline (resume, 2026-12-06: `v_max.h_mm_s` = 60, before the speed-cap change)
+
+Measured on this tree with a temporary `tests/_baseline_probe.py` (deleted after measurement) that calls `tests/_phase_probe.build_target` and runs one `generate_synthetic_carve_path` per target through `scripts/safe-test.sh` (default tier, foreground). Each generation wrote `openspec/changes/machine-control-grbl/metrics-before-<target>-1.json`; those are the **before** side of the 6.2 comparison. Frame counts equal the committed `fixed-wrist-3dof` goldens exactly, so this is the correct post-merge "before".
+
+| Target | Frame count | Simulated duration (s) | Rapid frames | v_max.h_mm_s |
+| :--- | ---: | ---: | ---: | ---: |
+| `demo_head_box` (**current default demo**: placed `presets/demo_head.stl`, 100 × 120 × 56 box, `demo` preset) | 87,810 | 3077.558 | 21,170 | 60 |
+| `base_head` (sculpted base head) | 55,913 | 2221.696 | 8,230 | 60 |
+| `head_2` (`legacy_cylinder_config()`, cylinder R40 H120) | 61,781 | 2417.485 | 8,641 | 60 |
+| `short_stock` (40 mm fixture) | 21,806 | 863.122 | 3,716 | 60 |
+
+Runner summaries (verbatim):
+
+```
+safe-test: status=0 peak_rss_mb=170 wall_s=13 tier=default   # base_head
+safe-test: status=0 peak_rss_mb=174 wall_s=12 tier=default   # head_2
+safe-test: status=0 peak_rss_mb=126 wall_s=7 tier=default    # short_stock
+safe-test: status=0 peak_rss_mb=770 wall_s=40 tier=default   # demo_head_box
+```
+
+## 0.2 (superseded) Baseline (v_max.h_mm_s = 60, pre-merge `main`, 2026-12-05)
 
 Measured with `tests/_phase_probe.py`'s target builder through the safe runner. The probe records the frame count but not the last-frame `t`, so a temporary `tests/_baseline_probe.py` (which imports `_phase_probe.build_target`) captured the simulated duration; it was deleted after measurement. The short-stock probe was also run directly to confirm the builder: `tests/_phase_probe.py` reported `frames 22343` (digest `6d00a7b72bd5f488`), matching the helper.
 

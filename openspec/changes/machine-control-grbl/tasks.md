@@ -88,5 +88,5 @@
 
 `fixed-wrist-3dof` merged as PR #15 (`e1fbaf0`). Sections 0–5 were rebased onto it (`8e9d4f8`). The only fallout was `test_v_max_gains_no_keys`, which still expected the removed `v_max.phi_deg_s` (fixed in `44aa5b1`). After the fix, the machine, config and module-structure suites (97 tests) pass. Tasks 0.1 and 0.2 recorded the pre-merge `main`, so they are re-done here before section 6.
 
-- [ ] R.1 Re-record 0.1 (the "merged" case: rebased onto `e1fbaf0`) and the 0.2 baseline on this tree, with `v_max.h_mm_s` = 60 for all four golden targets (`base_head`, `head_2`, `short_stock`, `demo_head_box`; `demo_head_box` is the default demo). Keep the old 0.2 table, marked superseded. The new table is the "before" for 6.2
+- [x] R.1 Re-record 0.1 (the "merged" case: rebased onto `e1fbaf0`) and the 0.2 baseline on this tree, with `v_max.h_mm_s` = 60 for all four golden targets (`base_head`, `head_2`, `short_stock`, `demo_head_box`; `demo_head_box` is the default demo). Keep the old 0.2 table, marked superseded. The new table is the "before" for 6.2
 - [ ] R.2 Add a `demo_head_box` target to `scripts/export_frames.py`, built exactly as `tests/_phase_probe.py` builds it, and make it the default `--target`. Add a test that the exported frames all have φ = 0 and match the probe's frame count
