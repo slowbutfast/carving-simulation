@@ -46,6 +46,7 @@
 - **Custom firmware or a separate repo.** Rejected while stock GRBL plus a servo fork covers the machine (see Candidate tech).
 - **Moving to an ESP32 / FluidNC / grblHAL.** Not needed for 3 steppers and a servo; would remove the Uno's step-rate and Timer2 limits. Revisit if those bite.
 - **Measuring the real block and fixture zero.** Deferred by the owner (fixed-wrist-3dof research); this change's calibration covers axis travel and drive ratios, not the stock.
+- **Unwrapped θ in `kinematics.validate_joint`.** PATCH-01 made the post-processor check θ unwrapped, in the degrees written to `Y`, but the generator's own limit check still wraps θ. Generation code is outside this change's blast radius; a separate change should decide whether `kinematics.validate_joint` must also check unwrapped θ.
 
 ## Glossary
 

@@ -546,9 +546,12 @@ $ wc -l .scratch/default.nc
 
 No frame was refused: all 87,810 frames have φ = 0 and pass the travel and
 stock-top checks. The program is 87,815 lines. Reading the `PostResult`
-directly reports `planned_seconds = 3768.974` (1.047 h), slightly below the
-simulated 3,796.426 s because the post-processor coalesces held frames into
-dwells.
+directly reports `planned_seconds = 3768.974` (1.047 h), below the simulated
+3,796.426 s. The post-processor does not coalesce held frames — each one becomes
+its own `G4 P<dt>`. The gap is in the rapids: `_rapid_seconds` times a `G0` from
+`v_max` alone (it omits the simulator's `ds / feed_rapid_mm_s` term), and a
+rapid whose axis words are all omitted is dropped even though it has a positive
+`dt` in the simulator.
 
 **Dry run.** The first sender run exposed a stale emulator default in the CLI:
 `machine.sender --dry-run` built `FakeGrbl()` with the hardcoded
@@ -586,6 +589,63 @@ Ran 8 tests in 0.119s
 OK
 safe-test: status=0 peak_rss_mb=15 wall_s=0 tier=default
 ```
+
+### PATCH-01 — unwrapped θ, last-written words and the emulator default
+
+PR #16's review of `8f6644d` found that `_check_limits` wrapped θ while `Y` is
+written unwrapped (θ = 190° passed as −170° and was written `Y190.000`), and
+that `_axis_words` compared each frame with the previous frame rather than the
+value last written, so a drift below 0.0005 per frame never reached the
+machine. The two spec scenarios were added first and failed on the pre-patch
+code:
+
+```
+FAIL: test_a_sub_threshold_drift_still_reaches_the_machine
+AssertionError: 0.5997000000000128 not less than or equal to 0.0005
+FAIL: test_an_unwrapped_theta_past_the_stop_is_refused
+AssertionError: PostprocessError not raised
+Ran 15 tests in 0.269s
+FAILED (failures=2)
+safe-test: status=1 peak_rss_mb=86 wall_s=1 tier=default
+```
+
+After P01.2 and P01.3 the targeted suites pass:
+
+```
+$ scripts/safe-test.sh tests/test_machine_postprocess.py \
+    tests/test_machine_transport.py tests/test_machine_sender.py \
+    tests/test_module_structure.py
+Ran 53 tests in 8.396s
+
+OK
+safe-test: status=0 peak_rss_mb=89 wall_s=9 tier=default
+```
+
+`DEFAULT_GRBL_SETTINGS` now equals
+`grbl_settings.generate(load_config())` on the committed configuration (`$23`
+0 → 2, `$132` 160.000 → 160.491); a transport test pins that equality. The
+`--dry-run` help now says it emulates a controller loaded with the generated
+settings and does not read or compare a real controller's `$$`.
+
+End-to-end re-run of 7.2 on the default demo:
+
+```
+$ .venv/bin/python scripts/export_frames.py -o .scratch/default-frames.json
+export_frames: demo_head_box (demo) -> .scratch/default-frames.json  frames 87810  duration 3796.426 s  rapid 21170
+$ .venv/bin/python -m machine.postprocess .scratch/default-frames.json \
+    --calibration .scratch/calibration.json -o .scratch/default.nc
+$ wc -l .scratch/default.nc
+87815 .scratch/default.nc
+$ .venv/bin/python -m machine.sender --dry-run --yes-heater-ready \
+    --allow-unverified --calibration .scratch/calibration.json .scratch/default.nc
+streamed 87815 line(s) with at most 127 unacknowledged bytes
+```
+
+Before → after: frames 87,810 → 87,810; lines 87,815 → 87,815; planned
+3,768.974 s → 3,768.974 s. No frame was refused, and every `G1` line's `60/F`
+still equals its frame `dt` (worst error 1.7 × 10⁻¹⁰ s). The default demo has no
+sub-threshold drift long enough to add a line, so the line count and planned
+time are unchanged.
 
 ## Resolved assumptions & still-unverified
 
