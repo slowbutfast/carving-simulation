@@ -71,10 +71,10 @@
 
 | Source | What it establishes | Licence | Accessed |
 | :--- | :--- | :--- | :--- |
-| GRBL 1.1 wiki / source (`gnea/grbl`, settings and G-code docs) | `$` settings (`$5` limit invert, `$20/$21` soft/hard limits, `$22–$27` homing, `$100–$132`, `$32` laser mode); `G93`/`G94` support; character-counting streaming protocol (`ok`/`error:`/`ALARM:`); Uno limit-pin layout and the Z-limit/spindle-PWM pin swap with variable spindle | GPLv3 (firmware; study only, we flash it unmodified except config) | from prior knowledge, **not fetched this session** |
-| GRBL servo forks (pen-plotter "grbl-servo" variants) | Spindle PWM re-timed to ~50 Hz servo pulses on the Uno's 8-bit Timer2, driven by `M3 S<n>` | GPLv3 | from prior knowledge, **not fetched**; the exact fork is chosen in task 2.1 |
-| Trinamic TMC2209 datasheet | StallGuard4 works in StealthChop only; DIAG asserts when `SG_RESULT ≤ 2·SGTHRS`; `TCOOLTHRS` gates it by velocity; single-wire UART on PDN_UART (needs a ~1 kΩ series resistor from TX) | datasheet (reference) | from prior knowledge, **not fetched** |
-| CNC Shield V3 pinout | One endstop input per axis (X±, Y±, Z± share a pin); TMC2209 DIAG is not routed | open hardware | from prior knowledge, **not fetched** |
+| GRBL 1.1 source and wiki (`gnea/grbl` @ master: `config.h`, `grbl.h`, `report.h`, `spindle_control.c`, `protocol.c`, `limits.c`; wiki *Grbl v1.1 Configuration*, *Commands*, *Laser Mode*) | `$24–$27` are global; `error:26` = `STATUS_GCODE_NO_AXIS_WORDS`; `ALARM:1`'s critical loop exits only on `EXEC_RESET` (`0x18`), so `$X` is blocked until reset; `VARIABLE_SPINDLE` swaps Z-limit D11 / spindle D12; `HOMING_CYCLE_0/1/2` bitmasks; laser mode enables PWM only in `G1/G2/G3`, so `G0`, idle and the preamble's `G4` (modal motion still `G0`) leave PWM at 0 | GPLv3 (firmware; study only) | 2026-12-05, webfetch of the wiki + raw source |
+| `vankesteren/grbl-servo` @ `478583c245b2ce7780f3fe04e84abf4c8e778715` (branch `servo`) | Spindle PWM re-timed to ~50 Hz servo pulses on the Uno's 8-bit Timer2, driven by `M3 S<n>`; Uno supported; last servo commit 2021-12-29; chosen as our firmware fork (task 5.4) | GPLv3 (`COPYING`) | chosen 2026-12-05 |
+| Trinamic TMC2209 datasheet, Rev 1.03 / 2019-JUN-26 (analog.com / Trinamic PDF) | `GCONF` bits (`en_SpreadCycle` bit 2, `pdn_disable` bit 6, `mstep_reg_select` bit 7); `CHOPCONF` reset `0x10000053` → MRES `%0000` (native 256 microsteps); `IFCNT` is an 8-bit write counter (wraps 255→0); read reply is 8 bytes (sync `0x05`, master `0xFF`, register, data[4], CRC) on a half-duplex single wire; CRC8-ATM, polynomial `0x07`, initial 0, LSB-first; StallGuard4 DIAG active when `SG_RESULT ≤ 2·SGTHRS`, StealthChop only, gated by `TCOOLTHRS ≥ TSTEP > TPWMTHRS` | datasheet (reference) | 2026-12-05, websearch of the analog.com PDF |
+| CNC Shield V3 pinout | One endstop input per axis (X±, Y±, Z± share a pin); TMC2209 DIAG is not routed | open hardware | from prior knowledge, **not fetched this session** |
 
 ## Candidate tech
 
@@ -89,6 +89,9 @@
 | A host-driven TMC2209 UART link via a USB-to-serial adapter | **Adopted** for stall homing | GRBL on the Uno cannot talk to the driver; `SGTHRS` is volatile, so the host sets it every power-up. | 2026-12-05 |
 | Stall homing on θ vs a switch at the stop | Stall is the default (owner); switch is a supported alternative | Owner's choice; the CAD already has `Orbit_Limit_Switches`, so the fallback costs one config value. | 2026-12-05 |
 | ESP32 + FluidNC / grblHAL | Deferred | Removes the step-rate and servo-resolution limits but needs new hardware. | 2026-12-05 |
+| `vankesteren/grbl-servo` @ `478583c` (branch `servo`) | **Adopted** as the firmware fork | GPLv3, Arduino Uno supported, an active three-year servo branch with the 50 Hz Timer2 pulse path this machine needs; recorded in `machine/firmware/README.md`. | 2026-12-05 |
+| `cprezzi/grbl-servo` | Rejected | Older, eggbot-oriented branch; less directly applicable to the Uno + CNC Shield build. | 2026-12-05 |
+| `lavolpecheprogramma/grbl-1-1h-servo` | Rejected | Thinner 4-commit patch over GRBL 1.1h; less mature servo path. | 2026-12-05 |
 
 ## Patterns adopted
 
@@ -119,6 +122,20 @@
 | `machine_config.py` does not validate `v_max` keys | no `v_max` reference in `machine_config.py`; `kinematics.segment_timing` reads keys by name | grep | 2026-12-05 | decays |
 | `fixed-wrist-3dof` is parked at its 3.7 stop rule | `feat/fixed-wrist-3dof` @ `c00d22c` (not pushed); audit 487 → 33 runs over 88,276 frames; first run at frame 41934 (shaft, SDF −1.067, W margin −4.25 mm, roughing, non-rapid cut); replay oracle: 5 finishing frames (70461, 70602, 73741, 77856, 86410), margins 0.134–0.761 mm; `SHAFT_BLOCKED_AREA` 1.82 %; no goldens captured | the implementing agent's stop report and `openspec/changes/fixed-wrist-3dof/verification.md` "Stop rule: 3.7" | 2026-12-05 | decays |
 | The structure guard scans packages by name | `tests/test_module_structure.py` globs root `*.py`, listed packages and `static/**/*.js`; 700-line source / 900-line test budgets | Read | 2026-12-05 | stable |
+| GRBL `$24–$27` are global | one `homing_feed_rate`, `homing_seek_rate`, `homing_debounce_delay`, `homing_pulloff` for all axes | `gnea/grbl` wiki *Configuration*; `report.c` prints one of each | 2026-12-05 | stable |
+| `ALARM:1` blocks `$X` until a reset | `protocol_exec_rt_system` enters `do {} while (bit_isfalse(sys_rt_exec_state,EXEC_RESET))` for hard/soft limits; only `0x18` sets `EXEC_RESET` | `gnea/grbl` `protocol.c` | 2026-12-05 | stable |
+| `error:26` is a motion block with no axis words | `STATUS_GCODE_NO_AXIS_WORDS 26` | `gnea/grbl` `report.h` | 2026-12-05 | stable |
+| Uno Z-limit/spindle pin swap with variable spindle | "When enabled, the Z-limit pin D11 and spindle enable pin D12 switch!" | `gnea/grbl` `config.h` (`VARIABLE_SPINDLE`) | 2026-12-05 | stable |
+| `HOMING_CYCLE_0/1/2` exist in `config.h` | bitmask defines executed in suffix order; default `HOMING_CYCLE_0 = (1<<Z_AXIS)`, `HOMING_CYCLE_1 = X|Y` | `gnea/grbl` `config.h` | 2026-12-05 | stable |
+| Laser mode drops PWM on `G0`, idle and the preamble's `G4` | Only `G1/G2/G3` enable the laser; `G0` always disables; `M4` off when not moving; `spindle_set_state` zeroes `M4` rpm in laser mode. The preamble runs `M3 S<n>` while modal motion is still `G0`, then `G4`, so PWM stays at 0 | `gnea/grbl` wiki *Laser Mode*, `spindle_control.c` | 2026-12-05 | stable |
+| TMC2209 `GCONF` bits | `en_SpreadCycle` bit 2, `pdn_disable` bit 6, `mstep_reg_select` bit 7 | TMC2209 datasheet §5.1 | 2026-12-05 | stable |
+| `CHOPCONF.MRES` reset value | `CHOPCONF` reset `0x10000053`; MRES bits 27–24 = `%0000` = native 256 microsteps | TMC2209 datasheet §5.5 | 2026-12-05 | stable |
+| `IFCNT` is 8-bit and wraps | `R 0x02 8 IFCNT`, incremented per successful write, wraps 255→0 | TMC2209 datasheet §5.1 | 2026-12-05 | stable |
+| TMC2209 UART reply and echo | Half-duplex single wire; read request 4 bytes, reply 8 bytes (`0x05, 0xFF, reg, data[4], CRC`); the host reads its own sent bytes back | TMC2209 datasheet §4.1 | 2026-12-05 | stable |
+| TMC2209 CRC8 | Polynomial `0x07`, initial 0, LSB-first; datasheet gives a C example | TMC2209 datasheet §4.2 | 2026-12-05 | stable |
+| StallGuard4 DIAG condition | `SG_RESULT ≤ 2·SGTHRS`; only in StealthChop and when `TCOOLTHRS ≥ TSTEP > TPWMTHRS` | TMC2209 datasheet §5.3, §11 | 2026-12-05 | stable |
+
+**0.3 note (laser mode / `G4`).** The spec's shorthand "laser mode forces PWM to zero during `G0`, `G4` and idle" is confirmed for `G0` (always) and for the preamble's `G4`, whose modal motion is still `G0` after reset. It is not a claim that an arbitrary `G4` between `G1` cuts zeroes PWM. `$32=0` remains the correct choice: spindle mode holds the servo PWM through `G0`, `G4` and idle. No fetched reference contradicts the spec, so the 0.3 stop rule did not fire.
 
 ## Unverified assumptions
 
@@ -133,14 +150,8 @@
 - **A USB-to-serial adapter is available.** Owner "not sure". Required only for stall homing.
 - **Stall homing stops before the stop block or the drum is damaged** at reduced `IRUN` and slow homing speed. The builder flagged the risk themselves; calibration starts at the lowest current that moves the ring.
 - **The joint frames of `fixed-wrist-3dof` keep the tuple `(t, r, θ, h, φ, …, is_rapid, stage)` with φ = 0.** Its spec says so; re-check after it merges.
-- **GRBL 1.1 and TMC2209 behaviour asserted in the 2026-12-05 review.** These are consistent with what this plan already knew but haven't been fetched; task 0.3 checks them:
-  - laser mode zeroes PWM on `G0`/`G4`/idle
-  - `$24–$27` are global
-  - `ALARM:1` needs `0x18` before `$X`
-  - `error:26` for a motion command with no axis words
-  - `GCONF.mstep_reg_select` (bit 7) hands microstepping to `CHOPCONF.MRES`, whose reset value is 256 microsteps
-  - `IFCNT` is 8-bit
-  - the single-wire UART echoes sent bytes
+
+  *(The 2026-12-05 review's GRBL/TMC claims were checked in task 0.3 and moved to "Verified facts" above; none was superseded.)*
 
 ## Superseded claims
 

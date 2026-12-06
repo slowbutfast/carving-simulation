@@ -43,10 +43,14 @@ EXEMPTIONS: Mapping[str, str] = {
     ),
 }
 
-#: Modules that must import cleanly on their own (``toolpath`` and
-#: ``server_support`` contribute one entry per file).
-ISOLATED_PACKAGES = ("toolpath", "server_support")
+#: Modules that must import cleanly on their own (each package contributes one
+#: entry per file).
+ISOLATED_PACKAGES = ("toolpath", "server_support", "machine")
 ISOLATED_MODULES = ("machine_config", "diagnostics")
+
+#: Packages a ``machine.*`` module must never import (the machine layer stays
+#: independent of generation and the server).
+MACHINE_FORBIDDEN_IMPORTS = ("toolpath", "toolpath_sim", "face_sculpt", "server", "server_support")
 
 #: Facades whose tunables must be patched on the defining module instead.
 FACADES = ("toolpath_sim", "kinematics")
@@ -63,7 +67,7 @@ def load_inventory(path: Path = INVENTORY_PATH) -> dict[str, Any]:
 
 def source_files(root: Path) -> list[Path]:
     files = sorted(root.glob("*.py"))
-    for package in ("toolpath", "server_support"):
+    for package in ("toolpath", "server_support", "machine"):
         files.extend(sorted((root / package).glob("*.py")))
     files.extend(sorted((root / "static").glob("**/*.js")))
     return [path for path in files if path.is_file()]
@@ -229,6 +233,58 @@ def import_failures(root: Path, timeout: int = 180) -> list[str]:
     return failures
 
 
+# -- machine package ----------------------------------------------------------
+
+
+def machine_import_problems(root: Path) -> list[str]:
+    """``machine.*`` must not import the generation stack or ``serial`` eagerly.
+
+    A nested ``import serial`` (inside ``SerialTransport.__init__``) stays
+    allowed; a module-level one would make the default tier need ``pyserial``.
+    """
+
+    problems: list[str] = []
+    package = root / "machine"
+    if not package.exists():
+        return problems
+    for path in sorted(package.glob("*.py")):
+        relative = path.relative_to(root).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
+        for node in ast.walk(tree):
+            names: list[str] = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module]
+            for name in names:
+                top = name.split(".")[0]
+                if top in MACHINE_FORBIDDEN_IMPORTS:
+                    problems.append(
+                        f"{relative}: imports forbidden package {top!r} "
+                        "(machine stays independent of generation)"
+                    )
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                if any(
+                    alias.name == "serial" or alias.name.startswith("serial.")
+                    for alias in node.names
+                ):
+                    problems.append(
+                        f"{relative}: imports 'serial' at module import time; "
+                        "the real transport must import pyserial lazily"
+                    )
+            elif (
+                isinstance(node, ast.ImportFrom)
+                and node.module
+                and (node.module == "serial" or node.module.startswith("serial."))
+            ):
+                problems.append(
+                    f"{relative}: imports 'serial' at module import time; "
+                    "the real transport must import pyserial lazily"
+                )
+    return problems
+
+
 # -- patching rule ------------------------------------------------------------
 
 
@@ -377,6 +433,31 @@ class FacadeTest(unittest.TestCase):
 class IsolationTest(unittest.TestCase):
     def test_every_module_imports_alone(self):
         self.assertEqual(import_failures(ROOT), [])
+
+
+class MachinePackageTest(unittest.TestCase):
+    def test_machine_package_imports_nothing_from_generation_or_serial(self):
+        self.assertEqual(machine_import_problems(ROOT), [])
+
+    def test_a_module_level_serial_import_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "machine").mkdir()
+            (root / "machine" / "bad.py").write_text(
+                "import serial\n", encoding="utf-8"
+            )
+            problems = machine_import_problems(root)
+        self.assertTrue(any("serial" in item for item in problems), problems)
+
+    def test_a_toolpath_import_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "machine").mkdir()
+            (root / "machine" / "bad.py").write_text(
+                "from toolpath import gouges\n", encoding="utf-8"
+            )
+            problems = machine_import_problems(root)
+        self.assertTrue(any("toolpath" in item for item in problems), problems)
 
 
 class SizeBudgetTest(unittest.TestCase):

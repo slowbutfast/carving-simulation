@@ -1,0 +1,346 @@
+# Verification — machine-control-grbl (Phase 1 of 3)
+
+## Executive Summary & Environment
+
+- **Status:** Phase 1 complete: tasks 0.1–0.3, all of Section 1 (1.1–1.8), Section 2 (2.1–2.2) and Section 3 (3.1–3.3). **Phase 2:** Section 4 (4.1–4.3) and Section 5 (5.1–5.4) are implemented and passing — see "Passing runs (Sections 4–5)". Sections 6–7 remain deferred.
+- **Date:** 2026-12-05.
+- **Branch:** `feat/machine-control-grbl` (from `origin/plan/machine-control-grbl`).
+- **OS/runner:** Linux; `scripts/safe-test.sh`; interpreter `.venv/bin/python` (Python 3.11.2, NumPy 2.4.6, trimesh 5.2.1). The worktree has a git-ignored `.venv` symlink to the repo venv so the mandated runner can execute.
+- **Test policy:** every run below went through `scripts/safe-test.sh` in the foreground. No raw `unittest`, no background runs.
+
+## 0.1 Precondition: `fixed-wrist-3dof` state
+
+**Case applied: still parked, not merged.** `feat/fixed-wrist-3dof` is at `c00d22c` ("wip(fixed-wrist-3dof): park at the 3.7 audit stop rule"); `git merge-base --is-ancestor feat/fixed-wrist-3dof origin/main` reports **not merged**. `origin/main` is `cfcd610`. Per architecture decision 16, Sections 1–5 are implemented on today's `main` with synthetic φ = 0 test inputs; only the end-to-end dry run (task 7.2) waits for that change.
+
+## 0.2 Baseline (v_max.h_mm_s = 60, before the speed-cap change)
+
+Measured with `tests/_phase_probe.py`'s target builder through the safe runner. The probe records the frame count but not the last-frame `t`, so a temporary `tests/_baseline_probe.py` (which imports `_phase_probe.build_target`) captured the simulated duration; it was deleted after measurement. The short-stock probe was also run directly to confirm the builder: `tests/_phase_probe.py` reported `frames 22343` (digest `6d00a7b72bd5f488`), matching the helper.
+
+| Target | Frame count | Simulated duration (s) | Rapid frames | v_max.h_mm_s |
+| :--- | ---: | ---: | ---: | ---: |
+| `head_2` (**current default demo**: `presets/head_2.stl`, cylinder R40 H120, `demo` preset) | 94,871 | 3246.280 | 19,072 | 60 |
+| `base_head` (sculpted base head) | 61,457 | 2420.936 | 8,650 | 60 |
+| `short_stock` (40 mm fixture) | 22,343 | 888.804 | 3,782 | 60 |
+
+These are the **before** numbers for the 6.2 comparison. The committed goldens currently store `frame_count` 85,440 / 94,871 / 36,851; the current code reproduces `head_2` exactly but not `base_head`/`short_stock`, so the 0.2 baseline (not the older golden count) is the reference the re-capture must match.
+
+## 0.3 Reference results (GRBL 1.1 and TMC2209)
+
+Fetched 2026-12-05; recorded with source, licence and date in `research.md` (External research + Verified facts). **No fetched reference contradicts the spec; the 0.3 stop rule did not fire.**
+
+| Claim | Result | Source |
+| :--- | :--- | :--- |
+| Laser mode PWM on `G0`/idle/`G4` | Confirmed: only `G1/G2/G3` enable the laser; `G0` always disables; `M4` off when not moving; the preamble's `M3 S<n>` in `G0` plus `G4` leaves PWM at 0 | wiki *Laser Mode*, `spindle_control.c` |
+| `$24–$27` global | Confirmed: one feed/seek/debounce/pull-off for all axes | wiki *Configuration*, `report.c` |
+| `ALARM:1` before `$X` | Confirmed: the critical-event loop exits only on `EXEC_RESET` (`0x18`); `$X` is blocked until reset | `protocol.c` |
+| `error:26` | Confirmed: `STATUS_GCODE_NO_AXIS_WORDS 26` (motion block with no axis words) | `report.h` |
+| Uno Z-limit/spindle swap | Confirmed: `VARIABLE_SPINDLE` swaps D11 (Z-limit) and D12 (spindle) | `config.h` |
+| `HOMING_CYCLE_n` | Confirmed: `HOMING_CYCLE_0/1/2` bitmask defines, executed in order | `config.h` |
+| `GCONF` bits 2/6/7 | Confirmed: `en_SpreadCycle` bit 2, `pdn_disable` bit 6, `mstep_reg_select` bit 7 | TMC2209 datasheet §5.1 |
+| `CHOPCONF.MRES` reset | Confirmed: reset `0x10000053`, MRES `%0000` = native 256 microsteps | datasheet §5.5 |
+| `IFCNT` | Confirmed: 8-bit, wraps 255→0 | datasheet §5.1 |
+| UART reply + echo | Confirmed: half-duplex single wire; 4-byte request, 8-byte reply (`0x05,0xFF,reg,data[4],CRC`); host reads back its own bytes | datasheet §4.1 |
+| CRC8 | Confirmed: poly `0x07`, init 0, LSB-first | datasheet §4.2 |
+| StallGuard4 DIAG | Confirmed: `SG_RESULT ≤ 2·SGTHRS`, StealthChop, `TCOOLTHRS ≥ TSTEP > TPWMTHRS` | datasheet §5.3, §11 |
+
+**Clarification (not a contradiction):** "laser mode zeroes PWM on `G4`" refers to a dwell whose modal motion is still `G0` (the preamble). It is not a general claim about a `G4` between `G1` cuts. `$32=0` remains correct.
+
+## Requirement Adherence Matrix
+
+| Requirement | Verifying test file | Status |
+| :--- | :--- | :--- |
+| Machine configuration block with provenance | `tests/test_machine_drivetrain.py::MachineConfigBlockTest` | **PASS** |
+| Drivetrain-derived steps per unit | `tests/test_machine_drivetrain.py::DrivetrainStepsTest` | **PASS** |
+| Generated GRBL settings with step-rate feasibility | `tests/test_machine_settings.py` | **PASS** |
+| G93 joint-space post-processor | `tests/test_machine_postprocess.py` | **PASS** |
+| TMC2209 UART stall-homing configuration | `tests/test_machine_tmc2209.py::DatagramTest` + `ConfigureForHomingTest` | **PASS** |
+| Streaming sender with homing, settings check and safe stop | `tests/test_machine_sender.py::SenderTest` | **PASS** |
+| Measured calibration | `tests/test_machine_calibrate.py::MeasuredCalibrationTest` | **PASS** |
+| Firmware and wiring record | `tests/test_machine_calibrate.py::FirmwareRecordTest` | **PASS** |
+| Machine package structure | `tests/test_module_structure.py::MachinePackageTest` + `IsolationTest` + `SizeBudgetTest` | **PASS** |
+
+## Failing TDD runs (Section 1, recorded before implementation)
+
+All commands are `scripts/safe-test.sh tests/<file>.py` (foreground).
+
+### 1.2 `tests/test_machine_drivetrain.py`
+
+```
+test_v_max_gains_no_keys ... ok
+... (13 config tests) ...
+======================================================================
+ERROR: test_default_drivetrain_numbers (...)
+ImportError: cannot import name 'drivetrain' from 'machine'
+...
+ERROR: test_controller_fields_and_note (...)
+KeyError: 'machine'
+...
+FAIL: test_committed_machine_block_validates (...)
+AssertionError: 'machine' not found in {...}
+----------------------------------------------------------------------
+Ran 14 tests in 0.011s
+
+FAILED (failures=1, errors=12)
+safe-test: status=1 peak_rss_mb=14 wall_s=0 tier=default
+```
+
+(The full failure dump of the merged config is omitted; the two failure modes are the missing `machine` block (`KeyError: 'machine'`) and the missing `machine.drivetrain` module.)
+
+### 1.3 `tests/test_machine_settings.py`
+
+```
+ERROR: test_machine_settings (unittest.loader._FailedTest.test_machine_settings)
+ImportError: Failed to import test module: test_machine_settings
+...
+  File ".../tests/test_machine_settings.py", line 9, in <module>
+    from machine import grbl_settings
+ImportError: cannot import name 'grbl_settings' from 'machine'
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (errors=1)
+safe-test: status=1 peak_rss_mb=13 wall_s=0 tier=default
+```
+
+### 1.4 `tests/test_machine_postprocess.py`
+
+```
+ERROR: test_machine_postprocess (unittest.loader._FailedTest.test_machine_postprocess)
+ImportError: Failed to import test module: test_machine_postprocess
+...
+  File ".../tests/test_machine_postprocess.py", line 14, in <module>
+    from machine import postprocess
+ImportError: cannot import name 'postprocess' from 'machine'
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (errors=1)
+safe-test: status=1 peak_rss_mb=27 wall_s=0 tier=default
+```
+
+### 1.5 `tests/test_machine_tmc2209.py`
+
+```
+test_a_lost_write_raises_naming_the_register ... ERROR
+test_echo_is_stripped ... ERROR
+test_gconf_bits_and_no_chopconf_write ... ERROR
+test_ifcnt_wrap_255_to_0_is_accepted ... ERROR
+test_read_sg_result ... ERROR
+test_register_write_order ... ERROR
+test_restore_run_current_writes_ihold_irun ... ERROR
+test_crc8_matches_the_datasheet_algorithm ... ERROR
+test_read_request_encoding ... ERROR
+test_sgthrs_write_encoding_matches_the_spec_scenario ... ERROR
+...
+ERROR: test_a_lost_write_raises_naming_the_register (...)
+  File ".../tests/test_machine_tmc2209.py", line 64, in _driver
+    from machine import tmc2209
+ImportError: cannot import name 'tmc2209' from 'machine'
+----------------------------------------------------------------------
+Ran 10 tests in 0.002s
+
+FAILED (errors=10)
+safe-test: status=1 peak_rss_mb=13 wall_s=0 tier=default
+```
+
+### 1.6 `tests/test_machine_sender.py`
+
+```
+ERROR: test_machine_sender (unittest.loader._FailedTest.test_machine_sender)
+ImportError: Failed to import test module: test_machine_sender
+...
+  File ".../tests/test_machine_sender.py", line 15, in <module>
+    from machine import grbl_settings, postprocess, sender
+ImportError: cannot import name 'grbl_settings' from 'machine'
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (errors=1)
+safe-test: status=1 peak_rss_mb=13 wall_s=0 tier=default
+```
+
+### 1.7 `tests/test_machine_calibrate.py`
+
+```
+ERROR: test_machine_calibrate (unittest.loader._FailedTest.test_machine_calibrate)
+ImportError: Failed to import test module: test_machine_calibrate
+...
+  File ".../tests/test_machine_calibrate.py", line 17, in <module>
+    from machine import calibrate
+ImportError: cannot import name 'calibrate' from 'machine'
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (errors=1)
+safe-test: status=1 peak_rss_mb=13 wall_s=0 tier=default
+```
+
+## Passing runs after implementation
+
+```
+$ scripts/safe-test.sh tests/test_machine_transport.py
+Ran 16 tests ... OK
+safe-test: status=0 peak_rss_mb=14 wall_s=0 tier=default
+
+$ scripts/safe-test.sh tests/test_machine_drivetrain.py
+Ran 14 tests ... OK
+safe-test: status=0 peak_rss_mb=14 wall_s=0 tier=default
+
+$ scripts/safe-test.sh tests/test_machine_settings.py
+Ran 12 tests ... OK
+safe-test: status=0 peak_rss_mb=14 wall_s=0 tier=default
+
+$ scripts/safe-test.sh tests/test_machine_postprocess.py
+Ran 13 tests ... OK
+safe-test: status=0 peak_rss_mb=86 wall_s=1 tier=default
+
+$ scripts/safe-test.sh tests/test_module_structure.py tests/test_stock_geometry.py tests/test_kinematics.py
+Ran 57 tests ... OK (skipped=1)
+safe-test: status=0 peak_rss_mb=89 wall_s=10 tier=default
+
+$ scripts/safe-test.sh tests/test_machine_transport.py tests/test_machine_drivetrain.py \
+    tests/test_machine_settings.py tests/test_machine_postprocess.py tests/test_toolpath_pipeline.py
+Ran 102 tests ... OK (skipped=19)
+safe-test: status=0 peak_rss_mb=236 wall_s=29 tier=default
+```
+
+## Passing runs (Sections 4–5)
+
+Implemented in Phase 2. Every run is `scripts/safe-test.sh <file>` in the foreground, serialised under the shared lock.
+
+```
+$ scripts/safe-test.sh tests/test_machine_tmc2209.py
+...
+test_a_lost_write_raises_naming_the_register ... ok
+test_echo_is_stripped ... ok
+test_gconf_bits_and_no_chopconf_write ... ok
+test_ifcnt_wrap_255_to_0_is_accepted ... ok
+test_read_sg_result ... ok
+test_register_write_order ... ok
+test_restore_run_current_writes_ihold_irun ... ok
+test_crc8_matches_the_datasheet_algorithm ... ok
+test_read_request_encoding ... ok
+test_sgthrs_write_encoding_matches_the_spec_scenario ... ok
+----------------------------------------------------------------------
+Ran 10 tests in 0.003s
+
+OK
+safe-test: status=0 peak_rss_mb=13 wall_s=0 tier=default
+
+$ scripts/safe-test.sh tests/test_machine_sender.py
+...
+test_a_driver_failure_aborts_before_homing ... ok
+test_a_dry_run_streams_the_full_program ... ok
+test_a_settings_mismatch_refuses_before_homing_and_names_both_values ... ok
+test_an_alarm_stops_the_run_and_names_the_frame ... ok
+test_no_heater_confirmation_means_no_motion ... ok
+test_switch_homing_skips_the_uart ... ok
+test_the_order_is_settings_then_tmc_then_home_then_g10_then_heater_then_stream ... ok
+test_unverified_steps_per_unit_refuse_before_homing ... ok
+----------------------------------------------------------------------
+Ran 8 tests in 0.122s
+
+OK
+safe-test: status=0 peak_rss_mb=15 wall_s=0 tier=default
+
+$ scripts/safe-test.sh tests/test_machine_calibrate.py
+...
+test_firmware_readme_pins_the_fork_and_homing_cycles ... ok
+test_wiring_covers_every_switch_and_driver_signal ... ok
+test_a_discrete_steps_unit_error_is_caught_by_travel ... ok
+test_a_far_end_alarm_is_recovered_with_a_reset ... ok
+test_an_unexpected_alarm_aborts_calibration ... ok
+test_no_jog_step_exceeds_travel_plus_five ... ok
+test_the_theta_ratio_move_stays_inside_travel ... ok
+test_travel_is_measured_against_a_simulated_machine ... ok
+----------------------------------------------------------------------
+Ran 8 tests in 0.013s
+
+OK
+safe-test: status=0 peak_rss_mb=14 wall_s=0 tier=default
+
+$ scripts/safe-test.sh tests/test_machine_transport.py tests/test_machine_drivetrain.py \
+    tests/test_machine_settings.py tests/test_machine_postprocess.py tests/test_module_structure.py
+...
+----------------------------------------------------------------------
+Ran 68 tests in 9.119s
+
+OK
+safe-test: status=0 peak_rss_mb=89 wall_s=10 tier=default
+```
+
+Final combined run after the last sender edit (all eight machine files):
+
+```
+$ scripts/safe-test.sh tests/test_machine_tmc2209.py tests/test_machine_sender.py \
+    tests/test_machine_calibrate.py tests/test_machine_transport.py \
+    tests/test_machine_drivetrain.py tests/test_machine_settings.py \
+    tests/test_machine_postprocess.py tests/test_module_structure.py
+...
+----------------------------------------------------------------------
+Ran 94 tests in 9.384s
+
+OK
+safe-test: status=0 peak_rss_mb=89 wall_s=10 tier=default
+```
+
+**Scaffold fix:** `FakeGrbl._reset()` used to clear `program_line` to 0, which erased the ordinal a soft reset (`0x18`) is supposed to preserve. The sender's alarm test asserts `grbl.program_line == 500` after the stop, so `_reset` no longer clears it (and still sets `_counting = False`, so a later `G21` restarts the count at 1). No assertion was weakened.
+
+**Module sizes:** `calibrate.py` 468, `sender.py` 433, `tmc2209.py` 223, `transport.py` 509 lines — all under the 700-line budget.
+
+## Full default-tier run (once)
+
+```
+$ scripts/safe-test.sh
+...
+Ran 439 tests in 251.836s
+
+FAILED (errors=12, skipped=30)
+safe-test: status=1 peak_rss_mb=476 wall_s=253 tier=default
+```
+
+The **only** 12 errors are the deliberately-deferred Section 4–5 tests, which import modules that do not exist yet:
+
+- `tests/test_machine_sender.py` — 1 module import error (`machine.sender`)
+- `tests/test_machine_calibrate.py` — 1 module import error (`machine.calibrate`)
+- `tests/test_machine_tmc2209.py` — 10 `ImportError: cannot import name 'tmc2209'`
+
+Every other test passes (427 passing, 30 skipped). No failure and no RSS-budget breach (peak 476 MiB ≤ 1536). This is the expected Phase-1 state.
+
+## Resolved assumptions & still-unverified
+
+- **Resolved (0.3):** GRBL laser-mode gating, global `$24–$27`, `ALARM:1` reset-before-`$X`, `error:26`, Uno pin swap, `HOMING_CYCLE_n`; TMC2209 `GCONF` bits, `CHOPCONF.MRES` reset, 8-bit `IFCNT`, UART reply/echo, CRC8, StallGuard4 DIAG threshold.
+- **Still unverified (hardware):** motor step angle (1.8°), microstepping jumpers, θ drive ratio (θ ≈ 237.33 steps/° estimate), the ~30 kHz step-rate ceiling, servo resolution/neutral, PDN_UART/DIAG board exposure, USB-to-serial adapter, stall-homing safety at reduced current. These stay `verified: false` in the config and are the calibration/settings jobs in Sections 5–6.
+
+## Nomenclature & code symbol audit
+
+| Glossary term | Code symbol |
+| :--- | :--- |
+| Steps per unit | `machine.drivetrain.steps_per_unit`, `AxisSteps.steps_per_unit` |
+| Servo neutral | `config.machine.servo.neutral_s`, `machine.postprocess._neutral`, `_format_neutral` |
+| `pull_off` | `config.machine.homing.pull_off` → `$27` |
+| Transport | `machine.transport.Transport` (`write`, `readline(timeout)`, `close`) |
+| Fake GRBL | `machine.transport.FakeGrbl` |
+| Fake TMC2209 | `machine.transport.FakeTmc2209` |
+| Post-processor | `machine.postprocess.postprocess`, `PostResult` |
+| Line → frame map | `PostResult.line_to_frame` |
+| Machine package independence | `tests/test_module_structure.py::machine_import_problems` |
+
+## Quick re-verification (60-second audit)
+
+```bash
+scripts/safe-test.sh tests/test_machine_tmc2209.py
+scripts/safe-test.sh tests/test_machine_sender.py
+scripts/safe-test.sh tests/test_machine_calibrate.py
+scripts/safe-test.sh tests/test_machine_transport.py tests/test_machine_drivetrain.py \
+    tests/test_machine_settings.py tests/test_machine_postprocess.py tests/test_module_structure.py
+```
+
+Expected: each `OK` with `status=0`. Sections 4–5 are green; Sections 6–7 (speed cap, goldens, end-to-end dry run) remain.
+
+## Notes for Sections 4–7
+
+- `machine.transport.SerialTransport` imports `pyserial` lazily inside `__init__`; `requirements-machine.txt` pins `pyserial`, and no `machine` module imports `serial` at import time (enforced by `tests/test_module_structure.py`).
+- The pinned APIs are implemented: `Tmc2209(transport, address=0)` with `configure_for_homing`/`restore_run_current`/`read_sg_result`; `sender.send(config, program, grbl=..., tmc=..., ...) -> RunResult(ok, alarm_code, failed_line, failed_frame, lines_sent, message)`; `calibrate.run(config, grbl=..., tmc=..., operator=..., out_path=...) -> CalibrationResult(ok, message)`.
+- The committed `v_max.h_mm_s` is still 60 (task 6.1 not done). Settings feasibility was verified at h = 15 locally in the tests; the infeasible case (h 60, microsteps 16) refuses as required.
+- `machine/*.py` all stay well under 700 lines (transport 509, calibrate 468, sender 433, settings 252, postprocess 252, tmc2209 223, drivetrain 116).

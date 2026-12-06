@@ -266,6 +266,177 @@ def _positive_number(node: Mapping[str, Any], key: str, section: str) -> float:
     return number
 
 
+
+def _leaf(path: str, leaf: Any) -> Any:
+    """A provenance-carrying leaf: ``{value, verified, source}``."""
+
+    if not isinstance(leaf, Mapping):
+        raise ConfigError(
+            f"{path} must be an object with value, verified and source"
+        )
+    for key in ("value", "verified", "source"):
+        if key not in leaf:
+            raise ConfigError(f"{path}.{key} is missing")
+    if not isinstance(leaf["verified"], bool):
+        raise ConfigError(f"{path}.verified must be a boolean")
+    source = leaf["source"]
+    if not isinstance(source, str) or not source.strip():
+        raise ConfigError(f"{path}.source must be a non-empty string")
+    return leaf["value"]
+
+
+def _leaf_number(
+    path: str,
+    leaf: Any,
+    *,
+    minimum: float | None = None,
+    maximum: float | None = None,
+    integer: bool = False,
+) -> float:
+    value = _leaf(path, leaf)
+    if isinstance(value, bool) or (integer and not isinstance(value, int)):
+        raise ConfigError(f"{path}.value must be an integer")
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ConfigError(f"{path}.value must be a number") from None
+    if not math.isfinite(number):
+        raise ConfigError(f"{path}.value must be finite")
+    if minimum is not None and number < minimum:
+        raise ConfigError(f"{path}.value must be >= {minimum}")
+    if maximum is not None and number > maximum:
+        raise ConfigError(f"{path}.value must be <= {maximum}")
+    return number
+
+
+def _validate_machine(config: Mapping[str, Any]) -> None:
+    """Validate the ``machine`` control block, naming every failing key path."""
+
+    machine = config.get("machine")
+    if not isinstance(machine, Mapping):
+        raise ConfigError("config.machine is missing")
+
+    controller = machine.get("controller")
+    if not isinstance(controller, Mapping):
+        raise ConfigError("config.machine.controller is missing")
+    firmware = controller.get("firmware")
+    if not isinstance(firmware, str) or not firmware.strip():
+        raise ConfigError("config.machine.controller.firmware must be a non-empty string")
+    for key in ("baud", "max_step_rate_hz", "rx_buffer_bytes"):
+        value = controller.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ConfigError(f"config.machine.controller.{key} must be a positive integer")
+    note = controller.get("note")
+    if not isinstance(note, str) or not note.strip():
+        raise ConfigError("config.machine.controller.note must be a non-empty string")
+
+    drivetrain = machine.get("drivetrain")
+    if not isinstance(drivetrain, Mapping):
+        raise ConfigError("config.machine.drivetrain is missing")
+    for axis in ("r", "theta", "h"):
+        entry = drivetrain.get(axis)
+        if not isinstance(entry, Mapping):
+            raise ConfigError(f"config.machine.drivetrain.{axis} is missing")
+        prefix = f"config.machine.drivetrain.{axis}"
+        _leaf_number(f"{prefix}.steps_per_rev", entry.get("steps_per_rev"), minimum=1, integer=True)
+        _leaf_number(f"{prefix}.microsteps", entry.get("microsteps"), minimum=1, integer=True)
+        _leaf_number(f"{prefix}.accel", entry.get("accel"), minimum=0.0)
+        if float(_leaf(f"{prefix}.accel", entry.get("accel"))) <= 0.0:
+            raise ConfigError(f"{prefix}.accel must be positive")
+        if axis in ("r", "theta"):
+            _leaf_number(f"{prefix}.belt_pitch_mm", entry.get("belt_pitch_mm"), minimum=0.0)
+            if float(_leaf(f"{prefix}.belt_pitch_mm", entry.get("belt_pitch_mm"))) <= 0.0:
+                raise ConfigError(f"{prefix}.belt_pitch_mm must be positive")
+            _leaf_number(f"{prefix}.pulley_teeth", entry.get("pulley_teeth"), minimum=1, integer=True)
+            if axis == "theta":
+                _leaf_number(f"{prefix}.driven_teeth", entry.get("driven_teeth"), minimum=1, integer=True)
+        else:
+            _leaf_number(f"{prefix}.lead_mm", entry.get("lead_mm"), minimum=0.0)
+            if float(_leaf(f"{prefix}.lead_mm", entry.get("lead_mm"))) <= 0.0:
+                raise ConfigError(f"{prefix}.lead_mm must be positive")
+
+    homing = machine.get("homing")
+    if not isinstance(homing, Mapping):
+        raise ConfigError("config.machine.homing is missing")
+    for key in ("seek_rate", "feed_rate", "pull_off"):
+        value = homing.get(key)
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ConfigError(f"config.machine.homing.{key} must be a positive number") from None
+        if not math.isfinite(number) or number <= 0.0:
+            raise ConfigError(f"config.machine.homing.{key} must be a positive number")
+    debounce = homing.get("debounce_ms")
+    if isinstance(debounce, bool) or not isinstance(debounce, int) or debounce < 0:
+        raise ConfigError("config.machine.homing.debounce_ms must be a non-negative integer")
+    allowed_methods = {"r": {"switch"}, "h": {"switch"}, "theta": {"switch", "stall"}}
+    for axis in ("r", "theta", "h"):
+        entry = homing.get(axis)
+        if not isinstance(entry, Mapping):
+            raise ConfigError(f"config.machine.homing.{axis} is missing")
+        method = entry.get("method")
+        if method not in allowed_methods[axis]:
+            raise ConfigError(
+                f"config.machine.homing.{axis}.method must be one of "
+                f"{sorted(allowed_methods[axis])}; got {method!r}"
+            )
+        direction = entry.get("direction")
+        if direction not in ("min", "max"):
+            raise ConfigError(
+                f"config.machine.homing.{axis}.direction must be 'min' or 'max'; "
+                f"got {direction!r}"
+            )
+    if homing["theta"]["method"] == "stall" and "tmc2209" not in machine:
+        raise ConfigError(
+            "config.machine.tmc2209 is required when "
+            "config.machine.homing.theta.method is 'stall'"
+        )
+
+    tmc = machine.get("tmc2209")
+    if tmc is not None:
+        if not isinstance(tmc, Mapping):
+            raise ConfigError("config.machine.tmc2209 must be an object")
+        uart_port = _leaf("config.machine.tmc2209.uart_port", tmc.get("uart_port"))
+        if uart_port is not None and not isinstance(uart_port, str):
+            raise ConfigError("config.machine.tmc2209.uart_port must be null or a string")
+        _leaf_number("config.machine.tmc2209.address", tmc.get("address"), minimum=0, maximum=3, integer=True)
+        _leaf_number("config.machine.tmc2209.homing_irun", tmc.get("homing_irun"), minimum=0, maximum=31, integer=True)
+        _leaf_number("config.machine.tmc2209.run_irun", tmc.get("run_irun"), minimum=0, maximum=31, integer=True)
+        _leaf_number("config.machine.tmc2209.sgthrs", tmc.get("sgthrs"), minimum=0, maximum=255, integer=True)
+        _leaf_number("config.machine.tmc2209.tcoolthrs", tmc.get("tcoolthrs"), minimum=0, maximum=1048575, integer=True)
+
+    servo = machine.get("servo")
+    if not isinstance(servo, Mapping):
+        raise ConfigError("config.machine.servo is missing")
+    model = servo.get("model")
+    if not isinstance(model, str) or not model.strip():
+        raise ConfigError("config.machine.servo.model must be a non-empty string")
+    for key in ("range_deg", "pulse_min_us", "pulse_max_us", "s_max"):
+        value = servo.get(key)
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ConfigError(f"config.machine.servo.{key} must be a positive number") from None
+        if not math.isfinite(number) or number <= 0.0:
+            raise ConfigError(f"config.machine.servo.{key} must be a positive number")
+    if float(servo["pulse_max_us"]) <= float(servo["pulse_min_us"]):
+        raise ConfigError(
+            "config.machine.servo.pulse_max_us must exceed pulse_min_us"
+        )
+    neutral = servo.get("neutral_s")
+    if neutral is not None:
+        try:
+            neutral_value = float(neutral)
+        except (TypeError, ValueError):
+            raise ConfigError("config.machine.servo.neutral_s must be null or a number") from None
+        if not math.isfinite(neutral_value) or not (
+            0.0 <= neutral_value <= float(servo["s_max"])
+        ):
+            raise ConfigError(
+                "config.machine.servo.neutral_s must be null or within 0..s_max"
+            )
+
+
 def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     """Validate a merged configuration and return it unchanged."""
 
@@ -354,6 +525,7 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
         verbose_errors = logging_config.get("verbose_errors", True)
         if not isinstance(verbose_errors, bool):
             raise ConfigError("config.logging.verbose_errors must be a boolean")
+    _validate_machine(config)
     return dict(config)
 
 
