@@ -100,7 +100,7 @@ class MachineConfigBlockTest(unittest.TestCase):
         config = _config()
         self.assertEqual(
             set(config["v_max"]),
-            {"r_mm_s", "theta_rad_s", "h_mm_s", "phi_deg_s"},
+            {"r_mm_s", "theta_rad_s", "h_mm_s"},
         )
 
     def test_tmc2209_and_servo_blocks(self):
