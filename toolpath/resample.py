@@ -86,7 +86,7 @@ def _joint_corners(joints: np.ndarray, config: Mapping[str, Any]) -> np.ndarray:
     """
 
     fk = kinematics.forward_kinematics_batch(
-        joints[:, 0], joints[:, 1], joints[:, 2], joints[:, 3], config
+        joints[:, 0], joints[:, 1], joints[:, 2], config
     )
     RESAMPLE_STATS["endpoint_fk_evaluations"] += len(joints)
     return tool_model.heated_corners_batch(fk.tip_xyz_wax, joints[:, 1], joints[:, 3], config)

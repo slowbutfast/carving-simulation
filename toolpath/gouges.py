@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 import numpy as np
@@ -12,9 +13,23 @@ import tool_model
 from kinematics import Diagnostic, DiagnosticCollector
 
 from .collision_log import _joints_of, _pose_of
-from .placement import _pose_for_axis
 from .progress import _local_reporter
 from .results import GougeReport
+
+
+def _pose_for_axis(
+    tip: Sequence[float],
+    axis: Sequence[float],
+    theta: float,
+    config: Mapping[str, Any],
+) -> tool_model.ToolPose:
+    """Rebuild the tool frame from a tip, an axis and an azimuth."""
+
+    e_r = np.array([math.cos(theta), math.sin(theta), 0.0])
+    u = np.asarray(axis, dtype=np.float64)
+    u = u / (float(np.linalg.norm(u)) or 1.0)
+    phi = math.atan2(-float(u @ e_r), -float(u[2]))
+    return tool_model.tool_pose(tip, theta, phi, config)
 
 
 #: Sampling strides of the GOUGE pose set, in frames.
@@ -22,7 +37,6 @@ GOUGE_FINISHING_STRIDE = 4
 GOUGE_LINK_STRIDE = 50
 GOUGE_STRIDE_BY_STAGE = {
     "finishing": GOUGE_FINISHING_STRIDE,
-    "tilt_check": GOUGE_LINK_STRIDE,
     "roughing_link": GOUGE_LINK_STRIDE,
     "finishing_link": GOUGE_LINK_STRIDE,
 }
@@ -96,7 +110,7 @@ def gouge_sample_poses(
         if stage == "finishing":
             if index % GOUGE_FINISHING_STRIDE:
                 continue
-        elif stage in ("tilt_check", "roughing_link", "finishing_link"):
+        elif stage in ("roughing_link", "finishing_link"):
             if index % GOUGE_LINK_STRIDE:
                 continue
         else:

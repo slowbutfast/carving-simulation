@@ -19,18 +19,6 @@
       "tests/_reference.py": [
         "Diagnostic"
       ],
-      "tests/test_carver_sim.py": [
-        "ConfigError",
-        "Diagnostic",
-        "DiagnosticCollector",
-        "build_trajectory",
-        "forward_kinematics",
-        "forward_kinematics_batch",
-        "inverse_kinematics_with_policy",
-        "load_config",
-        "merge_geometry",
-        "segment_timing"
-      ],
       "tests/test_golden.py": [
         "Diagnostic"
       ],
@@ -45,7 +33,7 @@
       "build_trajectory",
       "forward_kinematics",
       "forward_kinematics_batch",
-      "inverse_kinematics_with_policy",
+      "inverse_kinematics",
       "load_config",
       "merge_geometry",
       "segment_timing"
@@ -82,36 +70,6 @@
         "_pose_of",
         "gouge_sample_poses",
         "max_engaged_displacement"
-      ],
-      "tests/test_carver_sim.py": [
-        "CollisionEventLog",
-        "FrameCapExceededError",
-        "GOUGE_CHUNK_POSES",
-        "GougeReport",
-        "JobCancelled",
-        "RESAMPLE_CHUNK_SEGMENTS",
-        "RESAMPLE_MAX_FRONTIER",
-        "ToolpathResult",
-        "_gouge_local_table",
-        "_gouge_pose_samples",
-        "_heated_gouge_samples",
-        "_pose_for_axis",
-        "_shrink_samples",
-        "build_finishing",
-        "build_roughing",
-        "cutter_location",
-        "detect_gouges",
-        "detect_gouges_detailed",
-        "exit_moves",
-        "finishing_phi",
-        "generate_synthetic_carve_path",
-        "gouge_sample_poses",
-        "radial_profiles",
-        "resample_path",
-        "section_contour",
-        "section_polylines",
-        "soft_limit_runs",
-        "tool_body_penetrates"
       ]
     },
     "names": [
@@ -119,6 +77,7 @@
       "FrameCapExceededError",
       "GOUGE_CHUNK_POSES",
       "GOUGE_STRIDE_BY_STAGE",
+      "HEIGHTMAP_CHUNK_POSITIONS",
       "GougeReport",
       "JobCancelled",
       "RESAMPLE_CHUNK_SEGMENTS",
@@ -137,20 +96,14 @@
       "_shrink_samples",
       "build_finishing",
       "build_roughing",
-      "cutter_location",
       "detect_gouges",
       "detect_gouges_detailed",
-      "exit_moves",
-      "finishing_phi",
       "generate_synthetic_carve_path",
       "gouge_sample_poses",
       "max_engaged_displacement",
-      "radial_profiles",
       "resample_path",
-      "section_contour",
-      "section_polylines",
       "soft_limit_runs",
-      "tool_body_penetrates"
+      "vertical_link"
     ]
   }
 }

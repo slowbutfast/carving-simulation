@@ -151,21 +151,6 @@ class PathBuilderTest(unittest.TestCase):
         codes = {diagnostic.code for diagnostic in self.collector.as_list()}
         self.assertIn("SOFT_LIMIT_EXCEEDED", codes)
 
-    def test_extend_joints_does_not_revalidate(self):
-        out_of_bounds = {"r": 1e6, "theta": 0.0, "h": 50.0, "phi": 0.0}
-        self.builder.extend_joints([out_of_bounds], stage="finishing_link", rapid=False)
-        self.assertEqual(self.collector.as_list(), [])
-        joints, rapid, stages = self.builder.as_lists()
-        self.assertEqual(joints, [out_of_bounds])
-        self.assertEqual(rapid, [False])
-        self.assertEqual(stages, ["finishing_link"])
-
-    def test_extend_joints_appends_a_copy(self):
-        move = {"r": 10.0, "theta": 0.0, "h": 50.0, "phi": 0.0}
-        self.builder.extend_joints([move], stage="finishing_link", rapid=False)
-        move["r"] = 99.0
-        self.assertEqual(self.builder.as_lists()[0][0]["r"], 10.0)
-
     def test_pop_last_removes_a_whole_move(self):
         self.builder.move(12.5, 0.4, 7.0, 0.0, stage="finishing", rapid=False)
         popped = self.builder.move(13.0, 0.5, 7.0, 0.0, stage="finishing", rapid=False)
@@ -205,68 +190,60 @@ class StageEmissionTest(unittest.TestCase):
         self.assertEqual(len(violations), 3, violations)
         self.assertIn("fixture.py:2", violations[0])
 
-    def test_roughing_exposes_the_ring_run_and_shadow_helpers(self):
+    def test_roughing_exposes_the_ring_run_helpers(self):
         roughing = importlib.import_module("toolpath.roughing")
-        shadow = getattr(roughing, "_level_shadow", None)
-        self.assertIsNotNone(shadow, "toolpath.roughing._level_shadow is missing")
-        runs = getattr(roughing, "_emit_ring_runs", None)
-        self.assertIsNotNone(runs, "toolpath.roughing._emit_ring_runs is missing")
-        parameters = inspect.signature(runs).parameters
-        for name in (
-            "radius",
-            "ordered",
-            "active",
-            "level",
-            "phi",
-            "clearance_radius",
-            "height_stock",
-            "clearance",
-            "stage",
-        ):
-            self.assertIn(name, parameters, f"_emit_ring_runs is missing {name!r}")
-
-    def test_level_shadow_matches_the_old_inline_expression(self):
-        roughing = importlib.import_module("toolpath.roughing")
-        profile = np.random.default_rng(20261203).random((12, 40))
-        for allowance in (0.0, 0.37, 2.0):
-            for probe_index in (0, 5, 39):
-                expected = np.max(profile[:, probe_index:], axis=1) + allowance + 0.3
-                np.testing.assert_array_equal(
-                    roughing._level_shadow(profile, probe_index, allowance),
-                    expected,
-                    err_msg=f"allowance={allowance} probe_index={probe_index}",
-                )
+        self.assertIsNotNone(getattr(roughing, "_ring_passes", None))
+        self.assertIsNotNone(getattr(roughing, "_available_runs", None))
 
 
 class LinksModuleTest(unittest.TestCase):
-    """`toolpath.links` owns the clearance moves and everyone re-exports them."""
+    """`toolpath.links` holds only the vertical link builder."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls.links = importlib.import_module("toolpath.links")
-        cls.finishing = importlib.import_module("toolpath.finishing")
+    def setUp(self):
+        self.links = importlib.import_module("toolpath.links")
+        self.finishing = importlib.import_module("toolpath.finishing")
+        self.PathBuilder = importlib.import_module("toolpath.path_builder").PathBuilder
 
-    def test_links_defines_every_moved_helper(self):
+    def test_links_defines_only_vertical_link(self):
         defined = _defined_names(
             (TOOLPATH / "links.py").read_text(encoding="utf-8"), "toolpath/links.py"
         )
-        for name in LINK_NAMES:
-            self.assertIn(name, defined)
+        self.assertIn("vertical_link", defined)
+        for removed in (
+            "_safe_radius",
+            "_tool_body_clearance",
+            "_body_clear",
+            "_sample_poses",
+            "_clear_line",
+            "exit_moves",
+            "entry_moves",
+        ):
+            self.assertNotIn(removed, defined, removed)
 
-    def test_finishing_no_longer_defines_them(self):
-        defined = _defined_names(
-            (TOOLPATH / "finishing.py").read_text(encoding="utf-8"),
-            "toolpath/finishing.py",
+    def test_vertical_link_emits_lift_traverse_and_descent(self):
+        config = load_config()
+        builder = self.PathBuilder(config, DiagnosticCollector())
+        self.links.vertical_link(
+            builder, (70.0, 0.0, 30.0), (20.0, 0.5, 25.0), z_safe=62.0, stage="finishing_link"
         )
-        self.assertEqual(defined & set(LINK_NAMES), set())
+        joints, rapid, stages = builder.as_lists()
+        height = float(config["stock"]["H_stock_mm"])
+        offset = float(config["pivot_to_tip_mm"])
+        # Below H_stock the moves are non-rapid; only at/above it are rapid.
+        self.assertEqual(rapid, [False, True, True, True, False])
+        self.assertEqual(stages, ["finishing_link"] * 5)
+        self.assertEqual(
+            [joint["theta"] for joint in joints], [0.0, 0.0, 0.5, 0.5, 0.5]
+        )
+        self.assertEqual(
+            [joint["h"] for joint in joints],
+            [height + offset, 62.0 + offset, 62.0 + offset, height + offset, 25.0 + offset],
+        )
 
-    def test_finishing_reexports_the_same_objects(self):
-        for name in LINK_NAMES:
-            self.assertIs(getattr(self.finishing, name), getattr(self.links, name), name)
-
-    def test_the_facade_still_exports_exit_moves(self):
-        facade = importlib.import_module("toolpath_sim")
-        self.assertIs(facade.exit_moves, self.links.exit_moves)
+    def test_finishing_has_no_radial_retract_logic(self):
+        source = (TOOLPATH / "finishing.py").read_text(encoding="utf-8")
+        for removed in ("entry_moves", "exit_moves", "_safe_radius", "finishing_phi"):
+            self.assertNotIn(removed, source)
 
     def test_links_imports_neither_stage(self):
         modules = _imported_modules(

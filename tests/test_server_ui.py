@@ -75,12 +75,12 @@ class ServerUiTest(unittest.TestCase):
         presets = self._presets_with_config(kinematics.load_config())
 
         defaults = [preset["id"] for preset in presets if preset.get("default")]
-        self.assertEqual(defaults, ["head_2"], presets)
+        self.assertEqual(defaults, ["demo_head"], presets)
         for preset in presets:
             self.assertIs(
                 preset.get("default"),
-                preset["id"] == "head_2",
-                f"only head_2 is default, got {preset}",
+                preset["id"] == "demo_head",
+                f"only demo_head is default, got {preset}",
             )
 
     def test_presets_marks_an_overridden_target_as_default(self):

@@ -31,6 +31,8 @@ import { fileURLToPath } from 'node:url';
 
 import { chromium } from 'playwright-core';
 
+import { WaxSDFCore, carveRange, toolFromConfig } from '../static/wax_sdf_core.js';
+
 // The `page.evaluate` / `page.waitForFunction` callbacks below are serialised
 // and run inside Chromium, not Node, so `document` is legitimately global there.
 /* global document */
@@ -136,6 +138,71 @@ const describe = (errors) =>
     : '\nno page errors were raised';
 
 /**
+ * Carve the real default `/result` with the studio's own decoder and the shared
+ * wax-SDF carve loop at grid 128 (`auditAll`), returning every rapid/shank run.
+ * Mirrors `scripts/audit_collisions.mjs`; the smoke test is the node-lane gate.
+ */
+async function auditPayload(payload, gridN = 128) {
+  const config = payload.config;
+  if (!config || !config.stock) {
+    throw new Error('the /result payload has no config/stock to audit');
+  }
+  // The studio decoder imports the shared client context, which expects a
+  // browser `window`/`document` at module load. Shim the two globals it reads
+  // so the *real* decoder can run in Node, exactly as the worker does in-page.
+  if (typeof globalThis.window === 'undefined') {
+    globalThis.window = {
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    };
+  }
+  if (typeof globalThis.document === 'undefined') {
+    globalThis.document = { getElementById: () => null };
+  }
+  const { decodeColumns } = await import('../static/studio/decode.js');
+  const columns = decodeColumns(payload.trajectory);
+  const count = Number(payload.trajectory.frame_count);
+  const poses = new Array(count);
+  for (let index = 0; index < count; index += 1) {
+    poses[index] = {
+      tip: [
+        columns.tip_xyz_wax[index * 3],
+        columns.tip_xyz_wax[index * 3 + 1],
+        columns.tip_xyz_wax[index * 3 + 2],
+      ],
+      axis: [
+        columns.tool_axis_wax[index * 3],
+        columns.tool_axis_wax[index * 3 + 1],
+        columns.tool_axis_wax[index * 3 + 2],
+      ],
+      theta: columns.theta_s[index],
+    };
+  }
+  const stock = config.stock;
+  const core = new WaxSDFCore({
+    shape: stock.shape === 'box' ? 'box' : 'cylinder',
+    R_stock: stock.R_stock_mm ?? 40,
+    X_stock: stock.X_stock_mm ?? 100,
+    Y_stock: stock.Y_stock_mm ?? 120,
+    H_stock: stock.H_stock_mm ?? 120,
+    gridN,
+    chunkSize: 16,
+  });
+  const tool = toolFromConfig(config.tool);
+  const carved = carveRange(core, poses, columns.is_rapid, tool, {
+    from: 0,
+    to: count - 1,
+    auditAll: true,
+  });
+  return {
+    count,
+    voxelSize: core.voxelSize,
+    runs: carved.runs.filter(
+      (run) => run.code === 'RAPID_COLLISION' || run.code === 'SHANK_COLLISION'
+    ),
+  };
+}
+
+/**
  * Intercept the job endpoints for the replay runs: run 1 already produced the
  * real payload, so a second backend generation would only cost ~11 s more.
  */
@@ -215,7 +282,7 @@ async function routeReplay(page, { payload, slidersEnabled }) {
   };
 }
 
-test('the default toolpath loads in a headless browser', { timeout: 120_000 }, async (t) => {
+test('the default toolpath loads in a headless browser', { timeout: 600_000 }, async (t) => {
   if (SKIP) {
     t.skip('SKIP_BROWSER_TESTS=1');
     return;
@@ -299,13 +366,13 @@ test('the default toolpath loads in a headless browser', { timeout: 120_000 }, a
       (reply) =>
         reply.request().method() === 'GET' &&
         /\/api\/sculpt-and-sim\/jobs\/[^/]+$/.test(new URL(reply.url()).pathname),
-      { timeout: 60_000 }
+      { timeout: 110_000 }
     );
     const realResult = page.waitForResponse(
       (response) =>
         response.request().method() === 'GET' &&
         /\/api\/sculpt-and-sim\/jobs\/[^/]+\/result$/.test(new URL(response.url()).pathname),
-      { timeout: 60_000 }
+      { timeout: 110_000 }
     );
     await page.click('#simulate-button');
 
@@ -344,6 +411,25 @@ test('the default toolpath loads in a headless browser', { timeout: 120_000 }, a
       payload.sliders_enabled,
       fs.existsSync(path.join(ROOT, 'presets', `${selectedId}_landmarks.json`)),
       `sliders_enabled follows the presets/${selectedId} landmark sidecar`
+    );
+
+    // ---- Collision audit gate: carve the real default /result headlessly ----
+    const auditStart = performance.now();
+    const audit = await auditPayload(payload, 128);
+    const auditSeconds = (performance.now() - auditStart) / 1000;
+    t.diagnostic(
+      `audit gate: ${audit.count} frames, ${audit.runs.length} collision runs, ` +
+        `${auditSeconds.toFixed(1)} s at grid 128`
+    );
+    const firstRun = audit.runs[0];
+    assert.equal(
+      audit.runs.length,
+      0,
+      `the default carve emits ${audit.runs.length} rapid/shank runs at grid 128; ` +
+        (firstRun
+          ? `first ${firstRun.code} body=${firstRun.body} ` +
+            `frame=${firstRun.frame_range[0]} worst_sdf=${firstRun.worst_sdf_mm}`
+          : 'none')
     );
 
     await page.waitForFunction(

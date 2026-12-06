@@ -1,30 +1,24 @@
-"""Synthetic 4-DOF roughing and undercut-capable finishing trajectory generator.
+"""Synthetic fixed-wrist (3-DOF) relief toolpath generator.
 
-Stage 1 - shadow-aware cylindrical roughing (phi = 0):
-    Z-level terracing from H_stock down to z_plinth. At every level each
-    azimuth's material is removed from the stock radius inward to the top-down
-    shadow ``max_{z' >= z} r_target(theta, z') + finish_allowance`` so the
-    unheated shaft can never collide with an overhang above the cut. Passes run
-    along theta at constant r; the blade's radial support extent is added to
-    the shadow so the heated region cannot enter it.
+Stage 1 - relief roughing:
+    Z-levels terrace the stock down to the relief floor. A position is cuttable
+    when the drop-cut height plus the finishing allowance clears the level and
+    the stock has wax there. Serpentine rings run from the outside in, plus a
+    pole pass; every transition is a vertical link.
 
-Stage 2 - r-Z slice undercut finishing:
-    The target mesh is cut with true planar sections
-    (``plane_normal = e_theta``), so every contour point lies exactly on the
-    slice azimuth with its own radius (multi-valued overhangs included). The
-    contact point is placed with ``tool_model.place_on_contact`` (support
-    function, including the melt kerf); the wrist pitch comes from the IK
-    policy and is searched outward from phi_ideal until the unheated bodies
-    clear the target. Points with no clear pitch are reported as
-    ``UNREACHABLE_UNDERCUT_AREA``; heated-region burial is a ``GOUGE``.
+Stage 2 - polar finishing:
+    Serpentine rings follow ``max(drop_cut, z_floor)`` at ``finish_stepover_mm``.
+    Short off-target gaps are bridged at the floor, long ones split the run; the
+    back wedge is covered on the -r branch and a pole pass clears the axis.
 
-Every segment is resampled so the maximum displacement of any heated-region
-corner is <= 0.5 * (blade_thickness + 2 * kerf). Approaches and retracts are
-split into safe moves and all rapids retract outside the stock by the
-retract clearance plus the tool's radial support extent.
+The target is a Cartesian heightmap (``toolpath.heightmap``) sampled through the
+phi = 0 tool silhouette. The wrist never tilts, so every frame carries
+``phi = 0`` and every link is vertical.
 """
 
 from toolpath.errors import FrameCapExceededError, JobCancelled
+from toolpath.heightmap import HEIGHTMAP_CHUNK_POSITIONS
+from toolpath.links import vertical_link
 from toolpath.progress import _local_reporter
 from toolpath.results import GougeReport, ToolpathResult
 from toolpath.collision_log import CollisionEventLog, _pose_of, soft_limit_runs
@@ -36,13 +30,6 @@ from toolpath.resample import (
     max_engaged_displacement,
     resample_path,
 )
-from toolpath.sections import radial_profiles, section_contour, section_polylines
-from toolpath.placement import (
-    _pose_for_axis,
-    cutter_location,
-    finishing_phi,
-    tool_body_penetrates,
-)
 from toolpath.gouges import (
     GOUGE_CHUNK_POSES,
     GOUGE_STRIDE_BY_STAGE,
@@ -51,13 +38,14 @@ from toolpath.gouges import (
     _gouge_local_table,
     _gouge_pose_samples,
     _heated_gouge_samples,
+    _pose_for_axis,
     _shrink_samples,
     detect_gouges,
     detect_gouges_detailed,
     gouge_sample_poses,
 )
 from toolpath.roughing import build_roughing
-from toolpath.finishing import build_finishing, exit_moves
+from toolpath.finishing import build_finishing
 from toolpath.pipeline import generate_synthetic_carve_path
 
 __all__ = [
@@ -65,6 +53,7 @@ __all__ = [
     "FrameCapExceededError",
     "GOUGE_CHUNK_POSES",
     "GOUGE_STRIDE_BY_STAGE",
+    "HEIGHTMAP_CHUNK_POSITIONS",
     "GougeReport",
     "JobCancelled",
     "RESAMPLE_CHUNK_SEGMENTS",
@@ -83,18 +72,12 @@ __all__ = [
     "_shrink_samples",
     "build_finishing",
     "build_roughing",
-    "cutter_location",
     "detect_gouges",
     "detect_gouges_detailed",
-    "exit_moves",
-    "finishing_phi",
     "generate_synthetic_carve_path",
     "gouge_sample_poses",
     "max_engaged_displacement",
-    "radial_profiles",
     "resample_path",
-    "section_contour",
-    "section_polylines",
     "soft_limit_runs",
-    "tool_body_penetrates",
+    "vertical_link",
 ]

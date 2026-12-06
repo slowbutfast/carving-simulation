@@ -82,6 +82,29 @@ The owner then approved the replan (2026-12-05): revise this change in place, wi
 | A dedicated broadside channel pass (radial feed, blade flat-on) | Not needed as a separate pass | The `W` gate already widens the cleared region where the shaft needs it; a broadside pass would also break the ≥ 90 % slice-feed rule. Revisit only if `SHAFT_BLOCKED_AREA` exceeds its stop threshold. | 2026-12-05 |
 | A coarser audit grid, or a smaller relief depth | Rejected | See "Raised but not acted on". | 2026-12-05 |
 
+### PATCH-02 — keep `shaft_lateral_margin_mm = 0.75`, gate finishing segments
+
+**Decision (2026-12-05):** keep the committed guard band at **0.75 mm** and add an explicit swept-segment gate to finishing. The margin only tightens the pose test; the segment gate is what closes the gap the PR review found. Neither the margin nor any spacing parameter changed.
+
+**Why 0.75 mm.** The 0.25 mm design clearance (`ring_overlap_mm`) is below the resolution of both checkers: the 0.25 mm height field and the viewer's ~0.97 mm grid-128 voxels. Testing the shaft disk at `shaft_radius + margin` makes the generator's decision robust to that quantisation. The sweep on the default demo (PATCH-01, spec sign) was:
+
+| Margin (mm) | Oracle violations | `SHAFT_BLOCKED_AREA` |
+| ---: | ---: | ---: |
+| 0 | 11 | not recorded |
+| 0.5 | 2 | 4.11 % |
+| **0.75** | **0** | **4.64 %** |
+| 1.0 | 0 | 5.65 % (over the 5 % stop rule) |
+
+0.75 mm is the smallest swept value that reaches 0 oracle violations; it leaves **0.36 percentage points** of headroom under the 5 % stop rule (4.64 %). The trade-off is deliberate: a wider band buys more agreement with the voxel audit at the cost of blocked area, and 1.0 mm already breaches the stop rule. The oracle never inherits the margin — it keeps the true 2.5 mm shaft radius and 0.25 mm tolerance — so agreement is evidence, not the same model checked twice.
+
+**Deviation from the PATCH-01 handoff.** That handoff allowed changing the clearance sample set only under its decision-B2 branch (the JS-vs-Python tool-body cross-check). The band was added without taking B2, because B2 was never needed: the corrected sign plus the band produced 0 runs at grid 128 and 256. PATCH-02 records the deviation and its numbers here rather than leaving the choice unexplained.
+
+**Finishing spacing is governed by `_ring_passes`, not `finish_arc_step_mm`.** `_ring_passes` (`toolpath/roughing.py:53-55`) caps the sample count at `ceil(span / 2°)`, so adjacent finishing samples are `2° · r` apart: 0.75 mm at r = 21.5, 1.57 mm at r = 45 and 2.15 mm at r = 61.6. `finish_arc_step_mm` (0.5 mm) therefore only applies inside r ≈ 14.3 mm (0.5 / 0.0349 rad). Along a finishing run `z_tip` follows the drop-cut height, so a pose between samples can sit lower than the higher endpoint; the 0.75 mm band around the lower endpoint does not cover segments wider than 0.75 mm. That is why a pose-only gate passed the default demo by luck but was not a generator invariant.
+
+**Roughing is already covered.** Roughing runs share one `z_tip`, so the guard band covers their segments while the sample spacing is at most `2·√(2·R·m + m²)` = **4.153 mm** at R = 2.5, m = 0.75. At the committed stock circumradius (78.1 mm) the 2° clamp gives 2.73 mm, and the scenario "Roughing sample spacing stays inside the guard band's coverage" pins the bound.
+
+**Result.** The segment gate adds vertical links but does not change the cleared set: the default demo reports **87,810 frames** (was 86,680), `SHAFT_BLOCKED_AREA` **4.6427 %** (was 4.64 %), `POLE_RESIDUAL` 2.558 mm, 0 oracle violations and 0 audit runs at grid 128. Finishing segments are now safe by construction, not because this target's resampled frames happened to clear.
+
 ## Patterns adopted
 
 - `PathBuilder` and serpentine runs from `toolpath-path-builder`.

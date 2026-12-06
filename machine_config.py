@@ -175,10 +175,102 @@ def _validate_stock(config: Mapping[str, Any]) -> None:
             raise ConfigError(f"config.stock.{key} must be positive")
 
 
+#: Config keys removed with the wrist axis. A stale config fails loudly by name
+#: instead of silently keeping a setting the generator ignores.
+REMOVED_CONFIG_KEYS = {
+    "limits": ("phi_limits_deg",),
+    "v_max": ("phi_deg_s",),
+    "toolpath": (
+        "tilt_check",
+        "tilt_check_step_deg",
+        "finish_phi_search_step_deg",
+    ),
+}
+
+
+def _reject_removed_keys(config: Mapping[str, Any]) -> None:
+    for section, keys in REMOVED_CONFIG_KEYS.items():
+        node = config.get(section)
+        if not isinstance(node, Mapping):
+            continue
+        for key in keys:
+            if key in node:
+                raise ConfigError(
+                    f"config.{section}.{key} was removed with the fixed wrist "
+                    "(phi is locked at 0); delete it from the configuration"
+                )
+    limits = config.get("limits")
+    if isinstance(limits, Mapping):
+        fallbacks = limits.get("fallbacks")
+        if isinstance(fallbacks, Mapping) and "phi_limits_deg" in fallbacks:
+            raise ConfigError(
+                "config.limits.fallbacks.phi_limits_deg was removed with the "
+                "fixed wrist; delete it from the configuration"
+            )
+
+
+def _non_negative(
+    node: Mapping[str, Any], key: str, section: str, default: float
+) -> float:
+    value = node.get(key, default)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ConfigError(
+            f"config.{section}.{key} must be zero or positive"
+        ) from None
+    if not math.isfinite(number) or number < 0.0:
+        raise ConfigError(f"config.{section}.{key} must be zero or positive")
+    return number
+
+
+def _validate_stepover(
+    node: Mapping[str, Any],
+    section: str,
+    tool: Mapping[str, Any],
+    ring_overlap: float,
+) -> None:
+    """Reject a stepover that leaves a radial ridge between rings.
+
+    The blade is ``blade_thickness + 2 * kerf`` wide radially; adjacent rings
+    must overlap by at least ``ring_overlap_mm`` (default 0.25), so the stepover
+    may not exceed ``blade_thickness + 2 * kerf - ring_overlap``.
+    """
+
+    if "rough_stepover_mm" not in node:
+        return
+    stepover = _positive_number(node, "rough_stepover_mm", section)
+    limit = (
+        float(tool["blade_thickness_mm"])
+        + 2.0 * float(tool.get("melt_kerf_mm", 0.0))
+        - float(ring_overlap)
+    )
+    if stepover > limit + 1e-9:
+        raise ConfigError(
+            f"config.{section}.rough_stepover_mm must be <= "
+            f"blade_thickness_mm + 2*melt_kerf_mm - ring_overlap_mm "
+            f"({limit:g} mm); a larger stepover leaves ridges the shaft meets"
+        )
+
+
+def _positive_number(node: Mapping[str, Any], key: str, section: str) -> float:
+    value = node.get(key)
+    if value is None:
+        raise ConfigError(f"config.{section}.{key} is required")
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ConfigError(f"config.{section}.{key} must be a positive number") from None
+    if not math.isfinite(number) or number <= 0.0:
+        raise ConfigError(f"config.{section}.{key} must be a positive number")
+    return number
+
+
 def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     """Validate a merged configuration and return it unchanged."""
 
     _validate_stock(config)
+    _reject_removed_keys(config)
     tool = config.get("tool")
     if not isinstance(tool, Mapping):
         raise ConfigError("config.tool is missing")
@@ -198,7 +290,7 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     limits = config.get("limits")
     if not isinstance(limits, Mapping):
         raise ConfigError("config.limits is missing")
-    for key in ("r_limits_mm", "h_limits_mm", "phi_limits_deg", "theta_limits_deg"):
+    for key in ("r_limits_mm", "h_limits_mm", "theta_limits_deg"):
         value = limits.get(key)
         if value is None:
             raise ConfigError(
@@ -207,24 +299,54 @@ def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
         lo, hi = (float(v) for v in value)
         if not (math.isfinite(lo) and math.isfinite(hi)) or lo > hi:
             raise ConfigError(f"config.limits.{key} is not an ordered finite range")
+    v_max = config.get("v_max")
+    if not isinstance(v_max, Mapping):
+        raise ConfigError("config.v_max is missing")
+    for key in ("r_mm_s", "theta_rad_s", "h_mm_s"):
+        _positive_number(v_max, key, "v_max")
     toolpath = config.get("toolpath")
+    ring_overlap = 0.25
+    if isinstance(toolpath, Mapping):
+        ring_overlap = _non_negative(
+            toolpath, "ring_overlap_mm", "toolpath", ring_overlap
+        )
+        _non_negative(toolpath, "shaft_clearance_tol_mm", "toolpath", 0.25)
+        _non_negative(toolpath, "shaft_lateral_margin_mm", "toolpath", 0.0)
     if toolpath is not None:
         if not isinstance(toolpath, Mapping):
             raise ConfigError("config.toolpath must be an object")
-        tilt_check = toolpath.get("tilt_check", True)
-        if not isinstance(tilt_check, bool):
-            raise ConfigError("config.toolpath.tilt_check must be a boolean")
-        step = toolpath.get("tilt_check_step_deg", 5.0)
-        try:
-            step_value = float(step)
-        except (TypeError, ValueError):
+        cell = _positive_number(toolpath, "heightmap_cell_mm", "toolpath")
+        _positive_number(toolpath, "finish_arc_step_mm", "toolpath")
+        _positive_number(toolpath, "finish_bridge_mm", "toolpath")
+        fraction = float(toolpath.get("slow_feed_fraction", 0.5))
+        if not math.isfinite(fraction) or not (0.0 < fraction <= 1.0):
             raise ConfigError(
-                "config.toolpath.tilt_check_step_deg must be a positive finite number"
-            ) from None
-        if not math.isfinite(step_value) or step_value <= 0.0:
-            raise ConfigError(
-                "config.toolpath.tilt_check_step_deg must be a positive finite number"
+                "config.toolpath.slow_feed_fraction must be in (0, 1]"
             )
+        stepdown = _positive_number(toolpath, "rough_stepdown_mm", "toolpath")
+        limit = heated - 2.0
+        if stepdown > limit + 1e-9:
+            raise ConfigError(
+                "config.toolpath.rough_stepdown_mm must be <= heated_length_mm - 2 "
+                f"({limit:g} mm); a deeper plunge buries the shaft"
+            )
+        _validate_stepover(toolpath, "toolpath", tool, ring_overlap)
+        if cell <= 0.0:  # pragma: no cover - _positive_number already rejects it
+            raise ConfigError("config.toolpath.heightmap_cell_mm must be positive")
+    presets = config.get("presets", {})
+    if isinstance(presets, Mapping):
+        for name, preset in presets.items():
+            if not isinstance(preset, Mapping):
+                continue
+            _positive_number(preset, "finish_stepover_mm", f"presets.{name}")
+            _validate_stepover(preset, f"presets.{name}", tool, ring_overlap)
+            if "rough_stepdown_mm" in preset:
+                stepdown = float(preset["rough_stepdown_mm"])
+                if stepdown > heated - 2.0 + 1e-9:
+                    raise ConfigError(
+                        f"config.presets.{name}.rough_stepdown_mm must be "
+                        f"<= heated_length_mm - 2 ({heated - 2.0:g} mm)"
+                    )
     logging_config = config.get("logging")
     if logging_config is not None:
         if not isinstance(logging_config, Mapping):

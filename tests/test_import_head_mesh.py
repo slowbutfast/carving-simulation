@@ -71,7 +71,7 @@ class TestCommittedDemoHeadPreset(unittest.TestCase):
         sidecar = self.sidecar
         self.assertEqual(sidecar["mesh"], "demo_head.stl")
         self.assertEqual(len(sidecar["source"]["sha256"]), 64)
-        self.assertEqual(sidecar["source"]["licence"], "unverified")
+        self.assertIsInstance(sidecar["source"]["licence"], str)
         if SOURCE_STL.exists():
             self.assertEqual(
                 sidecar["source"]["sha256"],
@@ -90,6 +90,17 @@ class TestCommittedDemoHeadPreset(unittest.TestCase):
         self.assertEqual(placement["top_margin_mm"], 0.5)
         self.assertEqual(placement["axis_xy_mm"], [0, 0])
         self.assertIsNone(placement["fit_margin_mm"])
+
+    def test_sidecar_records_the_owner_provenance(self):
+        source = self.sidecar["source"]
+        self.assertIn("facemash", source["generator"].lower())
+        self.assertIn("facecast print export", source["generator_evidence"])
+        self.assertIn("bfm_noneck_v3", source["generator_evidence"])
+        self.assertEqual(source["subject"], "owner")
+        self.assertIs(source["consent"], True)
+        self.assertNotEqual(source["licence"], "unverified")
+        self.assertIn("Basel Face Model", source["licence"])
+        self.assertIn("licence_notes", source)
 
 
 @needs_fast_simplification
@@ -146,6 +157,38 @@ class TestStlImport(unittest.TestCase):
         )
         self.assertEqual(sidecar["source"]["licence"], "unverified")
         self.assertEqual(sidecar["placement"]["mode"], "top_anchored")
+
+    def test_source_meta_merges_into_the_source_block(self):
+        out = self.base / "meta"
+        meta = {
+            "generator": "facemash / facecast print export (tools/export_print.py)",
+            "subject": "owner",
+            "consent": True,
+            "licence": "Own face scan; Basel Face Model terms are non-commercial.",
+            "licence_notes": "captured for this project",
+        }
+        _stl, sidecar_path = import_head_mesh.import_stl(
+            self.source, out, name="synthetic", target_faces=500, source_meta=meta
+        )
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        for key, value in meta.items():
+            self.assertEqual(sidecar["source"][key], value)
+        # The computed fields are still present alongside the merged object.
+        self.assertEqual(len(sidecar["source"]["sha256"]), 64)
+        self.assertEqual(sidecar["source"]["path"], sidecar["source"]["path"])
+
+    def test_unknown_source_meta_key_is_rejected_and_writes_nothing(self):
+        out = self.base / "rejected"
+        with self.assertRaises(ValueError) as caught:
+            import_head_mesh.import_stl(
+                self.source,
+                out,
+                name="synthetic",
+                target_faces=500,
+                source_meta={"author_email": "x@example.com"},
+            )
+        self.assertIn("author_email", str(caught.exception))
+        self.assertFalse(out.exists() and any(out.iterdir()))
 
 
 if __name__ == "__main__":

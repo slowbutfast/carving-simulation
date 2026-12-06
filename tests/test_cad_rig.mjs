@@ -3,7 +3,7 @@
  *
  * The backend frame columns are the source of truth: the rig only applies
  * transforms.  Wax-frame -> Three world is the root group's -90 deg X rotation,
- * so machine (x, y, z) maps to world (x, z, -y).
+ * so machine (x, y, z) maps to world (x, z, -y).  The wrist is fixed at phi = 0.
  */
 
 import test from 'node:test';
@@ -70,26 +70,18 @@ function frameAt(fixture, index) {
   };
 }
 
-test('rig tip tracks 20 committed demo frames within 0.1 mm', async () => {
+test('rig tip tracks 22 committed fixed-wrist demo frames within 0.1 mm', async () => {
   const fixture = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'tests/fixtures/cad_rig_frames.json'), 'utf8')
   );
   assert.equal(fixture.frames.length, 22);
   assert.ok(
-    fixture.frames.some((frame) => Math.abs(frame.phi) > 1e-3),
-    'fixture includes a tilted frame'
+    fixture.frames.every((frame) => Math.abs(frame.phi) < 1e-12),
+    'every committed frame has phi = 0'
   );
   assert.ok(
-    fixture.frames.some((frame) => frame.r < 0),
+    fixture.frames.some((frame) => frame.r_s < 0),
     'fixture includes a negative-r frame'
-  );
-  assert.ok(
-    fixture.frames.some((frame) => Math.abs(frame.phi + Math.PI / 3) < 1e-6),
-    'fixture includes the -60 degree wrist stop'
-  );
-  assert.ok(
-    fixture.frames.some((frame) => Math.abs(frame.phi - Math.PI * 75 / 180) < 1e-6),
-    'fixture includes the +75 degree wrist stop'
   );
 
   const rig = makeRig();
@@ -112,13 +104,24 @@ test('rig tip tracks 20 committed demo frames within 0.1 mm', async () => {
   assert.ok(worst <= 0.1, `worst tip error ${worst.toFixed(6)} mm`);
 });
 
-test('imported CAD tilt link rotates about the pivot with phi', async () => {
+test('the tilt pivot stays at zero on every fixed-wrist frame', async () => {
+  const fixture = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'tests/fixtures/cad_rig_frames.json'), 'utf8')
+  );
   const rig = makeRig();
   assert.equal(await rig.ready, true);
-  assert.ok(
-    Array.isArray(rig.cartridgeMeshes) && rig.cartridgeMeshes.length > 0,
-    'tilt GLB exposes the cartridge mesh'
-  );
+  for (let index = 0; index < fixture.frames.length; index++) {
+    rig.update(frameAt(fixture, index));
+    const rotation = rig.tiltPivot.rotation;
+    assert.equal(rotation.x, 0);
+    assert.equal(rotation.y, 0);
+    assert.equal(rotation.z, 0);
+  }
+});
+
+test('the imported CAD tilt link matches the reference tip at phi = 0', async () => {
+  const rig = makeRig();
+  assert.equal(await rig.ready, true);
   const cartridge = rig.cartridgeMeshes.find((mesh) =>
     mesh.name.startsWith('T12_K_Cartridge')
   );
@@ -127,99 +130,12 @@ test('imported CAD tilt link rotates about the pivot with phi', async () => {
   // The tilt GLB vertices are authored in the machine frame; the blade's
   // lowest point is the reference point at (0, 0, 91).
   const reference = new THREE.Vector3(0, 0, 91);
-  for (const phi of [0, -Math.PI / 3, (Math.PI * 75) / 180]) {
-    rig.update({ r: 0, theta: 0, theta_s: 0, h: 151, phi });
-    rig.root.updateMatrixWorld(true);
-    const tipWorld = rig.getTipWorld();
-    const cartridgeTip = cartridge.localToWorld(reference.clone());
-    const error = cartridgeTip.distanceTo(tipWorld);
-    assert.ok(
-      error <= 0.1,
-      `phi=${phi}: CAD cartridge tip is ${error.toFixed(6)} mm from the tip marker`
-    );
-  }
-
-  rig.update({ r: 0, theta: 0, theta_s: 0, h: 151, phi: -Math.PI / 3 });
+  rig.update({ r: 0, theta: 0, theta_s: 0, h: 151, phi: 0 });
   rig.root.updateMatrixWorld(true);
-  const atMinus = cartridge.getWorldPosition(new THREE.Vector3());
-  rig.update({ r: 0, theta: 0, theta_s: 0, h: 151, phi: (Math.PI * 75) / 180 });
-  rig.root.updateMatrixWorld(true);
-  const atPlus = cartridge.getWorldPosition(new THREE.Vector3());
-  assert.ok(
-    atMinus.distanceTo(atPlus) > 10,
-    `CAD tilt geometry did not rotate with phi (moved ${atMinus
-      .distanceTo(atPlus)
-      .toFixed(3)} mm)`
-  );
-});
-
-/** The backend phi schedule: 0 -> lo -> hi -> 0, in steps of at most `step`. */
-function phiSweep(lo, hi, step) {
-  const schedule = [0];
-  for (const [start, stop] of [
-    [0, lo],
-    [lo, hi],
-    [hi, 0],
-  ]) {
-    const direction = stop >= start ? 1 : -1;
-    const count = Math.floor(Math.abs(stop - start) / step + 1e-9);
-    for (let index = 1; index <= count; index += 1) {
-      const candidate = start + direction * index * step;
-      if (Math.abs(candidate - schedule[schedule.length - 1]) > 1e-12) {
-        schedule.push(candidate);
-      }
-    }
-    if (Math.abs(schedule[schedule.length - 1] - stop) > 1e-12) schedule.push(stop);
-  }
-  return schedule;
-}
-
-test('the tilt pivot follows phi on tilt_check frames', async () => {
-  const rig = makeRig();
-  assert.equal(await rig.ready, true);
-
-  // The backend emits the sweep as one held joint pose (r, theta, h) with phi
-  // stepped through its travel; the rig must rotate the tilt link by exactly
-  // that phi on every frame.
-  const config = mergedConfig();
-  const stock = config.stock;
-  const extent = Math.max(
-    0.5 * config.tool.blade_thickness_mm + config.tool.melt_kerf_mm,
-    config.tool.shaft_radius_mm || 0
-  );
-  const r = stock.R_stock_mm + stock.retract_clearance_mm + extent;
-  const h = stock.H_stock_mm + stock.retract_clearance_mm + config.pivot_to_tip_mm;
-  const [loDeg, hiDeg] = config.limits.phi_limits_deg;
-  const stepDeg = config.toolpath.tilt_check_step_deg;
-  const lo = (loDeg * Math.PI) / 180;
-  const hi = (hiDeg * Math.PI) / 180;
-  const sweep = phiSweep(lo, hi, (stepDeg * Math.PI) / 180);
-
-  assert.ok(sweep.length > 20, `sweep has only ${sweep.length} points`);
-  assert.ok(sweep.some((phi) => Math.abs(phi - lo) < 1e-12), 'sweep misses phi_lo');
-  assert.ok(sweep.some((phi) => Math.abs(phi - hi) < 1e-12), 'sweep misses phi_hi');
-  assert.equal(sweep[0], 0);
-  assert.equal(sweep[sweep.length - 1], 0);
-
-  let previous = null;
-  for (const phi of sweep) {
-    rig.update({ r, theta: 0, theta_s: 0, h, phi });
-    const rotation = rig.tiltPivot.rotation;
-    assert.ok(
-      Math.abs(rotation.y - rig.tiltSign * phi) < 1e-12,
-      `phi=${phi}: tilt pivot rotation.y=${rotation.y}`
-    );
-    assert.equal(rotation.x, 0);
-    assert.equal(rotation.z, 0);
-    if (previous !== null) {
-      assert.ok(
-        Math.abs(rotation.y - previous) > 1e-12,
-        'the tilt pivot did not move between sweep frames'
-      );
-    }
-    previous = rotation.y;
-  }
-  assert.ok(Math.abs(rig.tiltPivot.rotation.y) < 1e-12, 'sweep does not end at phi=0');
+  const tipWorld = rig.getTipWorld();
+  const cartridgeTip = cartridge.localToWorld(reference.clone());
+  const error = cartridgeTip.distanceTo(tipWorld);
+  assert.ok(error <= 0.1, `CAD cartridge tip is ${error.toFixed(6)} mm from the tip marker`);
 });
 
 test('wax is static while the orbit link advances 90 degrees', async () => {

@@ -1,4 +1,4 @@
-"""Single-source-of-truth 4-DOF kinematics for the thermal wax carver.
+"""Single-source-of-truth 3-DOF kinematics for the thermal wax carver.
 
 Machine frame (right-handed, ``mm``, ``+Z`` up):
     origin (0, 0, 0) on the orbit axis at the stock seat plane
@@ -8,11 +8,14 @@ Wax frame:
     the wax is static; the orbit ring carries the tool, so theta_s = theta.
 
 Joint symbols:
-    r      signed radial carriage position (mm) to the tilt pivot axis along
+    r      signed radial carriage position (mm) to the fixed wrist axis along
            e_r(theta); negative r places the pivot on the far side of the axis
     theta  orbit-ring angle (rad)
-    h      tilt pivot height above the stock seat plane (mm)
-    phi    wrist pitch (rad), +phi tilts the reference point toward -e_r
+    h      fixed-wrist height above the stock seat plane (mm)
+
+The wrist is fixed at ``phi = 0``: the tool axis is always ``-e_z``. There is no
+``phi`` argument anywhere; trajectory frames still carry ``phi = 0.0`` for
+payload compatibility.
 
 Dimensions come from ``machine_geometry.json`` (CAD-derived) merged under
 ``machine_config.json``. All trigonometric work for the viewer lives here.
@@ -93,46 +96,38 @@ def forward_kinematics(
     r: float,
     theta: float,
     h: float,
-    phi: float,
     config: Mapping[str, Any],
 ) -> ForwardKinematics:
     """Evaluate the tool reference point pose in the wax frame.
 
-    ``r``/``h`` are millimetres, ``theta``/``phi`` radians. ``+phi`` rotates
-    about the local azimuthal axis ``+e_theta`` and tilts the reference point
-    toward ``-e_r``. The equation form is unchanged from the MVP; only the
-    datums (orbit theta, signed r to the pivot, h to the pivot, p = 60, x = 0,
-    h2 = 0) changed.
+    ``r``/``h`` are millimetres, ``theta`` radians. The wrist is fixed at
+    ``phi = 0``, so the tool axis is ``-e_z`` and the reference point sits ``p``
+    below the carriage with no radial pitch term: ``r_s = r - x`` and
+    ``z_s = h - p - h2``.
     """
 
     r = _finite(r, "r")
     theta = _finite(theta, "theta")
     h = _finite(h, "h")
-    phi = _finite(phi, "phi")
 
     x = float(config["arm_radial_offset_mm"])
     h2 = float(config["arm_to_pivot_z_mm"])
     p = float(config["pivot_to_tip_mm"])
 
     theta_s = theta
-    r_s = r - x - p * math.sin(phi)
-    z_s = h - p * math.cos(phi) - h2
+    r_s = r - x
+    z_s = h - p - h2
 
     cos_t = math.cos(theta_s)
     sin_t = math.sin(theta_s)
-    cos_p = math.cos(phi)
-    sin_p = math.sin(phi)
 
     tip = (r_s * cos_t, r_s * sin_t, z_s)
-    # Tool axis points from the wrist pivot toward the tip apex.
-    # u(phi) = -sin(phi) * e_r - cos(phi) * e_z
-    axis = (-sin_p * cos_t, -sin_p * sin_t, -cos_p)
     return ForwardKinematics(
         theta_s=theta_s,
         r_s=r_s,
         z_s=z_s,
         tip_xyz_wax=tip,
-        tool_axis_wax=axis,
+        tool_axis_wax=(0.0, 0.0, -1.0),
     )
 
 
@@ -151,40 +146,36 @@ def forward_kinematics_batch(
     r: Any,
     theta: Any,
     h: Any,
-    phi: Any,
     config: Mapping[str, Any],
 ) -> ForwardKinematicsBatch:
     """Vectorised :func:`forward_kinematics`, bit-identical to it row by row.
 
-    Every expression keeps the scalar function's operation order (``(r - x) - p *
-    sin(phi)``, ``(h - p * cos(phi)) - h2``, ``(-sin_p) * cos_t`` ...), and NumPy's
+    Every expression keeps the scalar function's operation order, and NumPy's
     ``sin``/``cos`` match ``math.sin``/``math.cos`` on this build (pinned by
     ``TestBatchedKinematics``), so the split decisions of the resampler cannot
     differ from the scalar path. Non-finite input raises the same ``ValueError``.
     """
 
     arrays = []
-    for name, value in (("r", r), ("theta", theta), ("h", h), ("phi", phi)):
+    for name, value in (("r", r), ("theta", theta), ("h", h)):
         array = np.asarray(value, dtype=np.float64).reshape(-1)
         bad = ~np.isfinite(array)
         if bad.any():
             _finite(float(array[np.flatnonzero(bad)[0]]), name)  # raises ValueError
         arrays.append(array)
-    r_a, theta_a, h_a, phi_a = arrays
+    r_a, theta_a, h_a = arrays
 
     x = float(config["arm_radial_offset_mm"])
     h2 = float(config["arm_to_pivot_z_mm"])
     p = float(config["pivot_to_tip_mm"])
 
-    sin_p = np.sin(phi_a)
-    cos_p = np.cos(phi_a)
-    r_s = r_a - x - p * sin_p
-    z_s = h_a - p * cos_p - h2
+    r_s = r_a - x
+    z_s = h_a - p - h2
     cos_t = np.cos(theta_a)
     sin_t = np.sin(theta_a)
 
     tip = np.stack((r_s * cos_t, r_s * sin_t, z_s), axis=1)
-    axis = np.stack((-sin_p * cos_t, -sin_p * sin_t, -cos_p), axis=1)
+    axis = np.tile(np.array([0.0, 0.0, -1.0]), (len(r_a), 1))
     return ForwardKinematicsBatch(
         theta_s=theta_a.copy(),
         r_s=r_s,
@@ -242,19 +233,16 @@ def validate_joints(
             )
         )
 
-    phi_lo, phi_hi = (float(v) for v in limits["phi_limits_deg"])
-    phi_deg = phi * RAD2DEG
-    if not (phi_lo - 1e-9 <= phi_deg <= phi_hi + 1e-9):
+    # The wrist is fixed at phi = 0; any non-zero pitch is a soft-limit
+    # violation rather than a clamp. Frames still carry phi = 0.0.
+    if abs(float(phi)) > 1e-9:
         diagnostics.append(
             Diagnostic(
                 code="SOFT_LIMIT_EXCEEDED",
                 severity="error",
-                message=(
-                    f"wrist joint phi={phi_deg:.3f} deg outside "
-                    f"[{phi_lo}, {phi_hi}] deg"
-                ),
+                message=f"wrist joint phi={float(phi) * RAD2DEG:.3f} deg must be 0",
                 axis="phi",
-                value=phi_deg,
+                value=float(phi) * RAD2DEG,
             )
         )
 
@@ -279,75 +267,19 @@ def validate_joints(
     return diagnostics
 
 
-def _project_normal(
-    normal: Sequence[float] | None, theta: float
-) -> tuple[float, float]:
-    """Project a wax-frame normal into the local (e_r, e_z) plane."""
-
-    if normal is None:
-        return (0.0, 1.0)
-    values = [float(v) for v in normal]
-    if len(values) == 2:
-        return (values[0], values[1])
-    if len(values) != 3:
-        raise ValueError("normal must have 2 or 3 components")
-    nx, ny, nz = values
-    n_r = nx * math.cos(theta) + ny * math.sin(theta)
-    return (n_r, nz)
-
-
-def phi_selection_policy(
-    normal: Sequence[float] | None,
-    theta: float,
-    config: Mapping[str, Any],
-) -> tuple[float, list[Diagnostic]]:
-    """Choose the wrist pitch that aligns the tool with the surface normal.
-
-    The tool approaches the surface along ``-n`` so ``u = -n``.  With
-    ``u = -sin(phi) e_r - cos(phi) e_z`` this gives ``phi = atan2(n_r, n_z)``.
-    Tangential normals (no radial/vertical component) fall back to phi = 0.
-    """
-
-    n_r, n_z = _project_normal(normal, theta)
-    if math.hypot(n_r, n_z) < 1e-3:
-        return 0.0, []
-
-    phi_ideal = math.atan2(n_r, n_z)
-    phi_lo, phi_hi = (float(v) * DEG2RAD for v in config["limits"]["phi_limits_deg"])
-    phi = min(max(phi_ideal, phi_lo), phi_hi)
-
-    diagnostics: list[Diagnostic] = []
-    if abs(phi - phi_ideal) > 1e-12:
-        diagnostics.append(
-            Diagnostic(
-                code="PHI_POLICY_CLAMPED",
-                severity="info",
-                message=(
-                    f"phi policy {phi_ideal * RAD2DEG:.2f} deg clamped to "
-                    f"{phi * RAD2DEG:.2f} deg"
-                ),
-                axis="phi",
-                value=phi * RAD2DEG,
-            )
-        )
-    return phi, diagnostics
-
-
-def inverse_kinematics_with_policy(
+def inverse_kinematics(
     target: Sequence[float] | Mapping[str, float],
-    normal: Sequence[float] | None,
     config: Mapping[str, Any],
     *,
-    phi_preference_rad: float | None = None,
     previous_theta_rad: float | None = None,
 ) -> InverseKinematics:
-    """Solve ``(r, theta, h, phi)`` for a tool-reference-point target.
+    """Solve ``(r, theta, h)`` for a wax tool-reference-point target.
 
-    A target can be reached with either sign of ``r``: at ``(r, theta)`` or at
-    ``(-r, theta + pi)``. Both candidates are built, the normal is projected
-    into each candidate's own ``e_r``, and the feasible candidate nearest the
-    previous unwrapped theta wins. This keeps continuous motion inside the
-    orbit stops instead of forcing a 330-degree orbit swing.
+    Closed form: ``r = r_s + x``, ``theta = theta_s``, ``h = z_s + p + h2``. A
+    target is also reachable on the far side of the axis at ``(-r, theta + pi)``;
+    when both branches are inside the travel, the one whose unwrapped theta is
+    nearer the previous pose wins, so the solver never forces a 330-degree orbit
+    swing into the stop block. ``phi`` is always 0.
     """
 
     if isinstance(target, Mapping):
@@ -361,44 +293,36 @@ def inverse_kinematics_with_policy(
     h2 = float(config["arm_to_pivot_z_mm"])
     p = float(config["pivot_to_tip_mm"])
 
-    candidates: list[tuple[bool, float, float, float, float, list[Diagnostic]]] = []
+    candidates: list[tuple[bool, float, float, float, list[Diagnostic]]] = []
     for sign, theta in ((1.0, theta_s), (-1.0, theta_s + math.pi)):
-        if phi_preference_rad is None:
-            phi, policy_diags = phi_selection_policy(normal, theta, config)
-        else:
-            phi = _finite(phi_preference_rad, "phi_preference_rad")
-            policy_diags = []
-        r = sign * r_s + x + p * math.sin(phi)
-        h = z_s + p * math.cos(phi) + h2
-        diags = list(policy_diags)
-        diags.extend(validate_joints(r, theta, h, phi, config))
+        r = sign * r_s + x
+        h = z_s + p + h2
+        diags = validate_joints(r, theta, h, 0.0, config)
         viable = not any(d.severity == "error" for d in diags)
-        candidates.append((viable, theta, r, h, phi, diags))
+        candidates.append((viable, theta, r, h, diags))
 
     feasible = [candidate for candidate in candidates if candidate[0]]
     if feasible:
         if previous_theta_rad is None:
             chosen = feasible[0]
         else:
-            # Unwrapped theta: a candidate 330 degrees away is farther than
-            # one 150 degrees away, even though both wrap to valid angles.
+            # Unwrapped theta: a candidate 330 degrees away is farther than one
+            # 150 degrees away, even though both wrap to valid angles.
             chosen = min(
                 feasible, key=lambda candidate: abs(candidate[1] - previous_theta_rad)
             )
     else:
         chosen = candidates[0]
-        # Keep the diagnostics of both branches so the caller can see both
-        # violated limits rather than only the preferred branch's.
         for candidate in candidates[1:]:
-            for diag in candidate[5]:
+            for diag in candidate[4]:
                 if not any(
                     existing.code == diag.code and existing.axis == diag.axis
-                    for existing in chosen[5]
+                    for existing in chosen[4]
                 ):
-                    chosen[5].append(diag)
+                    chosen[4].append(diag)
 
-    _, theta, r, h, phi, diagnostics = chosen
-    return InverseKinematics(r=r, theta=theta, h=h, phi=phi, diagnostics=diagnostics)
+    _, theta, r, h, diagnostics = chosen
+    return InverseKinematics(r=r, theta=theta, h=h, phi=0.0, diagnostics=diagnostics)
 
 
 # ---------------------------------------------------------------------------
@@ -419,7 +343,6 @@ def _frame_fk(frame: Mapping[str, Any], config: Mapping[str, Any]) -> ForwardKin
         float(frame["r"]),
         float(frame["theta"]),
         float(frame["h"]),
-        float(frame["phi"]),
         config,
     )
 
@@ -442,7 +365,6 @@ def segment_timing(
     dr = float(curr_frame["r"]) - float(prev_frame["r"])
     dtheta = float(curr_frame["theta"]) - float(prev_frame["theta"])
     dh = float(curr_frame["h"]) - float(prev_frame["h"])
-    dphi = float(curr_frame["phi"]) - float(prev_frame["phi"])
 
     drs = curr_fk.r_s - prev_fk.r_s
     dzs = curr_fk.z_s - prev_fk.z_s
@@ -457,14 +379,12 @@ def segment_timing(
     v_r = float(v_max["r_mm_s"])
     v_theta = float(v_max["theta_rad_s"])
     v_h = float(v_max["h_mm_s"])
-    v_phi = float(v_max["phi_deg_s"]) * DEG2RAD
 
     dt = max(
         ds / feed if feed > 0 else 0.0,
         abs(dr) / v_r if v_r > 0 else 0.0,
         abs(dtheta) / v_theta if v_theta > 0 else 0.0,
         abs(dh) / v_h if v_h > 0 else 0.0,
-        abs(dphi) / v_phi if v_phi > 0 else 0.0,
     )
     if dt <= 1e-12:
         dt = 1e-12
@@ -480,11 +400,19 @@ def build_trajectory(
     joint_path: Sequence[Mapping[str, float]],
     rapid_flags: Sequence[bool],
     config: Mapping[str, Any],
+    stages: Sequence[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[Diagnostic]]:
-    """Attach timestamps, wax-frame vectors, tip speed, and diagnostics."""
+    """Attach timestamps, wax-frame vectors, tip speed, and diagnostics.
+
+    Frames always carry ``phi = 0.0`` (the wrist is fixed). ``stages`` optionally
+    labels each joint so the ``SLOW_FEED_NEAR_AXIS`` diagnostic can consider
+    only the cutting stages (``roughing`` and ``finishing``).
+    """
 
     if len(joint_path) != len(rapid_flags):
         raise ValueError("joint_path and rapid_flags must have equal length")
+    if stages is not None and len(stages) != len(joint_path):
+        raise ValueError("joint_path and stages must have equal length")
     if not joint_path:
         return [], []
 
@@ -497,7 +425,7 @@ def build_trajectory(
     t = 0.0
     first = joint_path[0]
     first_fk = forward_kinematics(
-        float(first["r"]), float(first["theta"]), float(first["h"]), float(first["phi"]), config
+        float(first["r"]), float(first["theta"]), float(first["h"]), config
     )
     frames.append(
         {
@@ -505,7 +433,7 @@ def build_trajectory(
             "r": float(first["r"]),
             "theta": float(first["theta"]),
             "h": float(first["h"]),
-            "phi": float(first["phi"]),
+            "phi": 0.0,
             "r_s": first_fk.r_s,
             "theta_s": first_fk.theta_s,
             "z_s": first_fk.z_s,
@@ -523,10 +451,10 @@ def build_trajectory(
         dt, v_tip = segment_timing(prev, curr, rapid, config)
         t += dt
         fk = forward_kinematics(
-            float(curr["r"]), float(curr["theta"]), float(curr["h"]), float(curr["phi"]), config
+            float(curr["r"]), float(curr["theta"]), float(curr["h"]), config
         )
         prev_fk = forward_kinematics(
-            float(prev["r"]), float(prev["theta"]), float(prev["h"]), float(prev["phi"]), config
+            float(prev["r"]), float(prev["theta"]), float(prev["h"]), config
         )
         theta_dot = (float(curr["theta"]) - float(prev["theta"])) / dt
         dtheta = float(curr["theta"]) - float(prev["theta"])
@@ -563,7 +491,7 @@ def build_trajectory(
                 "r": float(curr["r"]),
                 "theta": float(curr["theta"]),
                 "h": float(curr["h"]),
-                "phi": float(curr["phi"]),
+                "phi": 0.0,
                 "r_s": fk.r_s,
                 "theta_s": fk.theta_s,
                 "z_s": fk.z_s,
@@ -572,6 +500,51 @@ def build_trajectory(
                 "tip_xyz_wax": fk.tip_xyz_wax,
                 "tool_axis_wax": fk.tool_axis_wax,
             }
+        )
+
+    # Quantify heat build-up near the axis: cutting segments that feed slower
+    # than ``slow_feed_fraction`` of the cut feed make the blade dwell. Report
+    # their share of the cutting path when it exceeds 1 %.
+    slow_fraction = float(config.get("toolpath", {}).get("slow_feed_fraction", 0.5))
+    cut_feed = float(config["feeds"]["feed_cut_mm_s"])
+    threshold = slow_fraction * cut_feed
+    slow_length = 0.0
+    cutting_length = 0.0
+    slow_r_s: list[float] = []
+    for index in range(1, len(frames)):
+        current = frames[index]
+        if current["is_rapid"]:
+            continue
+        if stages is not None and stages[index] not in ("roughing", "finishing"):
+            continue
+        previous = frames[index - 1]
+        length = math.sqrt(
+            (float(current["r_s"]) - float(previous["r_s"])) ** 2
+            + (
+                (0.5 * (float(previous["r_s"]) + float(current["r_s"])))
+                * (float(current["theta_s"]) - float(previous["theta_s"]))
+            )
+            ** 2
+            + (float(current["z_s"]) - float(previous["z_s"])) ** 2
+        )
+        cutting_length += length
+        if float(current["v_tip"]) < threshold:
+            slow_length += length
+            slow_r_s.extend(
+                [float(previous["r_s"]), float(current["r_s"])]
+            )
+    if cutting_length > 0.0 and slow_length / cutting_length > 0.01:
+        percentage = 100.0 * slow_length / cutting_length
+        r_lo, r_hi = min(slow_r_s), max(slow_r_s)
+        collector.add(
+            "SLOW_FEED_NEAR_AXIS",
+            "warning",
+            (
+                f"{percentage:.2f}% of cutting path feeds slower than "
+                f"{slow_fraction:g} x feed_cut near the axis; "
+                f"r_s range [{r_lo:.3f}, {r_hi:.3f}] mm"
+            ),
+            value=percentage,
         )
 
     return frames, collector.as_list()

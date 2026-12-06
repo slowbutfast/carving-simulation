@@ -16,7 +16,7 @@ from .errors import FrameCapExceededError
 from .progress import _PHASE_WEIGHTS, _local_reporter
 from .results import ToolpathResult
 from . import collision_log as collision_log_module
-from . import finishing, gouges, resample, roughing, tilt_check
+from . import finishing, gouges, heightmap, resample, roughing, stock_model
 
 
 # ---------------------------------------------------------------------------
@@ -111,19 +111,24 @@ def generate_synthetic_carve_path(
     log = CollisionEventLog(_max_events_per_code(cfg))
     collector = DiagnosticCollector()
 
-    # The path opens with an open-air tilt sweep when `toolpath.tilt_check` is
-    # on (the default). It holds one pose above the stock and only steps phi,
-    # so the transition into roughing is a plain descent at phi = 0 and the
-    # sweep neither cuts nor moves theta for the serpentine state below.
-    if cfg["toolpath"].get("tilt_check", True):
-        tilt_joints, tilt_rapid, tilt_stage = tilt_check.build_tilt_check(
-            cfg, collector
-        ).as_lists()
-    else:
-        tilt_joints, tilt_rapid, tilt_stage = [], [], []
+    # One Cartesian heightmap under both stages: the face-up relief is a
+    # heightfield, and the drop-cut height is the only target query either stage
+    # needs.
+    z_floor = heightmap.relief_floor(cfg)
+    surface = heightmap.build(mesh, cfg, z_floor)
+    # One in-process stock field, shared by roughing then finishing in emission
+    # order: each stage only cuts where its unheated silhouette clears the wax
+    # the previous stage and run have already removed.
+    wax_model = stock_model.build(cfg, surface)
 
-    rough_joints, rough_rapid, rough_stage, rough_last_theta = roughing.build_roughing(
-        mesh, cfg, params, collector, on_progress=phase_sink("roughing")
+    rough_joints, rough_rapid, rough_stage, _rough_last_theta = roughing.build_roughing(
+        mesh,
+        cfg,
+        params,
+        collector,
+        on_progress=phase_sink("roughing"),
+        heightmap=surface,
+        stock_model=wax_model,
     )
     unreachable_samples: list[dict[str, Any]] = []
     (
@@ -137,14 +142,17 @@ def generate_synthetic_carve_path(
         cfg,
         params,
         collector,
-        rough_last_theta,
+        0.0,
         unreachable_samples,
         on_progress=phase_sink("finishing"),
+        heightmap=surface,
+        stock_model=wax_model,
     )
+    _, unreachable_samples = heightmap.unreachable_percent(mesh, surface, z_floor)
 
-    joints = tilt_joints + rough_joints + finish_joints
-    rapid_flags = tilt_rapid + rough_rapid + finish_rapid
-    stages = tilt_stage + rough_stage + finish_stage
+    joints = rough_joints + finish_joints
+    rapid_flags = rough_rapid + finish_rapid
+    stages = rough_stage + finish_stage
 
     if any(diag.severity == "error" for diag in collector.as_list()):
         # An out-of-bounds joint or stock already makes the path unproducible;
@@ -184,7 +192,9 @@ def generate_synthetic_carve_path(
 
     trajectory = _local_reporter(phase_sink("trajectory"), "Trajectory")
     trajectory(0.0)
-    frames, trajectory_diagnostics = kinematics.build_trajectory(joints, rapid_flags, cfg)
+    frames, trajectory_diagnostics = kinematics.build_trajectory(
+        joints, rapid_flags, cfg, stages
+    )
     for frame, stage in zip(frames, stages):
         frame["stage"] = stage
 
@@ -202,8 +212,8 @@ def generate_synthetic_carve_path(
             "UNREACHABLE_UNDERCUT_AREA",
             "warning",
             (
-                f"{unreachable_percent:.2f}% of target surface points require a wrist "
-                f"pitch outside the configured limits"
+                f"{unreachable_percent:.2f}% of target surface area is hidden from "
+                f"a vertical tool (overhang undersides)"
             ),
             value=unreachable_percent,
         )

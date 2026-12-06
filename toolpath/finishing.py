@@ -1,37 +1,157 @@
-"""Stage 2: r-Z undercut finishing."""
+"""Stage 2: fixed-wrist polar finishing.
+
+Serpentine rings follow the relief at ``finish_stepover_mm``. The tip rides at
+``max(drop_cut, z_floor)``; short off-target gaps are bridged at the floor, long
+ones split the run. The back wedge is covered on the -r branch, and a pole pass
+clears the disk at the axis. All links are vertical.
+"""
 
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 import trimesh
 
-import kinematics
 import stock_geometry
-import tool_model
 from kinematics import DiagnosticCollector
 
-from .joints import EPS, TAU, _azimuth_passes, _reachable_floor, _wrap_angle
-from .links import (
-    _body_clear,
-    _clear_line,
-    _safe_radius,
-    _sample_poses,
-    _tool_body_clearance,
-    entry_moves,
-    exit_moves,
-)
+from . import heightmap as heightmap_module
+from . import links
+from . import stock_model as stock_model_module
 from .path_builder import PathBuilder
-from .placement import finishing_phi, tool_body_penetrates
 from .progress import _local_reporter
-from .sections import section_polylines
+from .roughing import _blade_half, _last_pose, _leading_true, _ring_passes, r_ring_min
 
 
-# ---------------------------------------------------------------------------
-# Stage 2: r-Z undercut finishing
-# ---------------------------------------------------------------------------
+def _target_runs(
+    thetas: np.ndarray,
+    on_target: np.ndarray,
+    radius: float,
+    bridge: float,
+) -> list[list[int]]:
+    """Index runs of on-target samples, joining gaps <= ``bridge`` mm of arc."""
+
+    target_runs: list[list[int]] = []
+    for index, inside in enumerate(on_target):
+        if not inside:
+            continue
+        if target_runs and index == target_runs[-1][-1] + 1:
+            target_runs[-1].append(index)
+        else:
+            target_runs.append([index])
+    if not target_runs:
+        return []
+    merged: list[list[int]] = [list(target_runs[0])]
+    for run in target_runs[1:]:
+        previous = merged[-1]
+        gap = abs(float(thetas[run[0]]) - float(thetas[previous[-1]])) * radius
+        if gap <= bridge + 1e-9:
+            previous.extend(range(previous[-1] + 1, run[-1] + 1))
+        else:
+            merged.append(list(run))
+    return merged
+
+
+def _emit_ring(
+    builder: PathBuilder,
+    *,
+    radius: float,
+    sign: float,
+    thetas: np.ndarray,
+    drops: np.ndarray,
+    z_floor: float,
+    bridge: float,
+    z_safe: float,
+    home,
+    config: Mapping[str, Any],
+    model: stock_model_module.StockModel,
+) -> tuple[int, np.ndarray]:
+    """Emit one branch's runs, skipping shaft-blocked samples.
+
+    Returns ``(cuts, cleared)`` where ``cleared`` marks the ``thetas`` that were
+    emitted. A blocked sample splits the run with a vertical link; the suffix is
+    re-tested against the now-smaller ``W``.
+    """
+
+    on_target = drops >= z_floor + 0.05
+    runs = _target_runs(thetas, on_target, radius, bridge)
+    cleared = np.zeros(len(thetas), dtype=bool)
+    cuts = 0
+    for run in runs:
+        start = 0
+        while start < len(run):
+            remaining = run[start:]
+            rs = np.full(len(remaining), sign * radius)
+            th = np.array([float(thetas[index]) for index in remaining])
+            zs = np.maximum(np.array([float(drops[index]) for index in remaining]), z_floor)
+            pose_clear = model.clears(rs, th, zs)
+            if not bool(pose_clear[0]):
+                next_clear = np.flatnonzero(pose_clear)
+                if next_clear.size == 0:
+                    break
+                start += int(next_clear[0])
+                continue
+            count = _leading_true(pose_clear)
+            if count > 1:
+                margin = float(
+                    config.get("toolpath", {}).get("shaft_lateral_margin_mm", 0.0)
+                )
+                segment_clear = model.clears_segments(
+                    rs[:count],
+                    th[:count],
+                    zs[:count],
+                    margin,
+                    pose_clear=pose_clear[:count],
+                )
+                count = _leading_true(segment_clear)
+            prefix = remaining[:count]
+            links.vertical_link(
+                builder,
+                _last_pose(builder, config, home),
+                (sign * radius, float(thetas[prefix[0]]), float(zs[0])),
+                z_safe=z_safe,
+                stage="finishing_link",
+            )
+            for offset, index in enumerate(prefix):
+                z = float(zs[offset])
+                builder.move(
+                    sign * radius,
+                    float(thetas[index]),
+                    z,
+                    0.0,
+                    stage="finishing",
+                    rapid=False,
+                )
+                model.stamp(sign * radius, float(thetas[index]), z)
+                cleared[index] = True
+                cuts += 1
+            start += count
+    return cuts, cleared
+
+
+def _back_wedge_percent(
+    mesh: trimesh.Trimesh,
+    config: Mapping[str, Any],
+    z_floor: float,
+) -> float:
+    """Surface share in the azimuth gap beyond the reachable -r wedge."""
+
+    if not len(mesh.faces):
+        return 0.0
+    lo_deg, hi_deg = (float(v) for v in config["limits"]["theta_limits_deg"])
+    r_min = abs(float(config["limits"]["r_limits_mm"][0]))
+    centres = np.asarray(mesh.triangles_center, dtype=np.float64)
+    areas = np.asarray(mesh.area_faces, dtype=np.float64)
+    above = centres[:, 2] > float(z_floor)
+    total = float(areas[above].sum())
+    if total <= 0.0:
+        return 0.0
+    azimuth = np.degrees(np.arctan2(centres[:, 1], centres[:, 0])) % 360.0
+    radius = np.hypot(centres[:, 0], centres[:, 1])
+    wedge = above & (azimuth > hi_deg) & (azimuth < lo_deg + 360.0) & (radius > r_min)
+    return 100.0 * float(areas[wedge].sum()) / total
 
 
 def build_finishing(
@@ -39,249 +159,200 @@ def build_finishing(
     config: Mapping[str, Any],
     params: Mapping[str, Any],
     diagnostics: DiagnosticCollector,
-    theta_start: float,
+    theta_start: float = 0.0,
     unreachable_samples: list[dict[str, Any]] | None = None,
     on_progress: Callable[[float, str], None] | None = None,
+    heightmap: heightmap_module.Heightmap | None = None,
+    stock_model: stock_model_module.StockModel | None = None,
 ) -> tuple[list[dict[str, float]], list[bool], list[str], int, float]:
-    """Undercut-capable finishing, composed from the unit-tested helpers.
+    """Return joints, rapid flags, stages, cut points and unreachable percent."""
 
-    Per slice: :func:`section_polylines` -> batch ``finishing_phi`` +
-    :func:`cutter_location` + FK axis -> one :func:`tool_body_penetrates`
-    pre-filter -> split each polyline into runs of *consecutive accepted*
-    points.  A rejected point ends a run and is never bridged: every run gets
-    its own :func:`entry_moves`, its cuts and its :func:`exit_moves`.
-    Rejected points are counted into ``UNREACHABLE_UNDERCUT_AREA`` and, when
-    ``unreachable_samples`` is given, appended there as ``theta_deg``/``z_mm``/
-    ``required_phi_deg`` so the collision log can summarise the dead zone.
-
-    Local progress is reported once per slice: 75% of a ``demo`` run happens in
-    this loop, so it must be the dominant part of the global bar.
-    """
-
+    del theta_start, unreachable_samples
     report = _local_reporter(on_progress, "Finishing")
     report(0.0)
     stock = config["stock"]
-    radius_stock = stock_geometry.stock_circumradius(stock)
-    z_plinth = _reachable_floor(config)
     height_stock = float(stock["H_stock_mm"])
-    clearance = float(params["rapid_clearance_mm"])
-    # Rapid clearance must cover the heated region at any wrist pitch, so use
-    # the largest support extent over the configured phi range.
-    phi_lo, phi_hi = (math.radians(float(v)) for v in config["limits"]["phi_limits_deg"])
-    extent = max(
-        tool_model.radial_support_extent(phi_lo, config),
-        tool_model.radial_support_extent(phi_hi, config),
-        tool_model.radial_support_extent(0.0, config),
+    z_floor = heightmap_module.relief_floor(config)
+    clearance = float(
+        params.get("rapid_clearance_mm", stock.get("retract_clearance_mm", 6.0))
     )
-    clearance_target = radius_stock + clearance + extent
-    safe_zs = height_stock + clearance
-    # The polyline step honours the preset (never the azimuth grid).
-    step = float(params["finish_z_step_mm"])
-    search_step = math.radians(float(params.get("finish_phi_search_step_deg", 5.0)))
-    max_candidates = int(math.ceil((phi_hi - phi_lo) / search_step)) + 1
-    offsets = [0]
-    for index in range(1, max_candidates + 1):
-        offsets.extend((index, -index))
+    z_safe = height_stock + clearance
+    circum = stock_geometry.stock_circumradius(stock)
+    blade_half = _blade_half(config)
+    r_min_ring = r_ring_min(config)
+    stepover = max(0.25, float(params["finish_stepover_mm"]))
+    arc_step = float(config.get("toolpath", {}).get("finish_arc_step_mm", 0.5))
+    bridge = float(config.get("toolpath", {}).get("finish_bridge_mm", 8.0))
+
+    hm = heightmap if heightmap is not None else heightmap_module.build(
+        mesh, config, z_floor
+    )
+    model = (
+        stock_model
+        if stock_model is not None
+        else stock_model_module.build(config, hm)
+    )
+
+    if len(mesh.vertices):
+        footprint = float(np.max(np.hypot(mesh.vertices[:, 0], mesh.vertices[:, 1])))
+    else:  # pragma: no cover - defensive
+        footprint = circum
+    outer = min(circum + blade_half, footprint + blade_half)
+    outer = max(outer, r_min_ring)
+    radii: list[float] = []
+    radius = outer
+    while radius > r_min_ring + 1e-9:
+        radii.append(float(radius))
+        radius -= stepover
+    radii.append(float(r_min_ring))
 
     builder = PathBuilder(config, diagnostics)
-    total_points = 0
-    unreachable_points = 0
+    home = (circum + clearance, 0.0, z_safe)
+    builder.move(home[0], home[1], z_safe, 0.0, stage="finishing_link", rapid=True)
 
-    slices = _azimuth_passes(float(params["theta_step_deg"]), config)
-    builder.move(clearance_target, slices[0][1], safe_zs, 0.0, stage="finishing", rapid=True)
+    cuts = 0
+    blocked_area = 0.0
+    target_area = 0.0
 
-    for slice_index, (azimuth, theta_emit, branch) in enumerate(slices):
-        report(slice_index / len(slices))
-        e_r_tool = np.array([math.cos(theta_emit), math.sin(theta_emit), 0.0])
-        polylines = section_polylines(mesh, azimuth % TAU, z_plinth, height_stock, step)
-        if not polylines:
-            continue
+    def accumulate_thetas(cleared, drops, thetas, radius):
+        nonlocal blocked_area, target_area
+        on_target = drops >= z_floor + 0.05
+        if len(thetas) < 2:
+            return
+        spacing = abs(float(thetas[-1]) - float(thetas[0])) / (len(thetas) - 1)
+        weights = np.full(len(thetas), abs(float(radius)) * spacing)
+        target_area += float(weights[on_target].sum())
+        blocked_area += float(weights[on_target & ~cleared].sum())
 
-        # 1. Contact points and their phi_ideal placement.
-        pose_of: dict[int, dict[str, Any]] = {}
-        flat: list[dict[str, Any]] = []
-
-        def place(item: dict[str, Any], phi: float) -> None:
-            point = item["point"]
-            normal = item["normal"]
-            tip = tool_model.place_on_contact(
-                point["point"],
-                normal,
-                tool_model.tool_pose(point["point"], theta_emit, phi, config),
-                config,
+    for ring_index, ring_radius in enumerate(radii):
+        report(0.5 * ring_index / max(1, len(radii)))
+        ordered = _ring_passes(ring_radius, config, arc_step)
+        plus = [(theta, sign) for _a, theta, sign in ordered if sign > 0.0]
+        if ring_index % 2 == 1:
+            plus = list(reversed(plus))
+        if plus:
+            thetas = np.array([theta for theta, _sign in plus])
+            drops = hm.drop_cut(np.full(thetas.shape, ring_radius), thetas)
+            new_cuts, cleared = _emit_ring(
+                builder,
+                radius=ring_radius,
+                sign=1.0,
+                thetas=thetas,
+                drops=drops,
+                z_floor=z_floor,
+                bridge=bridge,
+                z_safe=z_safe,
+                home=home,
+                config=config,
+                model=model,
             )
-            item["phi"] = phi
-            item["tip"] = tip
-            item["axis"] = np.array(
-                [
-                    -math.sin(phi) * math.cos(theta_emit),
-                    -math.sin(phi) * math.sin(theta_emit),
-                    -math.cos(phi),
-                ]
+            cuts += new_cuts
+            accumulate_thetas(cleared, drops, thetas, ring_radius)
+        back = [(theta, sign) for _a, theta, sign in ordered if sign < 0.0]
+        if back:
+            back_thetas = np.array([theta for theta, _sign in back])
+            if ring_index % 2 == 1:
+                back_thetas = back_thetas[::-1]
+            back_drops = hm.drop_cut(np.full(back_thetas.shape, -ring_radius), back_thetas)
+            new_cuts, cleared = _emit_ring(
+                builder,
+                radius=ring_radius,
+                sign=-1.0,
+                thetas=back_thetas,
+                drops=back_drops,
+                z_floor=z_floor,
+                bridge=bridge,
+                z_safe=z_safe,
+                home=home,
+                config=config,
+                model=model,
             )
-            item["rs"] = float(tip[0] * e_r_tool[0] + tip[1] * e_r_tool[1])
-            item["zs"] = float(tip[2])
-            # A contact whose support-function CL lands on the far side of the
-            # axis does not belong to this slice's branch. Emitting it at this
-            # theta would place the tool on the wrong side of the axis; reject
-            # it instead of searching every pitch for it.
-            if item["rs"] * branch < 0.0:
-                item["valid"] = False
-                return
-            p = float(config["pivot_to_tip_mm"])
-            joint_diags = kinematics.validate_joints(
-                item["rs"] + p * math.sin(phi),
-                theta_emit,
-                item["zs"] + p * math.cos(phi),
-                phi,
-                config,
-            )
-            item["valid"] = not any(d.severity == "error" for d in joint_diags)
-            # The approach/reorient happens at the clearance radius with the
-            # same pitch. A cut whose pitch cannot also be held at clearance is
-            # not reachable by this machine, so reject it here instead of
-            # emitting an out-of-travel link. Use the tip's actual side: a
-            # near-axis CL can cross the axis even on a positive-azimuth slice.
-            sign_actual = 1.0 if item["rs"] >= 0.0 else -1.0
-            r_clear = (
-                sign_actual * _safe_radius(config, sign_actual, phi)
-                + p * math.sin(phi)
-            )
-            r_min, r_max = (float(v) for v in config["limits"]["r_limits_mm"])
-            if not (r_min - 1e-9 <= r_clear <= r_max + 1e-9):
-                item["valid"] = False
+            cuts += new_cuts
+            accumulate_thetas(cleared, back_drops, back_thetas, -ring_radius)
 
-        for line in polylines:
-            for point in line:
-                total_points += 1
-                n_r_azimuth = float(point["n_r"])
-                n_z = float(point["n_z"])
-                # The world normal is the same whichever side of the axis the
-                # tool sits on; only its projection into the tool's own e_r
-                # changes sign for the negative-r branch.
-                e_r_azimuth = np.array(
-                    [math.cos(azimuth), math.sin(azimuth), 0.0]
-                )
-                normal = n_r_azimuth * e_r_azimuth + n_z * np.array([0.0, 0.0, 1.0])
-                magnitude = float(np.linalg.norm(normal)) or 1.0
-                n_r_tool = branch * n_r_azimuth
-                phi_ideal, _ = finishing_phi(n_r_tool, n_z, config)
-                item: dict[str, Any] = {
-                    "point": point,
-                    "normal": normal / magnitude,
-                    "phi_ideal": phi_ideal,
-                    "accepted": False,
-                }
-                item["floor"] = float(point["point"][2]) < z_plinth - EPS
-                pose_of[id(point)] = item
-                flat.append(item)
+    # Pole pass: sweep theta by 180 degrees at r = 0.
+    pole_r = np.linspace(0.0, r_min_ring, 4)
+    pole_t = np.linspace(-math.pi, math.pi, 9)
+    grid_r, grid_t = np.meshgrid(pole_r, pole_t, indexing="ij")
+    pole_z = max(
+        float(np.max(hm.drop_cut(grid_r.reshape(-1), grid_t.reshape(-1)))),
+        z_floor,
+    )
+    pole_step = math.radians(2.0)
+    pole_count = int(round(math.pi / pole_step))
+    pole_thetas = np.array(
+        [-math.pi / 2.0 + index * pole_step for index in range(pole_count + 1)]
+    )
+    pole_clear = model.clears(
+        np.zeros(pole_thetas.shape), pole_thetas, np.full(pole_thetas.shape, pole_z)
+    )
+    leading = _leading_true(pole_clear)
+    if leading > 0:
+        links.vertical_link(
+            builder,
+            _last_pose(builder, config, home),
+            (0.0, float(pole_thetas[0]), pole_z),
+            z_safe=z_safe,
+            stage="finishing_link",
+        )
+        for index in range(leading):
+            theta = float(pole_thetas[index])
+            builder.move(0.0, theta, pole_z, 0.0, stage="finishing", rapid=False)
+            model.stamp(0.0, theta, pole_z)
+            cuts += 1
 
-        # 2. Search phi candidates ordered from phi_ideal, with early exit:
-        #    batch every still-blocked point at one candidate, keep the first
-        #    candidate that clears each point.
-        pending = [item for item in flat if not item["floor"]]
-        for offset in offsets:
-            if not pending:
-                break
-            batch: list[dict[str, Any]] = []
-            for item in pending:
-                phi = min(max(item["phi_ideal"] + offset * search_step, phi_lo), phi_hi)
-                if offset and abs(phi - item["phi_ideal"]) < 1e-12:
-                    continue  # clamped: this candidate adds nothing
-                place(item, phi)
-                if float(item["tip"][2]) < z_plinth - EPS or not item["valid"]:
-                    continue
-                batch.append(item)
-            if not batch:
-                continue
-            penetrated = np.asarray(
-                tool_body_penetrates(
-                    mesh,
-                    [item["tip"] for item in batch],
-                    [item["axis"] for item in batch],
-                    config,
-                    [theta_emit] * len(batch),
+    residual = heightmap_module.pole_residual(mesh, hm, r_min_ring)
+    diagnostics.add(
+        "POLE_RESIDUAL",
+        "info",
+        (
+            f"target height range inside the {r_min_ring:g} mm pole disk is "
+            f"{residual:.3f} mm; the pole pass cannot carve it"
+        ),
+        value=residual,
+    )
+
+    wedge_percent = _back_wedge_percent(mesh, config, z_floor)
+    if wedge_percent > 1e-9:
+        diagnostics.add(
+            "BACK_WEDGE_UNREACHED",
+            "warning",
+            (
+                f"{wedge_percent:.2f}% of target surface lies in the back wedge "
+                f"beyond {abs(float(config['limits']['r_limits_mm'][0])):g} mm"
+            ),
+            value=wedge_percent,
+        )
+
+    if target_area > 0.0:
+        blocked_percent = 100.0 * blocked_area / target_area
+        if blocked_percent > 1e-9:
+            diagnostics.add(
+                "SHAFT_BLOCKED_AREA",
+                "warning",
+                (
+                    f"{blocked_percent:.2f}% of target surface above the floor "
+                    "could not be reached: the unheated shaft does not clear the "
+                    "remaining wax"
                 ),
-                dtype=bool,
+                value=blocked_percent,
             )
-            for item, blocked in zip(batch, penetrated):
-                if not blocked:
-                    item["accepted"] = True
-            pending = [item for item in pending if not item["accepted"]]
-        unreachable_points += sum(1 for item in flat if not item["accepted"])
-        if unreachable_samples is not None:
-            for item in flat:
-                if item["accepted"]:
-                    continue
-                unreachable_samples.append(
-                    {
-                        "theta_deg": round(
-                            math.degrees(_wrap_angle(theta_emit)), 4
-                        ),
-                        "z_mm": round(float(item["point"]["z"]), 4),
-                        "required_phi_deg": round(
-                            math.degrees(float(item["phi_ideal"])), 4
-                        ),
-                    }
-                )
 
-        # 3. Runs of consecutive accepted points, per polyline.  A rejected
-        #    point ends a run; runs are never bridged by a straight cut.
-        for line in polylines:
-            runs: list[list[dict[str, Any]]] = []
-            current: list[dict[str, Any]] = []
-            for point in line:
-                item = pose_of[id(point)]
-                if not item["accepted"]:
-                    if current:
-                        runs.append(current)
-                        current = []
-                    continue
-                current.append(item)
-            if current:
-                runs.append(current)
+    unreachable_percent, unreachable = heightmap_module.unreachable_percent(
+        mesh, hm, z_floor
+    )
+    del unreachable
 
-            for run in runs:
-                first = run[0]
-                entry = entry_moves(
-                    {"theta": theta_emit, "rs": first["rs"], "zs": first["zs"], "phi": first["phi"]},
-                    mesh,
-                    config,
-                    clearance_target,
-                    diagnostics,
-                )
-                if not entry:
-                    unreachable_points += len(run)
-                    continue
-                builder.extend_joints(entry, stage="finishing_link", rapid=False)
-                for item in run:
-                    builder.move(
-                        item["rs"],
-                        theta_emit,
-                        item["zs"],
-                        item["phi"],
-                        stage="finishing",
-                        rapid=False,
-                    )
-                last = run[-1]
-                exit_ = exit_moves(
-                    last["tip"], last["phi"], theta_emit, mesh, config, clearance_target, diagnostics
-                )
-                if not exit_:
-                    # The run cannot be left safely; drop its end point (counted
-                    # unreachable) rather than driving the body back through.
-                    builder.pop_last()
-                    unreachable_points += 1
-                    continue
-                builder.extend_joints(exit_, stage="finishing_link", rapid=False)
-
-        # Reposition to the positive clearance plane at the over-stock safe
-        # height. The segment may cross the axis, but only at z = H + clearance,
-        # so it is a safe rapid (the rapid-clearance test accepts an over-stock
-        # z regardless of radial position).
-        builder.move(clearance_target, theta_emit, safe_zs, 0.0, stage="finishing", rapid=True)
-
-    percentage = 0.0 if total_points == 0 else 100.0 * unreachable_points / total_points
+    links.vertical_link(
+        builder,
+        _last_pose(builder, config, home),
+        (home[0], home[1], z_safe),
+        z_safe=z_safe,
+        stage="finishing_link",
+    )
     report(1.0)
     joints, rapid, stages = builder.as_lists()
-    return joints, rapid, stages, total_points, percentage
+    return joints, rapid, stages, cuts, unreachable_percent
+
+
+__all__ = ["build_finishing"]

@@ -156,7 +156,6 @@ def _fk_frame(frame: Mapping[str, Any], config: Mapping[str, Any]) -> kinematics
         float(frame["r"]),
         float(frame["theta"]),
         float(frame["h"]),
-        float(frame["phi"]),
         config,
     )
 

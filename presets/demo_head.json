@@ -3,7 +3,13 @@
   "source": {
     "path": "assets/demo_head.stl",
     "sha256": "4a00f71cd6ba1696bf7865b4a1fcca506bbcdc8af084b788c879217f5fe137e5",
-    "licence": "unverified"
+    "licence": "Owner's own face scan and code. The shape is a Basel Face Model fit; BFM terms are non-commercial, so no commercial use.",
+    "generator": "facemash / facecast print export (tools/export_print.py)",
+    "generator_commit": "907d978 introduced the exporter; the exact export commit was not recorded",
+    "generator_evidence": "80-byte STL header 'facecast print export' (facecast/printable.py); topology is the Basel Face Model bfm_noneck_v3 template (38,365 vertices / 76,073 faces) plus a print base: 38,945 vertices / 77,886 faces",
+    "subject": "owner",
+    "consent": true,
+    "licence_notes": "facemash out/ and state/ were deleted after capture, so the export cannot be reproduced byte-identically; source.sha256 pins the file used."
   },
   "decimation": {
     "faces_before": 77886,

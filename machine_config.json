@@ -3,8 +3,8 @@
   "units": "mm",
   "geometry_path": "machine_geometry.json",
   "target_mesh": {
-    "path": "presets/head_2.stl",
-    "note": "Pre-normalized, watertight head imported by scripts/import_head_mesh.py; presets/head_2.json records its source and transform. Set to null to carve the analytic ellipsoid preset instead."
+    "path": "presets/demo_head.stl",
+    "note": "Default is the face-up bust placed by its presets/demo_head.json sidecar. Set to null to carve the analytic ellipsoid preset instead."
   },
   "frames": {
     "machine": "right-handed, +Z up, origin on the orbit axis at the stock seat plane, theta=0 when the column is on +X",
@@ -15,13 +15,14 @@
     "heated_length_mm": 14.0
   },
   "stock": {
-    "shape": "cylinder",
-    "R_stock_mm": 40.0,
-    "H_stock_mm": 120.0,
+    "shape": "box",
+    "X_stock_mm": 100.0,
+    "Y_stock_mm": 120.0,
+    "H_stock_mm": 56.0,
     "z_plinth_mm": 10.0,
     "finish_allowance_mm": 1.5,
     "retract_clearance_mm": 6.0,
-    "note": "Stock shape is cylinder (R_stock_mm) or box (X_stock_mm x Y_stock_mm); dimensions are owner-configurable and unverified until measured. The CAD block is only a placeholder."
+    "note": "Default is the provisional 100 x 120 x 56 block. Stock shape is cylinder (R_stock_mm) or box (X_stock_mm x Y_stock_mm); dimensions are owner-configurable and unverified until measured."
   },
   "feeds": {
     "feed_cut_mm_s": 20.0,
@@ -30,8 +31,7 @@
   "v_max": {
     "r_mm_s": 60.0,
     "theta_rad_s": 1.0,
-    "h_mm_s": 60.0,
-    "phi_deg_s": 120.0
+    "h_mm_s": 60.0
   },
   "limits": {
     "r_limits_mm": [
@@ -41,10 +41,6 @@
     "h_limits_mm": [
       71.0,
       231.0
-    ],
-    "phi_limits_deg": [
-      -60.0,
-      75.0
     ],
     "theta_limits_deg": [
       -170.0,
@@ -63,28 +59,27 @@
   },
   "toolpath": {
     "rough_stepdown_mm": 8.0,
-    "rough_stepover_mm": 3.0,
-    "finish_z_step_mm": 3.0,
-    "theta_step_deg": 30.0,
+    "rough_stepover_mm": 1.75,
+    "ring_overlap_mm": 0.25,
+    "shaft_clearance_tol_mm": 0.25,
+    "shaft_lateral_margin_mm": 0.75,
     "rapid_clearance_mm": 6.0,
-    "finish_standoff_mm": 4.0,
     "broadside_threshold_deg": 45.0,
-    "finish_phi_search_step_deg": 5.0,
-    "tilt_check": true,
-    "tilt_check_step_deg": 5.0
+    "heightmap_cell_mm": 0.25,
+    "finish_arc_step_mm": 0.5,
+    "finish_bridge_mm": 8.0,
+    "slow_feed_fraction": 0.5
   },
   "presets": {
     "demo": {
-      "theta_step_deg": 7.5,
       "rough_stepdown_mm": 10.0,
-      "rough_stepover_mm": 2.0,
-      "finish_z_step_mm": 4.0
+      "rough_stepover_mm": 1.75,
+      "finish_stepover_mm": 1.5
     },
     "standard": {
-      "theta_step_deg": 5.0,
       "rough_stepdown_mm": 5.0,
       "rough_stepover_mm": 1.5,
-      "finish_z_step_mm": 2.5
+      "finish_stepover_mm": 1.0
     }
   },
   "api": {

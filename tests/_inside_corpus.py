@@ -99,14 +99,12 @@ def pose_body_samples(
     rng = np.random.default_rng(seed)
     tool = config["tool"]
     envelope = tool.get("head_envelope")
-    phi_lo, phi_hi = (math.radians(float(v)) for v in config["limits"]["phi_limits_deg"])
     low, high = mesh.bounds[0] - 10.0, mesh.bounds[1] + 10.0
     blocks = []
     for _ in range(n_poses):
         tip = rng.uniform(low, high)
         theta = rng.uniform(-math.pi, math.pi)
-        phi = rng.uniform(phi_lo, phi_hi)
-        pose = tool_model.tool_pose(tip, theta, phi, config)
+        pose = tool_model.tool_pose(tip, theta, 0.0, config)
         blocks.append(tool_model._pose_body_points(pose, tool))
         if envelope is not None:
             blocks.append(tool_model._head_points(pose, envelope, pitch=0.5))

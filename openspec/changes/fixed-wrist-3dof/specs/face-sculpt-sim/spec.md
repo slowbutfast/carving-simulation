@@ -33,13 +33,29 @@ The generator SHALL maintain an in-process stock height field `W(x, y)` on the h
 - After each emitted cutting pose, every cell under the kerf-inflated blade footprint `(blade_thickness + 2·kerf) × (blade_width + 2·kerf)` at that pose is lowered to `min(W, z_tip)`.
 - Roughing and finishing SHALL share one `W`, in emission order.
 
-A pose **clears the shaft** when every unheated silhouette sample (`z_offset ≥ heated_length_mm`: shaft, head envelope, body) satisfies `W(xy) ≤ z_tip + z_offset − shaft_clearance_tol_mm` (default 0.25). The generator SHALL emit no cutting or link pose that fails this test.
+A pose **clears the shaft** when every unheated silhouette sample (`z_offset ≥ heated_length_mm`: shaft, head envelope, body) satisfies `W(xy) ≤ z_tip + z_offset − shaft_clearance_tol_mm` (default 0.25). The generator SHALL emit no cutting or link pose that fails this test. The shaft's disk SHALL be tested at `shaft_radius_mm + shaft_lateral_margin_mm` (default 0.75 mm, under one ~0.97 mm voxel at the viewer's grid 128): the design clearance between a shaft edge and a wax step is only `ring_overlap_mm` (0.25 mm), below the resolution of every checker that audits a path (the 0.25 mm height field and the ~0.97 mm voxels), so the same pose could otherwise pass one checker and fail another. The margin only tightens the gate: the blade footprint that each cut removes from `W` is unchanged, and the independent replay oracle keeps the true shaft radius and `shaft_clearance_tol_mm`. **Swept segments.** Within a finishing run `z_tip` changes from sample to sample, and sample spacing is up to 2° of arc (2.15 mm at r = 61.6 mm), which is wider than the guard band. A finishing pose SHALL therefore count as clear only if the segment from the previous emitted finishing pose in the same run also clears. The segment is tested at poses interpolated linearly in `(θ, z_tip)` no more than `shaft_lateral_margin_mm` apart. Roughing runs share one `z_tip`, so the guard band already covers their segments while the sample spacing is at most `2·√(2·shaft_radius_mm·m + m²)` (4.15 mm at m = 0.75); a test SHALL pin that bound at the stock circumradius.
 
 Because `W` only decreases, checking the destination pose of a vertical descent is sufficient for the whole descent, and a pose that clears stays clear while it lifts.
 
 #### Scenario: Every emitted pose clears the replayed stock
 - **WHEN** an independent oracle in the test replays the emitted demo_head path on the default box into its own height field (the same blade footprint, coded separately from the generator) and tests every pose's unheated silhouette against it
 - **THEN** no sample lies more than `shaft_clearance_tol_mm` below the replayed wax top
+
+#### Scenario: A shaft edge closer to a wax step than the guard band is not cleared
+- **WHEN** rings stamped into a synthetic `W` leave its wax step 0.5 mm outside the bare 2.5 mm shaft disk
+- **THEN** the pose clears with `shaft_lateral_margin_mm` 0 and does not clear with 1.0
+
+#### Scenario: A finishing segment that dips into wax between two clear samples is not emitted
+- **WHEN** two adjacent finishing samples 2 mm apart each clear, but the pose interpolated between them (its `z_tip` lower than the higher endpoint's) puts the shaft into a wax ridge left in a synthetic `W`
+- **THEN** the run stops at the first sample, and the second is emitted only after a vertical link, or not at all
+
+#### Scenario: Roughing sample spacing stays inside the guard band's coverage
+- **WHEN** `_ring_passes` samples a ring at the stock circumradius with the committed config
+- **THEN** the arc length between adjacent samples is at most `2·√(2·shaft_radius_mm·shaft_lateral_margin_mm + shaft_lateral_margin_mm²)`
+
+#### Scenario: The default path is clean at the viewer's resolution
+- **WHEN** the default demo is generated and carved at grid 128 with every colliding frame audited
+- **THEN** the audit reports zero shaft or rapid runs, and the replay oracle reports zero violations
 
 #### Scenario: A slot narrower than the shaft is widened, not entered
 - **WHEN** a synthetic target leaves a 2 mm-wide, 20 mm-deep groove of cuttable positions between two target walls

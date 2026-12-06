@@ -43,8 +43,7 @@ WATCH = (
     ("tool_model._head_points", "_head_points"),
     ("toolpath_sim.place_on_contact", "place_on_contact"),
     ("kinematics.validate_joints", "validate_joints"),
-    ("toolpath_sim.section_polylines", "section_polylines"),
-    ("toolpath_sim.exit_moves", "exit_moves"),
+    ("toolpath.heightmap.drop_cut", "drop_cut"),
     ("toolpath_sim._gouge_at_pose", "_gouge_at_pose"),
 )
 

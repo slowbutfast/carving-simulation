@@ -261,6 +261,18 @@ def build_target(name: str) -> tuple[Any, dict[str, Any], str]:
 
         config = short_stock_config()
         return short_stock_target(config, SLIDERS), config, "40 mm short-stock fixture"
+    if name == "demo_head_box":
+        # The committed default configuration: the placed face-up bust on the
+        # 100 x 120 x 56 box stock, `demo` preset.
+        from tests._fixtures import box_stock
+
+        config = legacy_cylinder_config()
+        target = dict(config.get("target_mesh") or {})
+        target["path"] = "presets/demo_head.stl"
+        config["target_mesh"] = target
+        config["stock"] = box_stock()
+        config = kinematics.load_config(config)
+        return face_sculpt.load_base_head(config), config, "presets/demo_head.stl (placed)"
     raise ValueError(f"unknown PROBE_TARGET {name!r}")
 
 

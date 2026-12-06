@@ -3,12 +3,6 @@
 ## Purpose
 Define the Three.js primitive 4-DOF rig, playback/scrub transport, Web Worker chunked volumetric SDF Marching Cubes wax subtraction, current-stock rapid/shank collision diagnostics, and carved surface fidelity.
 ## Requirements
-### Requirement: Primitive 4-DOF kinematic rig and transport controls driven by backend poses
-The web viewer SHALL render the carver rig specified by "CAD-derived carver rig with orbiting ring and static wax", driven exclusively by Python-sampled joint poses and `tip_xyz_wax` / `tool_axis_wax` without duplicating kinematic trigonometry in JavaScript. The viewer SHALL provide `Play/Pause`, `Scrub`, `1x–20x` speed, and `Carve to End` controls, and SHALL auto-pause on `RAPID_COLLISION`, `SHANK_COLLISION`, or `SOFT_LIMIT_EXCEEDED`.
-
-#### Scenario: Playback animates joints from sampled trajectory without JS trig
-- **WHEN** the user runs a `demo` or `standard` sculpt-and-sim job and presses Play
-- **THEN** `THREE.Clock` advances the simulation timeline, updates the orbit ring (`+theta`), Z-carriage (`h`), radial carriage (`r`), and tilt $\phi$ transforms from backend poses, keeps the wax static, and maintains interactive frame rates
 
 ### Requirement: Chunked volumetric SDF wax subtraction with undercut and scrub support
 The web viewer SHALL represent the wax stock, seated on the stock seat plane `z = 0`, in a Web Worker (`wax_worker.js` wrapping `wax_sdf_core.js`) as a 3D float32 grid (default `128³`, partitioned into `16³` chunks). The stock is a cylinder (`R_stock`, `H_stock`) or an axis-aligned box (`X_stock` × `Y_stock` × `H_stock`, centred on the orbit axis), selected by the payload's `config.stock.shape` (default `cylinder`).
@@ -73,7 +67,6 @@ These use `.position.set` / `.rotation.set` / pre-baked pivot offsets only, with
 - **WHEN** θ advances by 90° during playback
 - **THEN** the wax mesh's world transform is unchanged and the orbit link's world rotation about Z has changed by 90°
 
-
 ### Requirement: Shared `carveRange` SDF loop, worker audit runs, and headless Node audit
 `static/wax_sdf_core.js` SHALL export a pure function `carveRange(core, poses, rapidFlags, tool, { from, to, auditAll })` returning `{ current, runs, faulted }` so `static/wax_worker.js` and `scripts/audit_collisions.mjs` share one implementation:
 - With `auditAll: false` (default), halt-on-first-fault behavior SHALL remain byte-for-byte unchanged.
@@ -92,3 +85,17 @@ Default wax material color (`SCENE_COLORS.wax`, `VolumetricWaxGrid` material, CS
 #### Scenario: Wax and collision highlight colors are distinct
 - **WHEN** `SCENE_COLORS` is inspected
 - **THEN** `SCENE_COLORS.wax === '#b91c1c'` and `SCENE_COLORS.collision === '#22d3ee'`
+
+### Requirement: Fixed-wrist rig and transport controls driven by backend poses
+The web viewer SHALL render the carver rig described by "CAD-derived carver rig with orbiting ring and static wax", driven only by Python-sampled joint poses and `tip_xyz_wax` / `tool_axis_wax`, with no kinematic trigonometry in JavaScript.
+- The `tilt` link SHALL stay at its CAD reference rotation: frames carry `phi = 0`, and the rig SHALL NOT be given a non-zero φ.
+- The viewer SHALL provide `Play/Pause`, `Scrub`, `1x–20x` speed, and `Carve to End`.
+- It SHALL auto-pause on `RAPID_COLLISION`, `SHANK_COLLISION` or `SOFT_LIMIT_EXCEEDED`.
+
+#### Scenario: Playback animates three joints with a fixed wrist
+- **WHEN** the default `demo` job is played
+- **THEN** the orbit ring (`+theta`), the Z-carriage (`h`) and the radial carriage (`r`) follow the backend poses, the tilt pivot's rotation stays at 0 on every frame, and the rig tip matches `tip_xyz_wax` within 0.1 mm at 20 sampled frames
+
+#### Scenario: A face-up carve emits no shank or rapid collisions
+- **WHEN** the node-lane browser smoke test captures the real default `demo` `/result` payload and carves it headlessly with the shared `carveRange` at grid 128 with `auditAll: true` (the same loop as `scripts/audit_collisions.mjs`)
+- **THEN** it reports zero `SHANK_COLLISION` and zero `RAPID_COLLISION` runs, and otherwise the test fails naming the first run's frame, body and worst SDF
