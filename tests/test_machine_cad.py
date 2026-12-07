@@ -79,6 +79,32 @@ class TestCadArtifact(ReleasesClassFixtures, unittest.TestCase):
         listed = sum(len(v) for v in self.geometry["links"].values())
         self.assertEqual(listed, 295)
 
+    def test_limit_switches_follow_the_link_they_are_mounted_on(self):
+        links = self.geometry["links"]
+        self.assertIn("Switch_SS-5GL:1", links["z"])
+        self.assertIn("Switch_SS-5GL:2", links["z"])
+        self.assertIn("Switch_SS-5GL:3", links["orbit"])
+        for name in links["static"]:
+            self.assertFalse(name.startswith("Switch_SS-5GL"), name)
+
+    def test_per_link_counts_match_the_switch_reassignment(self):
+        self.assertEqual(
+            {key: int(value) for key, value in self.geometry["link_counts"].items()},
+            {
+                "static": 97,
+                "orbit": 114,
+                "z": 56,
+                "radial": 17,
+                "tilt": 8,
+                "unassigned": 2,
+                "stock_placeholder": 1,
+            },
+        )
+
+    def test_cold_tool_shank_stays_unassigned(self):
+        self.assertIn("Cold_Tool_6mm_Shank:1", self.geometry["unassigned_parts"])
+        self.assertNotIn("Cold_Tool_6mm_Shank:1", self.geometry["links"]["tilt"])
+
     def test_unknown_and_placeholder_parts_are_reported_by_name(self):
         self.assertIn("Cold_Tool_6mm_Shank:1", self.geometry["unassigned_parts"])
         self.assertIn(
