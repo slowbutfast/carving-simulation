@@ -195,6 +195,83 @@ test('tool-only detail hides static/orbit/z but keeps radial and tilt', async ()
   assert.equal(rig.modelGroups.static.visible, true);
 });
 
+test('unassigned ghosts are hidden by default and the toggle shows them', async () => {
+  const rig = makeRig();
+  assert.equal(await rig.ready, true);
+  assert.ok(rig.unassignedParts.length > 0);
+  assert.equal(rig.ghostsVisible, false);
+  assert.equal(rig.unassignedGroup.visible, false);
+
+  rig.setGhostVisible(true);
+  assert.equal(rig.unassignedGroup.visible, true);
+  const meshes = [];
+  rig.unassignedGroup.traverse((child) => child.isMesh && meshes.push(child));
+  assert.ok(meshes.length > 0);
+  for (const mesh of meshes) assert.equal(mesh.material, rig.materials.ghost);
+
+  rig.setGhostVisible(false);
+  assert.equal(rig.unassignedGroup.visible, false);
+});
+
+test('each Switch_SS-5GL mesh moves with the link it is mounted on', async () => {
+  const rig = makeRig();
+  assert.equal(await rig.ready, true);
+  const reference = rig.config.cad_reference_pose;
+
+  const switches = {};
+  rig.root.traverse((child) => {
+    // three.js strips ':' from node names, so occurrence ':N' arrives as 'N'.
+    const match = child.isMesh && /^Switch_SS-5GL(\d+)$/.exec(child.name);
+    if (match) switches[`Switch_SS-5GL:${match[1]}`] = child;
+  });
+  assert.deepEqual(Object.keys(switches).sort(), [
+    'Switch_SS-5GL:1',
+    'Switch_SS-5GL:2',
+    'Switch_SS-5GL:3',
+  ]);
+
+  // Machine-frame centre of a mesh (root group undoes the -90 deg X rotation).
+  const centre = (mesh) => {
+    const world = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3());
+    return rig.root.worldToLocal(world);
+  };
+  const posed = (pose) => {
+    rig.update(pose);
+    rig.root.updateMatrixWorld(true);
+    return Object.fromEntries(Object.entries(switches).map(([n, m]) => [n, centre(m)]));
+  };
+
+  const home = posed({ r: reference.r, theta_s: 0, h: reference.h, phi: 0 });
+  const dh = 20;
+  const lifted = posed({ r: reference.r, theta_s: 0, h: reference.h + dh, phi: 0 });
+  for (const name of ['Switch_SS-5GL:1', 'Switch_SS-5GL:2']) {
+    const shift = lifted[name].clone().sub(home[name]);
+    assert.ok(Math.abs(shift.x) < 1e-6 && Math.abs(shift.y) < 1e-6, `${name} slid sideways`);
+    assert.ok(Math.abs(shift.z - dh) < 1e-6, `${name} did not follow the z link (${shift.z})`);
+  }
+  const fixed = lifted['Switch_SS-5GL:3'].distanceTo(home['Switch_SS-5GL:3']);
+  assert.ok(fixed < 1e-6, 'the orbit switch must not follow h');
+
+  const theta = Math.PI / 2;
+  const turned = posed({ r: reference.r, theta_s: theta, h: reference.h + dh, phi: 0 });
+  const rotateZ = (v) =>
+    new THREE.Vector3(
+      v.x * Math.cos(theta) - v.y * Math.sin(theta),
+      v.x * Math.sin(theta) + v.y * Math.cos(theta),
+      v.z
+    );
+  for (const name of ['Switch_SS-5GL:1', 'Switch_SS-5GL:2']) {
+    const expected = rotateZ(home[name].clone().add(new THREE.Vector3(0, 0, dh)));
+    assert.ok(turned[name].distanceTo(expected) < 1e-6, `${name} left its link`);
+  }
+  const expected3 = rotateZ(home['Switch_SS-5GL:3']);
+  assert.ok(turned['Switch_SS-5GL:3'].distanceTo(expected3) < 1e-6, 'switch 3 left the orbit');
+  assert.ok(
+    turned['Switch_SS-5GL:3'].distanceTo(home['Switch_SS-5GL:3']) > 1,
+    'switch 3 stayed at its CAD placement'
+  );
+});
+
 test('GLB load failure falls back to a tool-plus-wax scene and emits an error', async () => {
   const events = [];
   const rig = new CadCarverRig(mergedConfig(), {
