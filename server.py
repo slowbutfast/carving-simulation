@@ -52,6 +52,7 @@ from server_support import ROOT, SERVICE_NAME, VERSION
 from server_support.collision_report import _collision_report, _write_collision_log
 from server_support.encoding import _encode_mesh, _encode_trajectory
 from server_support.models import SimulationRequest
+from server_support.vendor import mount_three
 
 
 STATIC_DIR = ROOT / "static"
@@ -687,8 +688,7 @@ def sculpt_and_sim_job_cancel(job_id: str, response: Response) -> dict[str, Any]
         return {"job_id": job_id, "status": "deleted"}
 
 
-if THREE_DIR.exists():
-    app.mount("/vendor", StaticFiles(directory=THREE_DIR), name="three")
+mount_three(app, THREE_DIR, ROOT / "package.json")
 
 if PRESETS_DIR.exists():
     app.mount("/presets", StaticFiles(directory=PRESETS_DIR), name="presets")
