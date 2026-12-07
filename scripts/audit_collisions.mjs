@@ -102,6 +102,8 @@ function audit(body, gridN) {
     to: count - 1,
     auditAll: true,
   });
+  // Additive: the viewer omits solid components not connected to the base.
+  core.refreshConnectivity();
   return {
     gridN: core.N,
     voxelSize: core.voxelSize,
@@ -109,6 +111,7 @@ function audit(body, gridN) {
     faulted: result.faulted,
     current: result.current,
     runs: result.runs,
+    islands: core.islandStats(),
   };
 }
 
