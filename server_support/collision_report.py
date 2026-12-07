@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -13,12 +14,26 @@ import toolpath_sim
 
 from . import ROOT, SERVICE_NAME, VERSION
 
+LOGGER = logging.getLogger(__name__)
+
+
 def _collision_log_target(config: dict[str, Any]) -> Path | None:
+    """Where the report goes; ``None`` when logging is off.
+
+    A relative path resolves under the repository root, except on Vercel, where
+    the deployed code (``/var/task``) is read-only and only the temp directory
+    is writable.
+    """
+
     configured = (config.get("logging") or {}).get("collision_log_path")
     if not configured:
         return None
     path = Path(str(configured))
-    return path if path.is_absolute() else ROOT / path
+    if path.is_absolute():
+        return path
+    if os.environ.get("VERCEL"):
+        return Path(tempfile.gettempdir()) / path
+    return ROOT / path
 
 
 def _collision_report(
@@ -46,10 +61,16 @@ def _write_collision_log(
     target = _collision_log_target(config)
     if target is None:
         return None
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(
-        dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
-    )
+    # The on-disk copy is a debugging aid; the same report is returned to the
+    # client. A read-only or full filesystem must not fail the generation.
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(
+            dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
+        )
+    except OSError as exc:
+        LOGGER.warning("collision log not written to %s: %s", target, exc)
+        return None
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             json.dump(report, stream, indent=2)
@@ -57,6 +78,10 @@ def _write_collision_log(
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, target)
+    except OSError as exc:
+        Path(temporary).unlink(missing_ok=True)
+        LOGGER.warning("collision log not written to %s: %s", target, exc)
+        return None
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
