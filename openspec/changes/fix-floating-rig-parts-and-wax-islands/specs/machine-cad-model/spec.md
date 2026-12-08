@@ -27,4 +27,4 @@ A part that is physically mounted on a moving link (a limit switch, end stop or 
 
 #### Scenario: Per-link counts still sum to the STEP total
 - **WHEN** the regenerated `machine_geometry.json` is read
-- **THEN** `link_counts` is static 97, orbit 114, z 56, radial 17, tilt 8, unassigned 2, stock_placeholder 1, and the sum is 295
+- **THEN** `link_counts` is static 95, orbit 116, z 56 (the switch moves plus the two `FST_SHCS_M2x12` mounting screws of `Switch_SS-5GL:3`, which the fastener-proximity rule follows to `orbit`), radial 17, tilt 8, unassigned 2, stock_placeholder 1, and the sum is 295

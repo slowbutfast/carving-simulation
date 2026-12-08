@@ -23,7 +23,7 @@ Your primary directive is to execute this change using the **`openspec-apply-sub
 | `static/wax_worker.js` | `meshPayload ~L58`; `snapshotAt`/`restoreNearest ~L69-95` | Read-only check (task 4.5): confirm meshing only goes through `core.meshDirtyChunks()`; backward seek restores via `core.restore()`. Fix only if a bypass exists |
 | `static/wax_sdf.js` | `[CHECK]` | Check for a second meshing path or chunk cache that would bypass the mask |
 | `scripts/audit_collisions.mjs` | `~L86-106` (`audit()` result) | Optional: add `islands: core.islandStats()` as an ADDITIVE field after the carve; existing keys unchanged |
-| `tests/test_machine_cad.py` | `~L76` (`test_link_counts_sum_to_295`) and new tests | Failing-first tests for switch links and per-link counts (static 97 / orbit 114 / z 56 / radial 17 / tilt 8 / unassigned 2 / stock_placeholder 1) |
+| `tests/test_machine_cad.py` | `~L76` (`test_link_counts_sum_to_295`) and new tests | Failing-first tests for switch links and per-link counts (static 95 / orbit 116 / z 56 / radial 17 / tilt 8 / unassigned 2 / stock_placeholder 1) |
 | `tests/test_machine_cad_extract.py` | new tests | No rule with prefix exactly `Switch_SS-5GL`; pinned rules win; un-pinned `Switch_SS-5GL:4` → unassigned and reported; placement-invariant test (switch/stop link = link of the moving part its bbox overlaps) using committed placed bboxes, not OCP |
 | `tests/test_cad_rig.mjs` | new tests (`MODELS` at L19) | `ghostsVisible` false after load; `setGhostVisible(true)` shows ghost material; switch meshes move by their link's translation when `h`/`theta` change |
 | `tests/test_wax_islands.mjs` | `[NEW]` | Core tests listed in `tests.md` (pocket culled/`data` untouched; attached-only identical; cross-chunk; snapshot/restore; no base voxel; normals parity; `meshAll` = incremental; 60 ms budget) |
@@ -67,7 +67,7 @@ Your primary directive is to execute this change using the **`openspec-apply-sub
 Copy of `tasks.md` (the file is the source of truth; tick boxes there only when the work genuinely ran and passed):
 
 ## 1. Test Scaffolding (TDD)
-- [ ] 1.1 In `tests/test_machine_cad.py`, add failing tests: `Switch_SS-5GL:1/:2` in `z`, `:3` in `orbit`, none in `static`; `link_counts` = static 97 / orbit 114 / z 56 / radial 17 / tilt 8 / unassigned 2 / stock_placeholder 1 (sum 295); `Cold_Tool_6mm_Shank:1` still unassigned
+- [ ] 1.1 In `tests/test_machine_cad.py`, add failing tests: `Switch_SS-5GL:1/:2` in `z`, `:3` in `orbit`, none in `static`; `link_counts` = static 95 / orbit 116 / z 56 / radial 17 / tilt 8 / unassigned 2 / stock_placeholder 1 (sum 295); `Cold_Tool_6mm_Shank:1` still unassigned
 - [ ] 1.2 In `tests/test_machine_cad_extract.py`, add failing tests: no rule with prefix exactly `Switch_SS-5GL`; pinned instance rules resolve first; an un-pinned `Switch_SS-5GL:4` becomes `unassigned` and is reported by name; placement-invariant test
 - [ ] 1.3 In `tests/test_cad_rig.mjs`, add failing tests: `ghostsVisible` false and `unassignedGroup.visible` false after load; `setGhostVisible(true)` shows the ghost material; each `Switch_SS-5GL` mesh moves by exactly its link's translation when `h` / `theta` change
 - [ ] 1.4 Add `tests/test_wax_islands.mjs` (register in `test:node` without disturbing the user's uncommitted edits) with failing tests for: enclosed pocket culled with `core.data` untouched; attached-only identical to culling disabled; cross-chunk severing; snapshot → sever → restore; no solid base voxel; culled mesh incl. normals equals mesh of explicitly-removed-island SDF; `meshAll` equals incremental `meshDirtyChunks`; `refreshConnectivity()` within 60 ms
@@ -75,7 +75,7 @@ Copy of `tasks.md` (the file is the source of truth; tick boxes there only when 
 
 ## 2. Switch link assignment (data)
 - [ ] 2.1 Edit `cad_part_roles.json`: add `Switch_SS-5GL:1 → z`, `:2 → z`, `:3 → orbit` above all other rules; delete the generic `Switch_SS-5GL → static` rule; update `description` if needed
-- [ ] 2.2 On a machine with `requirements-cad.txt` and the STEP, run `python scripts/extract_machine.py` to regenerate `static/models/{static,orbit,z}.glb` and `machine_geometry.json`; confirm counts static 97 / orbit 114 / z 56 and `unassigned` lists exactly the two known parts
+- [ ] 2.2 On a machine with `requirements-cad.txt` and the STEP, run `python scripts/extract_machine.py` to regenerate `static/models/{static,orbit,z}.glb` and `machine_geometry.json`; confirm counts static 95 / orbit 116 / z 56 and `unassigned` lists exactly the two known parts
 - [ ] 2.3 Confirm the regenerated `machine_geometry.json` diff is limited to link counts, `models` byte sizes and regenerated hashes; `step_sha256` unchanged; model byte budget still holds
 - [ ] 2.4 Commit the rule change and regenerated artifacts together; run `scripts/safe-test.sh tests/test_machine_cad.py tests/test_machine_cad_extract.py` until green
 

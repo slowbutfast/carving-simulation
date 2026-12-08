@@ -91,8 +91,8 @@ class TestCadArtifact(ReleasesClassFixtures, unittest.TestCase):
         self.assertEqual(
             {key: int(value) for key, value in self.geometry["link_counts"].items()},
             {
-                "static": 97,
-                "orbit": 114,
+                "static": 95,
+                "orbit": 116,
                 "z": 56,
                 "radial": 17,
                 "tilt": 8,
