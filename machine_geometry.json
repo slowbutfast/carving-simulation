@@ -16,13 +16,13 @@
   ],
   "home_pose": null,
   "link_counts": {
-    "orbit": 113,
+    "orbit": 116,
     "radial": 17,
-    "static": 100,
+    "static": 95,
     "stock_placeholder": 1,
     "tilt": 8,
     "unassigned": 2,
-    "z": 54
+    "z": 56
   },
   "links": {
     "orbit": [
@@ -75,6 +75,8 @@
       "FST_HeatSet_M5_c:4",
       "FST_Nut_M3:1",
       "FST_Nut_M3:2",
+      "FST_SHCS_M2x12:3",
+      "FST_SHCS_M2x12:4",
       "FST_SHCS_M3x16:10",
       "FST_SHCS_M3x16:5",
       "FST_SHCS_M3x16:6",
@@ -120,6 +122,7 @@
       "Platform_Ring_Seg_B_PLA:2",
       "Platform_Ring_Seg_B_PLA:3",
       "Race_Wires_Rotating_2mm_SpringSteel:1",
+      "Switch_SS-5GL:3",
       "Turntable_Cage_Y_PLA:1",
       "Turntable_Cage_Y_PLA:2",
       "Turntable_Cage_Y_PLA:3",
@@ -208,8 +211,6 @@
       "FST_HeatSet_M5:8",
       "FST_HeatSet_M5_b:1",
       "FST_HeatSet_M5_b:2",
-      "FST_SHCS_M2x12:3",
-      "FST_SHCS_M2x12:4",
       "FST_SHCS_M3x16:1",
       "FST_SHCS_M3x16:2",
       "FST_SHCS_M3x16:3",
@@ -237,9 +238,6 @@
       "Stop_Block_PLA:1",
       "Stop_Bumpers_TPU:1",
       "Stop_Bumpers_TPU:2",
-      "Switch_SS-5GL:1",
-      "Switch_SS-5GL:2",
-      "Switch_SS-5GL:3",
       "Track_Guard_Seg_C_PLA:1",
       "Track_Guard_Seg_C_PLA:2",
       "Track_Guard_Seg_C_PLA:3",
@@ -326,6 +324,8 @@
       "Shaft_Collar_8mm:2",
       "Shaft_Collar_8mm_RodStop:1",
       "Shaft_Collar_8mm_RodStop:2",
+      "Switch_SS-5GL:1",
+      "Switch_SS-5GL:2",
       "Z_Bushing_Q_PETG:1",
       "Z_Bushing_Q_PETG:2",
       "Z_Bushing_Q_PETG:3",
@@ -337,10 +337,10 @@
   },
   "models": {
     "orbit": {
-      "bytes": 1522084,
+      "bytes": 1538456,
       "deflection_mm": 1.0,
-      "meshes": 113,
-      "occurrences": 113
+      "meshes": 116,
+      "occurrences": 116
     },
     "radial": {
       "bytes": 279232,
@@ -349,10 +349,10 @@
       "occurrences": 17
     },
     "static": {
-      "bytes": 902692,
+      "bytes": 875884,
       "deflection_mm": 1.0,
-      "meshes": 100,
-      "occurrences": 100
+      "meshes": 95,
+      "occurrences": 95
     },
     "stock_placeholder": {
       "bytes": 0,
@@ -372,10 +372,10 @@
       "occurrences": 2
     },
     "z": {
-      "bytes": 490120,
+      "bytes": 503668,
       "deflection_mm": 0.5,
-      "meshes": 54,
-      "occurrences": 54
+      "meshes": 56,
+      "occurrences": 56
     }
   },
   "ocp_version": "8.0.1.1.0",
