@@ -21,7 +21,7 @@ final class CaptureBundleWriterTests: XCTestCase {
             height: height,
             dtype: dtype,
             depth: depth ?? Array(repeating: 0.35, count: width * height),
-            intrinsics: intrinsics ?? TestSupport.intrinsics(cx: 8, cy: 8, fx: 24, fy: 24),
+            intrinsics: intrinsics ?? TestSupport.intrinsics(fx: 24, fy: 24, cx: 8, cy: 8),
             referenceWidth: width,
             referenceHeight: height,
             anchorWorldFromFace: anchor,
@@ -44,7 +44,7 @@ final class CaptureBundleWriterTests: XCTestCase {
 
     private func uint32(_ data: Data, at offset: Int) -> UInt32 {
         var value: UInt32 = 0
-        withUnsafeMutableBytes(of: &value) { destination in
+        _ = withUnsafeMutableBytes(of: &value) { destination in
             data.copyBytes(to: destination, from: offset..<(offset + 4))
         }
         return UInt32(littleEndian: value)
@@ -151,10 +151,17 @@ final class CaptureBundleWriterTests: XCTestCase {
         XCTAssertNil(meta.range(of: Data("\\u".utf8)))
         XCTAssertNil(meta.range(of: Data("\\/".utf8)))
         XCTAssertNotNil(meta.range(of: Data("/".utf8)))
+        // Dictionary key order is hash order, so check the order the keys
+        // appear in the bytes themselves.
         let keys = try XCTUnwrap(
             JSONSerialization.jsonObject(with: meta) as? [String: Any]
         ).keys
-        XCTAssertEqual(Array(keys).sorted(), Array(keys))
+        let offsets = try keys.map { key -> (String, Int) in
+            let range = try XCTUnwrap(meta.range(of: Data("\"\(key)\":".utf8)))
+            return (key, range.lowerBound)
+        }
+        let inByteOrder = offsets.sorted { $0.1 < $1.1 }.map(\.0)
+        XCTAssertEqual(inByteOrder, keys.sorted())
     }
 
     func testOptionalKeysAreOmitted() throws {

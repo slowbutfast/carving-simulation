@@ -164,12 +164,12 @@ public enum CaptureBundleError: Error, Equatable, LocalizedError {
 extension Data {
     mutating func appendLittleEndian(_ value: UInt16) {
         var little = value.littleEndian
-        withUnsafeBytes(of: &little) { append(contentsOf: $0) }
+        Swift.withUnsafeBytes(of: &little) { append(contentsOf: $0) }
     }
 
     mutating func appendLittleEndian(_ value: UInt32) {
         var little = value.littleEndian
-        withUnsafeBytes(of: &little) { append(contentsOf: $0) }
+        Swift.withUnsafeBytes(of: &little) { append(contentsOf: $0) }
     }
 
     mutating func appendLittleEndian(_ value: Int16) {
@@ -179,13 +179,13 @@ extension Data {
     /// Appends the little-endian IEEE-754 bit pattern of a `Float`.
     mutating func appendFloat32(_ value: Float) {
         var bits = value.bitPattern.littleEndian
-        withUnsafeBytes(of: &bits) { append(contentsOf: $0) }
+        Swift.withUnsafeBytes(of: &bits) { append(contentsOf: $0) }
     }
 
     /// Appends a value converted to IEEE-754 binary16.
     mutating func appendFloat16(_ value: Float) {
         let half = Float16(value)
         var bits = half.bitPattern.littleEndian
-        withUnsafeBytes(of: &bits) { append(contentsOf: $0) }
+        Swift.withUnsafeBytes(of: &bits) { append(contentsOf: $0) }
     }
 }

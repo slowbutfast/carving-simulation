@@ -33,11 +33,10 @@ public enum DepthMapExtractor {
             return nil
         }
 
-        let basePointer = base.assumingMemoryBound(to: UInt8.self)
         var samples: [Float] = []
         samples.reserveCapacity(width * height)
         for row in 0..<height {
-            let rowPointer = basePointer.advanced(by: row * bytesPerRow)
+            let rowPointer = (base + row * bytesPerRow)
                 .assumingMemoryBound(to: Float.self)
             for column in 0..<width {
                 samples.append(rowPointer[column])
