@@ -18,7 +18,9 @@ struct ResultSheet: View {
                             : "xmark.octagon.fill"
                     )
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(result.isSuccess ? Color.accentColor : .red)
+                    .foregroundStyle(
+                        result.isSuccess ? Color("StatusSuccess") : Color("StatusError")
+                    )
 
                     Text(result.message)
                         .font(.body)

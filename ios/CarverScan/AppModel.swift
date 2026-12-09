@@ -18,7 +18,10 @@ final class AppModel: ObservableObject {
 
     private var collector: CaptureCollector?
     private var latestFrame: CandidateFrame?
+    /// Capture timestamps of the last 60 *distinct* depth maps, recorded for every
+    /// frame (not throttled) so the measured depth rate reflects the sensor.
     private var depthTimestamps: [TimeInterval] = []
+    private var lastDepthSeenAt = Date.distantPast
     private var lastDiagnosticsAt = Date.distantPast
 
     @Published var host: String {
@@ -121,6 +124,7 @@ final class AppModel: ObservableObject {
         alignment = .noDepth
         diagnostics = nil
         depthTimestamps.removeAll()
+        lastDepthSeenAt = Date()
         statusText = "Hold steady"
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         driver.start()
@@ -135,6 +139,14 @@ final class AppModel: ObservableObject {
 
     private func receive(frame: CandidateFrame, pixelBuffer: CVPixelBuffer?) {
         latestFrame = frame
+        if let depth = frame.depth, !depth.isEmpty,
+           frame.depthTimestamp != depthTimestamps.last {
+            depthTimestamps.append(frame.depthTimestamp)
+            if depthTimestamps.count > 60 {
+                depthTimestamps.removeFirst(depthTimestamps.count - 60)
+            }
+            lastDepthSeenAt = Date()
+        }
         if let depth = frame.depth, !depth.isEmpty, frame.isTracked {
             let unmirrored = DepthAgreement.measure(frame: frame, mirrored: false)
             let mirrored = DepthAgreement.measure(frame: frame, mirrored: true)
@@ -154,7 +166,11 @@ final class AppModel: ObservableObject {
         frameCount = collector.frames.count
         switch event {
         case .collecting:
-            statusText = gateAdvice(frame)
+            // Video frames without a fresh depth map would flip the line to
+            // "No depth yet" many times a second; only show that after a pause.
+            if frame.depth != nil || Date().timeIntervalSince(lastDepthSeenAt) > 1 {
+                statusText = gateAdvice(frame)
+            }
         case .finished(let frames):
             finishCapture(frames)
         case .failed(let failure):
@@ -210,10 +226,6 @@ final class AppModel: ObservableObject {
         let now = Date()
         guard now.timeIntervalSince(lastDiagnosticsAt) >= 0.25 else { return }
         lastDiagnosticsAt = now
-        depthTimestamps.append(now.timeIntervalSinceReferenceDate)
-        if depthTimestamps.count > 60 {
-            depthTimestamps.removeFirst(depthTimestamps.count - 60)
-        }
         diagnostics = DiagnosticsSnapshot.make(
             frame: frame,
             isDepthDataFiltered: driver.lastDepthWasFiltered,

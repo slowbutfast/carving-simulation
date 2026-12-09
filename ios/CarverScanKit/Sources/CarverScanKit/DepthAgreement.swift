@@ -33,7 +33,8 @@ public enum DepthAgreement {
 
             let u = intrinsics.fx * x / z + intrinsics.cx
             let v = intrinsics.fy * y / z + intrinsics.cy
-            guard u.isFinite, v.isFinite else { continue }
+            // Bound before converting: `Int(_:)` traps on a huge finite float.
+            guard u.isFinite, v.isFinite, abs(u) < 1e6, abs(v) < 1e6 else { continue }
             var column = Int(floor(u))
             let row = Int(floor(v))
             guard row >= 0, row < frame.height,

@@ -100,6 +100,12 @@ cd ios/CarverScanKit
 swift test
 ```
 
+`swift test` needs an Apple-silicon Mac. The writer uses Swift's `Float16`, which
+does not exist on Intel Macs, so on an Intel Mac the Kit fails to compile with a
+"'Float16' is unavailable" error. That is a known limit, not a bug in your setup;
+the app itself is unaffected because the phone is arm64. The unverified first
+build may also need a small fix-up round; paste any compiler errors back.
+
 Then compile the app target:
 
 ```bash

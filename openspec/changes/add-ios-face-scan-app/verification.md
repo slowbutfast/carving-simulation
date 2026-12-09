@@ -262,7 +262,9 @@ Change 'add-ios-face-scan-app' is valid
 | The Swift code would be compiled in this run | No Swift toolchain exists in the sandbox | Swift is written but uncompiled; Lane B/C belong to the owner. One fix-up round is expected and was planned for in `architecture.md`. |
 | Every [Linux] task implies a verified build | The [Linux] Swift tasks are authoring tasks only | They are ticked as **written, uncompiled**, never as verified. |
 
-No code-level hypothesis from `architecture.md` was invalidated: the format, gate, plan, writer, delivery and privacy decisions all survived static review and the Python parity tests. What remains untested is exactly what needs Apple's compiler and hardware.
+| The agent's own static review found the Swift consistent | A separate read-through found a compile error and several behavioural defects the first pass missed | Fixed in the review pass; see section 10. This is evidence that a full fix-up round on the first `swift test` is still likely. |
+
+No design-level decision from `architecture.md` was invalidated: the format, gate, plan, writer, delivery and privacy decisions survived review and the Python parity tests. What remains untested is exactly what needs Apple's compiler and hardware.
 
 ## 8. Implementation-Discovered Deferrals
 
@@ -287,3 +289,32 @@ cd ../ && xcodegen
 xcodebuild -project CarverScan.xcodeproj -scheme CarverScan \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
+
+## 10. Review Pass (second reader, after the implementation run)
+
+A second reader went through the committed implementation. Reading only: no Swift toolchain was available, so none of the fixes below were compiled. Lane A (38 tests across the vector, project-file and module-structure files) was re-run after the edits and passes.
+
+**Confirmed correct by reading**
+- Intrinsics are transposed from simd column storage to row-major; both poses are written column-major; `cx`, `cy` come from column 2.
+- The writer's limits match the Python reader's (1e-3 orthonormal tolerance, determinant near 1, 1e-9 identity checks, skew zero, last row `(0,0,1)`).
+- `scripts/make_ios_writer_vector.py` imports no `scan_bundle`, so the vector is an independent encoder.
+- Camera depth is `-z` of the camera-space point, matching the contract's CV-style depth space.
+
+**Defects found and fixed**
+
+| # | Where | Defect | Fix |
+| :--- | :--- | :--- | :--- |
+| 1 | `CaptureBundleWriter.write(to:)` | `guard let handle = FileHandle(forWritingTo:)`: that initialiser throws and is not failable, so this would not compile | `do { handle = try FileHandle(forWritingTo:) } catch { ... }` |
+| 2 | `AppModel.updateDiagnostics` | "Depth frame rate" was computed from timestamps appended only after the 0.25 s throttle, so it always read about 4 fps regardless of the sensor; this is one of the hardware facts task 8.3 is meant to record | Record every distinct depth timestamp (capture clock) before the throttle; rate is computed from those |
+| 3 | `AppModel.receive` | Depth-less video frames flipped the status line to "No depth yet" many times a second | Only show it after one second without a fresh depth map |
+| 4 | `Assets.xcassets` | Every colour set existed twice (root and `Colors/`); duplicate asset names are a build warning or error | Removed the nine root duplicates; kept `Colors/` (what the test reads) and the root `AccentColor` |
+| 5 | `ResultSheet`, `AlignmentChip` | Status tokens were defined but never used; success was drawn in the accent colour | Success, warning and error tokens wired in; the chip tints only its symbol because it sits on a material over live video |
+| 6 | `DepthAgreement.measure` | `Int(floor(u))` traps on a huge finite float from a degenerate projection | Bound `u` and `v` to under 1e6 before converting |
+
+**Found and not changed (owner decides)**
+- **`Float16` is unavailable on Intel Macs**, so `swift test` will not compile there. Documented in `ios/README.md`. A hand-written float-to-half conversion would remove the limit but would be unverifiable code in this sandbox.
+- **The alignment check runs on every tracked frame with depth**, not only "the first admitted frames" as the spec words it. It is more useful as a live diagnostic and cannot change a bundle, but the spec text and the code differ.
+- **The app saves through `writer.data()`**, which builds a second in-memory copy (about 37 MB beside the frames), not the streaming `write(to:)` that D10 describes. `write(to:)` is tested but unused by the app. Acceptable on a phone; worth revisiting if memory warnings appear.
+- **`AppModel` never calls `CaptureCollector.tick`.** The 20 s window closes only while frames keep arriving, which holds because the driver also emits depth-less frames.
+- **`captured_at` is not validated by the writer**, only checked to be non-empty; the app always produces it with `ISO8601DateFormatter`, which Python 3.11's `fromisoformat` accepts.
+- **`AVDepthData` on macOS**: the Kit imports it for the depth conversion helper. If `swift test` reports it unavailable on macOS, wrap the helper in `#if os(iOS)`.

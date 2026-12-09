@@ -122,7 +122,11 @@ public struct CaptureBundleWriter {
         guard manager.createFile(atPath: temporary.path, contents: nil) else {
             throw CaptureBundleError.writeFailed("cannot create a temporary file")
         }
-        guard let handle = FileHandle(forWritingTo: temporary) else {
+        // `FileHandle(forWritingTo:)` throws; it is not a failable initialiser.
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forWritingTo: temporary)
+        } catch {
             try? manager.removeItem(at: temporary)
             throw CaptureBundleError.writeFailed("cannot open the temporary file")
         }

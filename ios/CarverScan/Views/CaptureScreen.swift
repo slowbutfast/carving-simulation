@@ -115,12 +115,26 @@ struct AlignmentChip: View {
     let state: AlignmentState
 
     var body: some View {
-        Label(state.chipTitle, systemImage: symbol)
+        Label {
+            Text(state.chipTitle)
+        } icon: {
+            // Only the symbol is tinted: the label sits on a translucent material
+            // over live video, where a status colour's contrast is not guaranteed.
+            Image(systemName: symbol).foregroundStyle(tint)
+        }
             .font(.footnote.weight(.semibold))
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(.ultraThinMaterial, in: Capsule())
             .accessibilityLabel(state.message)
+    }
+
+    private var tint: Color {
+        switch state {
+        case .aligned: return Color("StatusSuccess")
+        case .probablyMirrored, .inconclusive: return Color("StatusWarning")
+        case .noDepth: return Color("StatusError")
+        }
     }
 
     private var symbol: String {
