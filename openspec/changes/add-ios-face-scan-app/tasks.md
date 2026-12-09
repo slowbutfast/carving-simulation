@@ -6,7 +6,7 @@ Tag legend, read before ticking anything: **[Linux]** can be done and verified i
 - [x] 1.2 [Linux] Write failing `tests/test_ios_project_files.py` for the text-level checks of `ios/`: Kit imports, empty dependency lists, plist keys, deployment targets, no signing secrets, `.gitignore` entries, README step words, and no `print(`/`NSLog(` that mentions a token — **pass (sandbox)**
 - [x] 1.3 [Linux] Write the Kit XCTest files as scaffolds against the API names in the specs (`CRC32Tests`, `CaptureBundleWriterTests`, `ContractVectorTests`, `FrameGateTests`, `DepthAgreementTests`, `AlignmentCheckTests`, `CaptureCollectorTests`, `FramePlanTests`, `DepthMapTests`, `DiagnosticsSnapshotTests`, `HostURLTests`, `ScanClientTests`, `ScanResponseTests`, `CaptureStoreTests`, `CaptureReadinessTests`, `ShareItemTests`); one test per [Kit] scenario, named after it — **written, uncompiled**
 - [x] 1.4 [Linux] Run the two new Python test files and confirm they fail for the intended reason (missing vector files and missing `ios/` tree), not a scaffolding typo — **intended red run observed**
-- [ ] 1.5 [Mac] After group 4 exists, run `swift test` once in `ios/CarverScanKit` and confirm every scaffolded test either compiles and fails for the intended reason or is fixed; this is the only point where the scaffolds are first compiled
+- [x] 1.5 [Mac] (done by the owner; see verification.md section 11) After group 4 exists, run `swift test` once in `ios/CarverScanKit` and confirm every scaffolded test either compiles and fails for the intended reason or is fixed; this is the only point where the scaffolds are first compiled
   - Waiting on the owner's Mac: no Swift toolchain exists in this sandbox.
 
 ## 2. Contract vector (Python side)
@@ -37,7 +37,7 @@ Tag legend, read before ticking anything: **[Linux]** can be done and verified i
 - [x] 4.9 [Linux] Implement `FramePlan.make` (float32, then float16, then fewer frames, never below 12, 48 MiB budget) — **written, uncompiled**
 - [x] 4.10 [Linux] Implement depth-map extraction from a `CVPixelBuffer` honouring `bytesPerRow`, passing invalid samples through, and the Float32 conversion helper that wraps `AVDepthData` — **written, uncompiled**
 - [x] 4.11 [Linux] Implement `DiagnosticsSnapshot` and `CaptureReadiness.canStart(consent:permission:supported:)` — **written, uncompiled**
-- [ ] 4.12 [Mac] Run `swift test` in `ios/CarverScanKit` and get the group 1-4 tests green; paste compiler errors back for a fix-up round until it passes
+- [x] 4.12 [Mac] (owner reported 76/76 at `8f9e5f5`; verbatim output not recorded) Run `swift test` in `ios/CarverScanKit` and get the group 1-4 tests green; paste compiler errors back for a fix-up round until it passes
   - Waiting on the owner's Mac: needs Xcode/Swift, not present in this sandbox.
 
 ## 5. CarverScanKit: storage and delivery
@@ -48,7 +48,7 @@ Tag legend, read before ticking anything: **[Linux]** can be done and verified i
 - [x] 5.4 [Linux] Implement `ScanClient` (`URLSession` `uploadTask(with:fromFile:)`, POST to `<host>/api/scans`, `application/octet-stream`, `X-Scan-Token`, 180 s timeout, no retry) behind an injectable session so tests use a `URLProtocol` stub — **written, uncompiled**
 - [x] 5.5 [Linux] Implement `ScanResponse.interpret(status:body:headers:)` and `interpret(error:)` with every mapping in `specs/ios-scan-delivery/spec.md`, and the guarantee that no message contains the token — **written, uncompiled**
 - [x] 5.6 [Linux] Implement the share item for a saved capture — **written, uncompiled**
-- [ ] 5.7 [Mac] Run `swift test` again and get every [Kit] scenario green
+- [x] 5.7 [Mac] (owner reported 76/76 at `8f9e5f5`; verbatim output not recorded) Run `swift test` again and get every [Kit] scenario green
   - Waiting on the owner's Mac.
 
 ## 6. App target
@@ -59,7 +59,7 @@ Tag legend, read before ticking anything: **[Linux]** can be done and verified i
 - [x] 6.4 [Linux] Implement the captures list (send, share, delete with confirmation, send state) and the result sheet with haptics — **written, uncompiled**
 - [x] 6.5 [Linux] Implement the settings form (host, token, subject, expression, consent, mirror) and the Diagnostics screen, with inline validation and no secret shown by default — **written, uncompiled**
 - [x] 6.6 [Linux] Add accessibility labels, custom actions, Dynamic Type reflow and Reduce Motion handling per `design.md` — **written, uncompiled**
-- [ ] 6.7 [Mac] Run the Lane C command from `tests.md` (`xcodegen` then `xcodebuild ... CODE_SIGNING_ALLOWED=NO build`) and get the app target compiling; paste compiler errors back for a fix-up round until it builds
+- [x] 6.7 [Mac] (owner built and ran the app on a device after `c82bdec`; verbatim output not recorded) Run the Lane C command from `tests.md` (`xcodegen` then `xcodebuild ... CODE_SIGNING_ALLOWED=NO build`) and get the app target compiling; paste compiler errors back for a fix-up round until it builds
   - Waiting on the owner's Mac: no `xcodegen` or `xcodebuild` here.
 
 ## 7. Documentation

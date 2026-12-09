@@ -2,7 +2,7 @@
 
 ## 1. Executive Summary & Environment
 
-**Result: every [Linux] task is complete. The Python (Lane A) work passes in this sandbox; the Swift code and XCTest suite are written but uncompiled, because this sandbox has no Swift toolchain and no iPhone. No [Mac] or [Device] task is ticked.**
+**Result (updated after the owner's Mac and device runs; see section 11): every [Linux] task is complete and Lane A passes in this sandbox. The Swift Kit has since been compiled and tested on the owner's Mac (76/76, reported) and the app has run on a real iPhone. Tasks 8.2 and 8.3 stay open: the verbatim logs and the full manual checklist (sticker test, Diagnostics numbers, send variants) have not been recorded. The "written, not compiled" labels in sections 3 to 6 describe the state at the time of the implementation run and are superseded by section 11.**
 
 | | |
 | :--- | :--- |
@@ -318,3 +318,35 @@ A second reader went through the committed implementation. Reading only: no Swif
 - **`AppModel` never calls `CaptureCollector.tick`.** The 20 s window closes only while frames keep arriving, which holds because the driver also emits depth-less frames.
 - **`captured_at` is not validated by the writer**, only checked to be non-empty; the app always produces it with `ISO8601DateFormatter`, which Python 3.11's `fromisoformat` accepts.
 - **`AVDepthData` on macOS**: the Kit imports it for the depth conversion helper. If `swift test` reports it unavailable on macOS, wrap the helper in `#if os(iOS)`.
+
+## 11. Owner Mac and Device Results (after the review pass)
+
+Source column: **owner** means reported by the repository owner from their own machine and not reproduced here; **sandbox** means run in this Linux sandbox by this reviewer.
+
+| Commit | What happened | Source |
+| :--- | :--- | :--- |
+| `8f9e5f5` | Four fixes to make `CarverScanKit` compile; `swift test` then reported **76/76** | owner |
+| `c82bdec` | Build, plist and Send fixes for the app target: imports, AppIcon, `project.yml` plist keys, Send and Share buttons, the result sheet, the server command in `ios/README.md` | owner |
+| `836413b` | `fix(scan)`: real TrueDepth captures failed to become presets. Adds `fast_simplification` to `requirements.txt`, a `decimate_solid` retry, a floor clamp, three new tests | owner |
+
+The owner reports the app is usable on a phone and the resulting face scan "is looking good". That is a qualitative judgement, not a recorded measurement.
+
+**What the first real captures taught us.** The Python scan pipeline failed on real TrueDepth data in a way no synthetic bundle exposed: the decimated solid was not always watertight, so the importer needed a gentler retry and a floor clamp. This was not predicted by `architecture.md`; it is a case where the synthetic-only calibration of the Hausdorff and decimation gates (noted in the Mac change's verification) did not cover real data. The fix has regression tests.
+
+**Lane A re-run on `836413b` (sandbox, `scripts/safe-test.sh`, foreground):**
+
+| Run | Result |
+| :--- | :--- |
+| `test_import_head_mesh`, `test_scan_relief`, `test_scan_upload`, `test_module_structure` | 86 tests OK, 1 skipped (`source asset is not present`, the committed demo head), peak 1,052 MB, 56 s |
+| `test_ios_project_files`, `test_ios_writer_vector` | 25 tests OK |
+| Default tier (`scripts/safe-test.sh`) | **596 tests OK, 28 skipped**, `peak_rss_mb=1114` (limit 1536), `wall_s=382` (limit 600) |
+
+`fast_simplification` is installed in the runner's `.venv`, so the decimation tests ran instead of skipping. The system `python3` does not have it; the tests do not use that interpreter. The node lane was not re-run: no JavaScript changed in these commits.
+
+**Tasks ticked on the owner's report:** 1.5, 4.12, 5.7, 6.7. Each is annotated in `tasks.md` as owner-reported with no verbatim output kept.
+
+**Still open, and why**
+- **8.2** wants the verbatim `swift test` and `xcodebuild` output; only the 76/76 count has been reported.
+- **8.3** wants the manual checklist with printed numbers. Not recorded: the Diagnostics values (depth map size, calibration reference dimensions, `isDepthDataFiltered`, depth frame rate), the **sticker test** result and whether "Depth is mirrored" had to be set, the LAN send by raw IP versus `.local`, the three server refusals, the AirDrop path, accessibility, and the expression captures. Until the sticker test is recorded, **the orientation of a real capture is unconfirmed** even though the scan "looks good": a mirrored face is plausible-looking and passes every Mac gate.
+- The unverified-assumptions table in `research.md` has not been updated from device facts.
+- The heavy tier was not run (it needs 9,216 MiB available; this sandbox has about 5.9 GiB).
