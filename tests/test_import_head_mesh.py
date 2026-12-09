@@ -190,6 +190,72 @@ class TestStlImport(unittest.TestCase):
         self.assertIn("author_email", str(caught.exception))
         self.assertFalse(out.exists() and any(out.iterdir()))
 
+    def test_source_override_replaces_exactly_path_and_sha256(self):
+        plain_stl, plain_json = import_head_mesh.import_stl(
+            self.source, self.base / "plain", name="synthetic", target_faces=500
+        )
+        plain_sidecar = json.loads(plain_json.read_text(encoding="utf-8"))
+
+        # ``None`` is the pre-change path: every byte is what it always was.
+        _stl, default_json = import_head_mesh.import_stl(
+            self.source,
+            self.base / "default",
+            name="synthetic",
+            target_faces=500,
+            source_override=None,
+        )
+        self.assertEqual(default_json.read_bytes(), plain_json.read_bytes())
+
+        # Supplying the two existing values reproduces the same bytes exactly,
+        # which is what proves the keyword touches nothing else.
+        _stl, same_json = import_head_mesh.import_stl(
+            self.source,
+            self.base / "same",
+            name="synthetic",
+            target_faces=500,
+            source_override={
+                "path": plain_sidecar["source"]["path"],
+                "sha256": plain_sidecar["source"]["sha256"],
+            },
+        )
+        self.assertEqual(same_json.read_bytes(), plain_json.read_bytes())
+
+        override = {"path": "bundle:scan_20261208_153012_ab12cd", "sha256": "a" * 64}
+        _stl, override_json = import_head_mesh.import_stl(
+            self.source,
+            self.base / "override",
+            name="synthetic",
+            target_faces=500,
+            source_override=override,
+        )
+        overridden = json.loads(override_json.read_text(encoding="utf-8"))
+        self.assertEqual(overridden["source"]["path"], override["path"])
+        self.assertEqual(overridden["source"]["sha256"], override["sha256"])
+        plain_sidecar["source"]["path"] = override["path"]
+        plain_sidecar["source"]["sha256"] = override["sha256"]
+        self.assertEqual(overridden, plain_sidecar)
+        self.assertTrue(plain_stl.is_file())
+
+    def test_a_malformed_source_override_is_rejected_and_writes_nothing(self):
+        for override in (
+            {"path": "bundle:x"},
+            {"sha256": "a" * 64},
+            {"path": "", "sha256": "a" * 64},
+            {"path": "bundle:x", "sha256": "short"},
+            {"path": "bundle:x", "sha256": "a" * 64, "extra": 1},
+        ):
+            with self.subTest(override=override):
+                out = self.base / "bad_override"
+                with self.assertRaises(ValueError):
+                    import_head_mesh.import_stl(
+                        self.source,
+                        out,
+                        name="synthetic",
+                        target_faces=500,
+                        source_override=override,
+                    )
+                self.assertFalse(out.exists() and any(out.iterdir()))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
