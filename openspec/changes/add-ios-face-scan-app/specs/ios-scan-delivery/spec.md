@@ -92,6 +92,17 @@ Sending a saved capture SHALL issue `POST <host>/api/scans` with `Content-Type: 
 - **WHEN** the server runs with `CARVER_ALLOW_SCAN_UPLOAD=1 CARVER_SCAN_TOKEN=<token>` and the phone sends a capture
 - **THEN** iOS shows the local-network permission prompt once, the send succeeds with 201, and the scan appears in the studio's preset list after a reload
 
+### Requirement: The result is shown wherever Send was tapped
+The sheet that reports a send result SHALL be attached to the app's root `TabView`, not to a single tab, because Send is tapped on the Captures tab and a sheet attached to an off-screen tab never presents. Send and Share in a saved-capture row SHALL each be a separate tap target (`.buttonStyle(.borderless)`), because several default-style buttons in one `List` row fire together.
+
+#### Scenario: Result from the Captures tab **[Device]**
+- **WHEN** Send is tapped on a saved capture in the Captures tab and the server answers with any status
+- **THEN** the result sheet appears on that tab with the mapped message, and the share sheet does not open
+
+#### Scenario: Send and Share are independent **[Device]**
+- **WHEN** Send is tapped in a row that also has a Share control
+- **THEN** only the upload starts, and the Local Network prompt appears on the first send
+
 ### Requirement: Share a saved capture
 Each saved capture SHALL be shareable through the system share sheet as a file, so it can be moved to a Mac by AirDrop or Files and imported with `scripts/scan_to_preset.py` without any network connection.
 

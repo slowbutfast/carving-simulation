@@ -161,11 +161,11 @@ A hand-written `.pbxproj` cannot be authored or checked on this machine and merg
 
 ## Open Questions
 
-- Which iOS and Xcode versions does the owner have? Deployment target is iOS 17.0 until known.
-- Is the depth calibration non-nil from ARKit, and is the depth grid the same grid the anchor describes? (First device run.)
+- ~~Which iOS and Xcode versions does the owner have?~~ **Answered (owner):** Apple-silicon Mac, Xcode 27.2 (27B52), Swift 6.3.2, iPhone 16 Pro on iOS 27.2.1. The 17.0 deployment target is kept as the declared minimum; it builds with this toolchain.
+- Is the depth calibration non-nil from ARKit, and is the depth grid the same grid the anchor describes? **Partly answered:** a full capture completed, and the app refuses to capture without calibration, so it was non-nil and usable. Whether the depth grid and the anchor agree is only indirectly supported (the scan looks right to the owner); the Diagnostics numbers and the sticker test have not been recorded.
 - What are the real depth size, depth frame rate, and `isDepthDataFiltered` on the owner's phone?
 - Do `minAgreement` 0.60 and the 25 mm tolerance admit a good face and reject a bad one? (Tune from the diagnostics output.)
-- Is the bundle identifier free, and does Xcode accept the XcodeGen output as is?
+- ~~Is the bundle identifier free, and does Xcode accept the XcodeGen output as is?~~ **Answered (owner): no, not as is.** The first generated project needed fixes: an `AppIcon` set and, more seriously, `xcodegen` overwrote `Info.plist` (see `patch.md` P-A6 and P-A7). The plist keys now live in `project.yml`.
 - Does the first send show the local-network prompt, and does a raw IP work without `NSAllowsLocalNetworking`?
 - Is HTTPS worth adding if the app is ever used off the home network?
 - Should the app expose the Mac's `pitch_mm` and gain? (Deferred until real captures exist.)

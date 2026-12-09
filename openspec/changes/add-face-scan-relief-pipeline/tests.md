@@ -79,4 +79,9 @@ None of this needs a phone; the synthetic golden bundle stands in for one.
   - **WHEN** `wc -l server.py` is run after the edit
   - **THEN** it reports 700 or fewer, and `git diff --stat server.py` shows only the import, the route, and blank-line compaction.
 
+- **Added after the first real capture (`patch.md`)**, all in the default tier:
+  - `tests/test_scan_relief.py` `TaperTest.test_a_face_deeper_than_the_base_rests_on_the_floor`: cells below the floor are raised to it.
+  - `tests/test_import_head_mesh.py` `TestDecimateSolid.test_a_non_watertight_pass_is_retried_more_gently` and `test_no_watertight_pass_raises`: stubbed decimator, no package needed.
+  - Known gap: no fixture reproduces a steep fringe or relief between 90 and 120 mm; see task 9.5.
+
 - **Real-device hand-off (deferred to the iOS change)**: when the Swift writer exists, a real capture must reproduce the golden fixture's orientation (asymmetric bump on the same side) before the pipeline is trusted for a carve. Record the result in that change's verification, not here.

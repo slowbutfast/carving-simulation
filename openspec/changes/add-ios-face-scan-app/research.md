@@ -133,9 +133,9 @@ No source code from any examined repository is adopted; every item above is an a
 | The first request triggers the iOS local-network permission prompt, and `NSLocalNetworkUsageDescription` is required | One device run; the key is included regardless |
 | iOS 18.4 local-network errors (the 2025 forum thread) do not affect the owner's phone | Run on the actual phone and iOS version |
 | Keychain read/write works under a Personal Team | One device run |
-| `Float16` is available in Swift on the owner's device and Xcode | Compile and run; float32 is the default, so it is only needed for oversized depth maps |
-| XcodeGen output builds and runs with no manual edits | Run `xcodegen` on the Mac |
-| The owner's iOS version and Xcode version | Ask or read from the Mac and phone; deployment target is set to iOS 17.0 pending that |
+| `Float16` is available in Swift on the owner's device and Xcode | Compile and run; float32 is the default, so it is only needed for oversized depth maps. **Result (owner):** compiles and `swift test` passes 76/76 on an Apple-silicon Mac; not available on Intel Macs. The float16 path on a device was not exercised (a normal capture uses float32) |
+| XcodeGen output builds and runs with no manual edits | Run `xcodegen` on the Mac. **Result (owner): false.** It needed an AppIcon set and the plist keys moved into `project.yml` (`patch.md` P-A6, P-A7) |
+| The owner's iOS version and Xcode version | **Resolved (owner):** Xcode 27.2 (27B52), Swift 6.3.2, iPhone 16 Pro, iOS 27.2.1; deployment target stays iOS 17.0 as the declared minimum |
 | Per-vertex agreement between `ARFaceGeometry` and depth can tell a mirrored depth map from an unmirrored one when the face is off centre | Device run with the face deliberately off centre |
 
 ## Superseded claims

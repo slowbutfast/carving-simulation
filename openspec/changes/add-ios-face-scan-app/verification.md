@@ -350,3 +350,20 @@ The owner reports the app is usable on a phone and the resulting face scan "is l
 - **8.3** wants the manual checklist with printed numbers. Not recorded: the Diagnostics values (depth map size, calibration reference dimensions, `isDepthDataFiltered`, depth frame rate), the **sticker test** result and whether "Depth is mirrored" had to be set, the LAN send by raw IP versus `.local`, the three server refusals, the AirDrop path, accessibility, and the expression captures. Until the sticker test is recorded, **the orientation of a real capture is unconfirmed** even though the scan "looks good": a mirrored face is plausible-looking and passes every Mac gate.
 - The unverified-assumptions table in `research.md` has not been updated from device facts.
 - The heavy tier was not run (it needs 9,216 MiB available; this sandbox has about 5.9 GiB).
+
+### 11.1 Patch ledger and device notes
+
+The compiler- and device-driven fixes are in `patch.md` (P-A1 to P-A10). Highlights for this audit:
+
+- **P-A7 is the one that matters most.** `xcodegen` overwrote `Info.plist` with a bare skeleton, which would have crashed the app on first camera use and broken every HTTP send. Lane A could not see it: the committed plist was correct, and the defect exists only after `xcodegen` runs on a Mac. The plist keys now live in `project.yml`; a Linux check that the two agree is task 9.5, not yet written.
+- **P-A9 was invisible to every test:** the result sheet was attached to the Capture tab, so every send outcome was swallowed on the Captures tab. Only the device run could show it.
+- **P-A5** (missing `import CarverScanKit` in all nine app files) was missed by the review pass, which read the Kit and `AppModel` closely but not imports in files it did not open. This is the case Lane C exists for.
+
+Device facts (owner-reported, not reproduced here):
+- Hardware and toolchain: iPhone 16 Pro, iOS 27.2.1, Xcode 27.2 (27B52), Swift 6.3.2, Apple-silicon Mac.
+- The first send that reached the Mac came from `169.254.120.129`, a link-local address, so over the cable or Apple's direct Wi-Fi link, not the regular network. Raw-IP and `.local` sends over Wi-Fi are still unchecked.
+- First real capture: 30 frames, coverage 0.939, hull mask, relief 118.7 mm. The first send got a 422 whose reason was not captured; the Mac-side failures that real captures exposed are in `openspec/changes/add-face-scan-relief-pipeline/patch.md`.
+- Xcode's "needs to be unlocked to enable development services" with an unlocked phone was a missing Developer Disk Image (`devicectl` showed `connected (no DDI)`), fixed with `xcrun devicectl device info ddiServices --device <id> --auto-mount-ddis`. Now in the README.
+- The share-sheet log lines `-54 process may not map database` and `cannot add handler to 0 from 0` are harmless iOS system noise.
+
+Not part of this change: the owner also found a false-positive `SHANK_COLLISION` in the wax SDF checker (stale distances after a cut) and a `scripts/sweep_path.py` bug that drops `theta_s`. Both belong in a separate change from `main` and are not claimed here.

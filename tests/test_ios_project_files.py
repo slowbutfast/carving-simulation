@@ -185,6 +185,9 @@ class ReadmeTest(unittest.TestCase):
             "Simulator",
             "CARVER_ALLOW_SCAN_UPLOAD",
             "CARVER_SCAN_TOKEN",
+            "--host 0.0.0.0",
+            "ddiServices",
+            "--auto-mount-ddis",
         ):
             self.assertIn(word, text)
 

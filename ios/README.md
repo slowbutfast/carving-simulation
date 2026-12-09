@@ -93,6 +93,19 @@ the `CarverScan` folder to the target and add the local Swift package at
 portrait only. Then run `swift test` in `CarverScanKit` and build the app as
 usual.
 
+## If Xcode says the phone "needs to be unlocked"
+
+If Xcode reports that the iPhone needs to be unlocked to enable development
+services while it is unlocked, the usual cause is that Xcode has not mounted the
+Developer Disk Image on the phone (`xcrun devicectl list devices` shows
+`connected (no DDI)`). Mount it, then run again:
+
+```bash
+xcrun devicectl device info ddiServices --device <device-id> --auto-mount-ddis
+```
+
+This fix was reported by the owner's own first run; it is not part of the app.
+
 ## Tests and build commands
 
 On a Mac, with no phone attached:

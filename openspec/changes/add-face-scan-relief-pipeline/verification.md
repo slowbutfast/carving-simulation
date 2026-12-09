@@ -213,3 +213,27 @@ heavy-scan.log     Ran 2 tests in 70.665s / OK / safe-test: status=0 peak_rss_mb
 ```
 
 Orchestrator transcript (not re-run): earlier default-tier run `Ran 566 tests in 396.087s / OK (skipped=26) / peak_rss_mb=1115 wall_s=397`; first node run `# pass 88 / # fail 1 / # skipped 1`, `peak_rss_mb=807 wall_s=351`.
+
+## 9. After the First Real Capture
+
+The first real TrueDepth capture from the iPhone app (owner) exposed three failures that no synthetic or golden-fixture test reached. They are written up in `patch.md` (P-B1 to P-B3) and fixed in commit `836413b`.
+
+**Assumptions this overturns or qualifies**
+- *"Dependencies: none new"* (proposal): wrong. `fast_simplification` is a runtime dependency.
+- *Hausdorff and decimation gates calibrated on synthetic data* (section 3, flagged as a risk at the time): the risk was real. Real relief is deeper and steeper than the fixture; the gates held (0.261 mm against 0.3 mm) only after the decimation retry and the floor clamp.
+- *"No cell is below the floor"* (an existing scenario): the implementation did not satisfy it until P-B3.
+
+**Evidence, and where it came from**
+
+| Item | Result | Source |
+| :--- | :--- | :--- |
+| New tests (`TaperTest...rests_on_the_floor`, two `TestDecimateSolid` tests) | pass | sandbox |
+| `test_import_head_mesh`, `test_scan_relief`, `test_scan_upload`, `test_module_structure` | 86 OK, 1 skipped, peak 1,052 MB, 56 s | sandbox |
+| Default tier | 596 OK, 28 skipped, `peak_rss_mb=1114`, `wall_s=382` | sandbox |
+| `scan_relief.py` length | 692 lines (budget 700) | sandbox |
+| Real capture end to end: 30 frames, coverage 0.939, hull mask, relief 118.7 mm; 10,000 faces, Hausdorff 0.261 mm, watertight, 1.8 s | pass | owner (not reproducible here; the capture is not in the repository) |
+| Golden fixture metrics after the fix | unchanged (Hausdorff 0.12212) | owner |
+
+**Task 8.3 (manual steps) is still open.** A live send from the phone to a running server did reach the Mac and produce a preset (owner), which exercises the upload path end to end. That is not the same as the recorded `tests.md` steps: the closed-gate, wrong-token and studio-dropdown checks have no recorded result, and the first send's 422 reason was not captured. Task 8.2 (heavy tier) is unchanged: it still needs a machine with at least 9,216 MiB available.
+
+**Out of scope, noted only so it is not lost:** the owner also found a false-positive `SHANK_COLLISION` in the wax SDF checker, unrelated to this change. It belongs in its own change (proposed `fix-wax-sdf-stale-distances`, from `main`), not here.

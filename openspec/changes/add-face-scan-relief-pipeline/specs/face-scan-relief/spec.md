@@ -70,6 +70,10 @@ Cells outside the mask SHALL blend from the face-cell edge height to the floor o
 - **WHEN** the grid is built from any accepted bundle
 - **THEN** every border cell is exactly at the floor height and no cell is below it
 
+#### Scenario: A face deeper than the base rests on the floor
+- **WHEN** the filled grid contains cells lower than the floor, for example a steep undercut fringe at the mask edge on a capture whose relief exceeds `base_thickness_mm`
+- **THEN** `taper_to_floor` raises every such cell to the floor height, so no cell is ever below the floor and the solid cannot intersect its own bottom cap
+
 #### Scenario: Placement slice has material
 - **WHEN** the produced preset is placed into the default 100 x 120 x 56 mm stock with the default 35 mm relief
 - **THEN** `place_target` returns a watertight target and no `PlacementInvalid`
@@ -84,6 +88,21 @@ The relief grid SHALL be extruded into a closed triangle mesh in millimetres: to
 #### Scenario: Orientation
 - **WHEN** a synthetic face with the nose at face-space (0, 0, +40) mm and the brow at y = +40 mm is processed
 - **THEN** the highest vertex of the preset lies near x = 0 and the brow lies at a larger y than the chin
+
+### Requirement: Decimation keeps the solid watertight
+Every decimation of a relief solid, in `write_scan_preset`'s source reduction and in `import_stl`'s `target_faces` step, SHALL go through `scripts._import_stl.decimate_solid(mesh, face_count)`. That function SHALL try the aggressions in `DECIMATION_AGGRESSIONS` (7, 6, 5, 4) in order and return the first result that is watertight, winding-consistent and within the face budget. When none qualifies it SHALL raise `ValueError` naming the aggressions it tried, and nothing SHALL be written. The quadric simplifier does not guarantee a manifold result, so a single fixed pass is not sufficient.
+
+#### Scenario: A non-watertight pass is retried more gently
+- **WHEN** the first decimation pass returns a mesh that is not watertight and a later pass returns one that is
+- **THEN** `decimate_solid` returns the later result and does not raise
+
+#### Scenario: No pass is watertight
+- **WHEN** every aggression returns a non-watertight mesh
+- **THEN** `decimate_solid` raises `ValueError` naming the aggressions tried
+
+#### Scenario: Missing dependency is a declared runtime requirement
+- **WHEN** the server is installed from `requirements.txt`
+- **THEN** `fast_simplification` is installed, because scan uploads decimate on the request path
 
 ### Requirement: Scan preset output reuses the preset importer
 `scan_relief.write_scan_preset` SHALL write the solid through `scripts._import_stl.import_stl` so decimation (10,000 faces), the Hausdorff gate, XY centring, min-z-on-zero normalisation, the atomic STL-plus-sidecar write and `placement` defaults are the importer's own. `import_stl` SHALL gain one optional keyword, `source_override`, a mapping with `path` and `sha256` that replaces those two fields of the sidecar `source` block; when omitted, behaviour and output SHALL be byte-identical to today. The sidecar SHALL record the bundle's SHA-256 as `source.sha256`, `source.path` as `bundle:<preset id>`, `subject`, `consent`, `generator: "scan_relief"`, and the optional bundle `expression` and `device`. The preset id SHALL be `scan_<UTC yyyymmdd_hhmmss>_<first 6 hex of the bundle SHA-256>`.

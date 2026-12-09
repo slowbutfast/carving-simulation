@@ -28,7 +28,7 @@ None. `module-structure` keeps its requirements: the route stays in `server.py`,
 
 - **New files**: `scan_relief.py`, `server_support/scan_upload.py`, `scripts/scan_to_preset.py`, `tests/test_scan_relief.py`, `tests/test_scan_upload.py`, `tests/fixtures/scan_bundle_golden.bin` (plus a generator script and a JSON description of its expected output).
 - **Edited**: `server.py` (one import, one route, whitespace-only compaction to stay at or under 700 lines); `README.md` or `HANDOFF.md` gets a short usage section.
-- **Dependencies**: none new. `numpy`, `scipy`, `trimesh`, `fastapi` are already pinned (research.md, candidate tech).
+- **Dependencies**: one runtime dependency was added after the first real capture (`patch.md` P-B1): `fast_simplification`, now in `requirements.txt`. It had been declared only in `requirements-cad.txt` on the belief that the runtime never imports it, but scan uploads decimate on the request path. `numpy`, `scipy`, `trimesh`, `fastapi` were already pinned (research.md, candidate tech).
 - **Guards touched**: `tests/test_module_structure.py` (size budget, route placement, `server_support` isolation) must stay green with no exemption added.
 - **Runtime exposure**: the endpoint adds a write path into `presets/`, closed by default (env flag), authenticated (shared secret) and size-capped. Hosted (Vercel) deployments leave the flag unset and the route returns 404.
 - **Follow-up change**: `ios/` capture app, which consumes the bundle format defined here.

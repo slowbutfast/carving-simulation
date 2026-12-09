@@ -63,3 +63,13 @@ Every test run goes through `scripts/safe-test.sh`; run only the touched files w
 - [ ] 8.2 Run the heavy tier once, serialised, with the verification settings from `AGENTS.md`, including the end-to-end toolpath on a scan preset (OPEN: only the scan toolpath test ran, at the 4 GiB cap, because the container has about 5.7 GiB available against the 9,216 MiB floor; see verification.md section 5)
 - [ ] 8.3 Run the manual verification steps in `tests.md` (CLI, upload, studio listing, closed gate, bad token and body, structure guards) and keep the verbatim output (OPEN: CLI, bad-body and structure steps done; the live-server curl steps were denied by session permissions and the studio dropdown was not checked; see verification.md section 6)
 - [x] 8.4 Populate `verification.md` with the Requirement Adherence Audit Matrix (every requirement and scenario across the three specs mapped to a test or manual step and its result), the resolved and still-open items from `research.md` (unverified assumptions, now checked or carried to the iOS change), the Hausdorff calibration numbers from 4.4, the measured peak RSS of the scan tests, and the verbatim execution logs
+
+## 9. Patch: first real TrueDepth capture (see `patch.md`)
+
+- [x] 9.1 Declare `fast_simplification` in `requirements.txt` and correct the comment in `requirements-cad.txt` (P-B1)
+- [x] 9.2 Add `scripts/_import_stl.decimate_solid` with the aggression retry and use it at both decimation sites (P-B2); `scan_relief.py` stays under 700 lines (692)
+- [x] 9.3 Clamp face cells to the floor in `taper_to_floor` (P-B3)
+- [x] 9.4 Add the three regression tests and re-run them with the touched files and the default tier (re-run in the sandbox: 86 OK + 1 skipped; default tier 596 OK + 28 skipped)
+- [ ] 9.5 Follow-up: add a synthetic fixture with a steep silhouette fringe and relief between 90 and 120 mm (no real face data) so P-B2 and P-B3 are caught by a fixture, not only by stubs and a unit test
+- [ ] 9.6 Follow-up: make the decimation tests fail, not skip, when `fast_simplification` is missing
+- [ ] 9.7 Follow-up decision: reconcile `max_relief_mm` (120) with `base_thickness_mm` (90), or exclude the silhouette fringe from the mask
