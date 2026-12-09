@@ -1,3 +1,4 @@
+import CarverScanKit
 import SwiftUI
 
 struct CapturesList: View {
@@ -77,12 +78,17 @@ struct CapturesList: View {
                             .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                     }
                 }
+                // Borderless keeps each control's tap to itself: with the
+                // default style a List row fires every button in it at once,
+                // so Send would also open the share sheet.
+                .buttonStyle(.borderless)
                 .disabled(model.sendingURL != nil || sendDisabledReason != nil)
 
                 ShareLink(item: item.url) {
                     Label("Share", systemImage: "square.and.arrow.up")
                         .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                 }
+                .buttonStyle(.borderless)
             }
             if let reason = sendDisabledReason {
                 Text(reason)

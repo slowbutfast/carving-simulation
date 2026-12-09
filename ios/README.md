@@ -32,7 +32,9 @@ logic that can be tested on a Mac with `swift test`; `CarverScan` holds the
    developer certificate under *Settings > General > VPN & Device Management*.
 9. **Start the Mac server** from the repository root with the two scan
    variables set:
-   `CARVER_ALLOW_SCAN_UPLOAD=1 CARVER_SCAN_TOKEN=<your-token> .venv/bin/python server.py`.
+   `CARVER_ALLOW_SCAN_UPLOAD=1 CARVER_SCAN_TOKEN=<your-token> .venv/bin/uvicorn server:app --host 0.0.0.0 --port 8000`.
+   `--host 0.0.0.0` is required: uvicorn binds `127.0.0.1` by default, which the
+   phone cannot reach. Allow incoming connections if macOS asks.
 10. In the app's Settings, enter the Mac's host (for example
     `http://192.168.1.20:8000` or `http://my-mac.local:8000`), the same token,
     a subject name, and turn consent on.

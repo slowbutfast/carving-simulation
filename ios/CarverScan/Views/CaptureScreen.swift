@@ -1,3 +1,4 @@
+import CarverScanKit
 import SwiftUI
 
 struct CaptureScreen: View {
@@ -15,16 +16,6 @@ struct CaptureScreen: View {
                 panel
             }
             .navigationTitle("Capture")
-            .sheet(
-                isPresented: Binding(
-                    get: { model.result != nil },
-                    set: { if !$0 { model.result = nil } }
-                )
-            ) {
-                if let result = model.result {
-                    ResultSheet(result: result)
-                }
-            }
         }
     }
 

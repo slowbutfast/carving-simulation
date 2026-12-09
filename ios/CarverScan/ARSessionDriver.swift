@@ -1,5 +1,6 @@
 import ARKit
 import AVFoundation
+import CarverScanKit
 import CoreVideo
 import Foundation
 import simd

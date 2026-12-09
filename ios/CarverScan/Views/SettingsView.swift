@@ -1,3 +1,4 @@
+import CarverScanKit
 import SwiftUI
 
 struct SettingsView: View {

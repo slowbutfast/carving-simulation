@@ -1,3 +1,4 @@
+import CarverScanKit
 import CoreImage
 import CoreVideo
 import SwiftUI

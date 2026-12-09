@@ -29,7 +29,25 @@ targets:
     sources:
       - path: CarverScan
     info:
+      # XcodeGen regenerates this plist from `properties` on every run, so the
+      # keys live here; editing Info.plist by hand is overwritten.
       path: CarverScan/Info.plist
+      properties:
+        CFBundleDisplayName: Carver Scan
+        CFBundlePackageType: $(PRODUCT_BUNDLE_PACKAGE_TYPE)
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        NSCameraUsageDescription: Carver Scan uses the front camera to capture depth frames of a face so the Mac can carve it. Colour images are never saved.
+        NSLocalNetworkUsageDescription: Carver Scan sends a finished capture to the Mac server you enter in Settings, over your local network only.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UIRequiredDeviceCapabilities:
+          - front-facing-camera
+          - arkit
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UILaunchScreen: {}
     settings:
       base:
         # The only place the product bundle identifier is set. Change it here

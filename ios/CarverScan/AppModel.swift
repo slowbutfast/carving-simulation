@@ -1,9 +1,10 @@
 import AVFoundation
+import CarverScanKit
 import Combine
 import Foundation
-import os
 import SwiftUI
 import UIKit
+import os
 
 /// The app's glue: it owns the settings, the session driver, the collector and
 /// the saved captures, and exposes plain values to the SwiftUI views.
