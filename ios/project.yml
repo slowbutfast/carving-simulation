@@ -1,0 +1,54 @@
+# XcodeGen manifest for CarverScan.
+#
+# Regenerate the project with `xcodegen` in this directory. The generated
+# CarverScan.xcodeproj is git-ignored; this file is the source of truth.
+# Signing is automatic with the owner's Personal Team selected in Xcode; no
+# team identifier, certificate or provisioning profile is committed here.
+# It is untested in the Linux sandbox: if XcodeGen reports a schema change,
+# use the manual "New iOS App in Xcode" fallback in README.md.
+
+name: CarverScan
+
+options:
+  minimumXcodeGenVersion: "2.38.0"
+  createIntermediateGroups: true
+
+packages:
+  CarverScanKit:
+    path: CarverScanKit
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+
+targets:
+  CarverScan:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: CarverScan
+    info:
+      path: CarverScan/Info.plist
+    settings:
+      base:
+        # The only place the product bundle identifier is set. Change it here
+        # (and rerun xcodegen) if Xcode reports that it is already taken.
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.carverscan
+        PRODUCT_NAME: CarverScan
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    dependencies:
+      - package: CarverScanKit
+
+schemes:
+  CarverScan:
+    build:
+      targets:
+        CarverScan: all
+    run:
+      config: Debug

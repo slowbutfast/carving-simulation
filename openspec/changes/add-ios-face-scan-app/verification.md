@@ -1,0 +1,289 @@
+# Verification: add-ios-face-scan-app
+
+## 1. Executive Summary & Environment
+
+**Result: every [Linux] task is complete. The Python (Lane A) work passes in this sandbox; the Swift code and XCTest suite are written but uncompiled, because this sandbox has no Swift toolchain and no iPhone. No [Mac] or [Device] task is ticked.**
+
+| | |
+| :--- | :--- |
+| Branch | `worktree-add-ios-face-scan-app` (dedicated worktree, stacked on `feat/add-face-scan-relief-pipeline` at `61989f8`; no push, no PR) |
+| Date | 2026-12-09 |
+| Environment | Linux aarch64 container; no `swift`, `swiftc`, `xcodebuild` or `xcodegen` (`command -v` returned nothing) |
+| Runner | `scripts/safe-test.sh` for every Python run (never raw `unittest`, never backgrounded) |
+| Produced here | Lane A: the Python contract-vector test, the text-level `ios/` guards, `tests/test_module_structure.py`, the default tier and the node lane |
+| Pending owner (Mac) | Lane B (`swift test` in `ios/CarverScanKit`) and Lane C (`xcodegen` + `xcodebuild`) |
+| Pending owner (device) | every manual step in `tests.md`, including the sticker test |
+
+Expected end state for this run: all [Linux] boxes ticked, all [Mac]/[Device] boxes left open with a waiting-on-owner note. That is the state in `tasks.md`.
+
+## 2. Requirement Adherence Audit Matrix
+
+Result vocabulary: **pass (sandbox)** means the check ran green here; **written, not compiled** means the Swift test exists and maps to the scenario but has not been through a compiler; **pending owner (Mac)** and **pending owner (device)** are untouched by design.
+
+### 2.1 `ios-app-project`
+
+| Requirement / Scenario | Lane and evidence | Result |
+| :--- | :--- | :--- |
+| Repository layout / Kit imports stay platform-neutral | Lane A, `tests/test_ios_project_files.py` `KitImportsTest.test_kit_imports_stay_platform_neutral`; allow-list plus `test_kit_has_no_app_only_framework` | pass (sandbox) |
+| Repository layout / Kit builds without a phone | Lane B, `swift test` in `ios/CarverScanKit` (`tests.md` Lane B) | pending owner (Mac) |
+| No third-party dependencies / Manifest is empty of dependencies | Lane A, `ManifestTest.test_package_manifest_has_no_external_dependencies`, `ManifestTest.test_project_yml_references_only_the_local_kit` | pass (sandbox) |
+| Info.plist and capabilities / Plist content | Lane A, `PlistTest.test_usage_descriptions_are_exactly_camera_and_local_network`, `PlistTest.test_transport_security_allows_only_local_networking`, `PlistTest.test_required_capabilities_and_portrait_only`, `PlistTest.test_no_other_privacy_permission_is_requested` | pass (sandbox) |
+| Deployment target and signing / Nothing secret in the project files | Lane A, `ManifestTest.test_no_team_id_or_signing_secret_is_committed`; XcodeGen output itself is untested | pass (sandbox, text-level only) |
+| Generated and local files are ignored / Build products are not committed | Lane A, `GitignoreTest.test_build_products_are_ignored` (via `git check-ignore`, same approach as `tests/test_scan_upload.py`) | pass (sandbox) |
+| First-run instructions / README names every step | Lane A, `ReadmeTest.test_readme_names_every_step_word`, `ReadmeTest.test_readme_warns_about_plain_http_and_the_manual_fallback` | pass (sandbox) |
+| First-device verification gate / Sticker test passes **[Device]** | Manual: `tests.md` "Sticker test"; the bundle orientation is only settled on the phone | pending owner (device) |
+| Mac-side parity test stays in default tier / Default tier covers the vector | Lane A, `tests/test_ios_writer_vector.py` in the default tier; run log in section 5 | pass (sandbox) |
+
+### 2.2 `ios-capture-bundle-writer`
+
+All rows are **[Kit]** except the Python-reader rows.
+
+| Requirement / Scenario | Lane and evidence | Result |
+| :--- | :--- | :--- |
+| Byte-exact container / CRC known answer | Lane B, `CRC32Tests.testKnownAnswerFor123456789`, `testEmptyInputIsZero`, `testIncrementalUpdatesEqualOneShot` | written, not compiled |
+| Byte-exact container / Trailer covers everything | Lane B, `CaptureBundleWriterTests.testContainerOrderAndTrailerCoversEverything` | written, not compiled |
+| Frame record / Intrinsics transposed from simd storage | Lane B, `CaptureBundleWriterTests.testIntrinsicsAreTransposedFromSimdStorage`; Lane A independently checks the wire bytes in `test_intrinsics_are_row_major_with_cx_and_cy_at_the_python_indices` | written, not compiled; pass (sandbox) for the vector bytes |
+| Frame record / Pose matrices are column-major | Lane B, `CaptureBundleWriterTests.testPoseMatricesAreColumnMajor`; Lane A `test_poses_are_column_major_with_translation_in_floats_12_to_14` | written, not compiled; pass (sandbox) for the vector bytes |
+| Frame record / Both dtypes | Lane B, `CaptureBundleWriterTests.testBothDtypesWriteTheirSizesAndBytes` | written, not compiled |
+| Metadata / Deterministic metadata bytes | Lane B, `CaptureBundleWriterTests.testMetadataIsDeterministicCompactAndUtf8`; Lane A `test_metadata_is_compact_key_sorted_utf8_with_an_unescaped_slash` | written, not compiled; pass (sandbox) for the vector bytes |
+| Metadata / Consent refused | Lane B, `CaptureBundleWriterTests.testConsentFalseIsRefused` | written, not compiled |
+| Metadata / Optional keys omitted | Lane B, `CaptureBundleWriterTests.testOptionalKeysAreOmitted` | written, not compiled |
+| Metadata / Unicode subject | Lane B, `CaptureBundleWriterTests.testMetadataIsDeterministicCompactAndUtf8`; Lane A asserts `Zoë`'s raw UTF-8 in the fixture | written, not compiled; pass (sandbox) for the fixture |
+| Never produces a rejected bundle / Too many frames | Lane B, `CaptureBundleWriterTests.testTooManyFramesIsRefused` | written, not compiled |
+| Never produces a rejected bundle / Skewed intrinsics | Lane B, `CaptureBundleWriterTests.testSkewedIntrinsicsNameTheFrame` | written, not compiled |
+| Never produces a rejected bundle / Non-orthonormal pose | Lane B, `CaptureBundleWriterTests.testNonOrthonormalPoseNamesTheFrame`; the size cap and oversized metadata are also covered by `testBundleSizeCapIsRefused` and `testOversizedMetadataIsRefused` | written, not compiled |
+| Streaming write / Streaming equals in-memory | Lane B, `CaptureBundleWriterTests.testStreamingEqualsInMemory` | written, not compiled |
+| Streaming write / Failure leaves nothing | Lane B, `CaptureBundleWriterTests.testFailureLeavesNothing` | written, not compiled |
+| Contract vector / Swift reproduces the vector | Lane B, `ContractVectorTests.testSwiftReproducesTheCheckedInVector` (re-reads `tests/fixtures/ios_writer_vector.json` and compares to the `.bin`) | written, not compiled |
+| Contract vector / Python reads the vector | Lane A, `VectorFixtureTest.test_read_bundle_accepts_the_vector_and_matches_the_json`, `test_the_json_records_the_sha256_and_size_of_the_bin` | pass (sandbox) |
+| Contract vector / Vector drift | Lane A, `VectorFixtureTest.test_regeneration_reproduces_the_checked_in_bytes_and_json` | pass (sandbox) |
+| Mirrored flag is a declaration / Flag does not touch samples | Lane B, `CaptureBundleWriterTests.testMirroredFlagChangesOnlyMetadataLengthAndCRC`; preview independence is also pinned by `testPreviewMirroringDoesNotLeakIntoTheBundle`; Lane A `test_depth_mirrored_only_changes_metadata_length_and_crc` | written, not compiled; pass (sandbox) for the fixture pair |
+
+### 2.3 `ios-face-capture`
+
+| Requirement / Scenario | Lane and evidence | Result |
+| :--- | :--- | :--- |
+| Device support and permission / Unsupported device **[Device]** | Manual `tests.md`; app code path is `ARSessionDriver.isSupported` + `CaptureReadiness.check` | pending owner (device) |
+| Device support and permission / Camera permission denied **[Device]** | Manual `tests.md`; `AppModel.requestCameraPermission` and the Settings prompt | pending owner (device) |
+| Frame admission gates / Tracked frontal frame at 35 cm admitted | Lane B, `FrameGateTests.testTrackedFrontalFrameAtThirtyFiveCentimetresIsAdmitted`, `testTheFrameConvenienceAdmitsATrackedFrame` | written, not compiled |
+| Frame admission gates / Too far, too close | Lane B, `FrameGateTests.testTooFarIsRejected`, `testTooCloseIsRejected` | written, not compiled |
+| Frame admission gates / Turned away | Lane B, `FrameGateTests.testTurnedAwayIsRejected` | written, not compiled |
+| Frame admission gates / Missing inputs | Lane B, `FrameGateTests.testMissingInputsAreCheckedInOrder`, `testConstantsAreNamedAndExposed` | written, not compiled |
+| Depth agreement / Synthetic surface agrees | Lane B, `DepthAgreementTests.testSyntheticSurfaceAgrees` | written, not compiled |
+| Depth agreement / Off-centre face distinguishes the flip | Lane B, `DepthAgreementTests.testOffCentreFaceDistinguishesTheFlip` | written, not compiled |
+| Depth agreement / Outside the image | Lane B, `DepthAgreementTests.testVerticesOutsideTheImageScoreZero`, `testMissingDepthOrCalibrationScoresZero` | written, not compiled |
+| Alignment self-check / Mirrored depth is flagged | Lane B, `AlignmentCheckTests.testMirroredDepthIsFlagged` | written, not compiled |
+| Alignment self-check / Centred face is inconclusive | Lane B, `AlignmentCheckTests.testCentredFaceIsInconclusiveAndAsksToMove`; `testAlignedWhenUnmirroredWins` and `testNoFramesMeansNoDepth` cover the other states | written, not compiled |
+| Alignment self-check / Diagnostic never edits the setting | Lane B, `AlignmentCheckTests.testDiagnosticNeverEditsTheSettingOrTheBundle` | written, not compiled |
+| De-duplicated burst / Repeated depth timestamps | Lane B, `CaptureCollectorTests.testRepeatedDepthTimestampsAreDeDuplicated` | written, not compiled |
+| De-duplicated burst / Timeout with enough frames | Lane B, `CaptureCollectorTests.testTimeoutWithEnoughFramesFinishesWithTheCount` | written, not compiled |
+| De-duplicated burst / Timeout with too few | Lane B, `CaptureCollectorTests.testTimeoutWithTooFewFramesNamesTheDominantReason` | written, not compiled |
+| Calibration is required / Calibration never arrives | Lane B, `CaptureCollectorTests.testCalibrationMissingForThreeSecondsAbortsAndKeepsNothing` | written, not compiled |
+| Frame budget / Typical 640x480 burst | Lane B, `FramePlanTests.testTypical640x480BurstIsFloat32AtThirty` | written, not compiled |
+| Frame budget / Oversized depth maps | Lane B, `FramePlanTests.testOversized1024x1024BurstIsFloat16AtTwentyFour` | written, not compiled |
+| Frame budget / Nothing fits | Lane B, `FramePlanTests.testNothingFitsIsABudgetError`; `testNeverGoesBelowTwelveFrames` | written, not compiled |
+| Depth values passed through / Row padding is honoured | Lane B, `DepthMapTests.testPaddedBytesPerRowYieldsTheLogicalRowsInOrder` | written, not compiled |
+| Depth values passed through / Invalid samples survive | Lane B, `DepthMapTests.testInvalidSamplesSurvive` (the extractor test carries NaN, 0, −1 and infinity); the real `AVDepthData` conversion stays manual | written, not compiled |
+| Live preview is display-only / Preview mirroring does not leak into the bundle | Lane B, `CaptureBundleWriterTests.testPreviewMirroringDoesNotLeakIntoTheBundle` | written, not compiled |
+| Diagnostics / Fields are formatted from a candidate frame | Lane B, `DiagnosticsSnapshotTests.testFieldsAreFormattedFromTheRecordedValues` | written, not compiled |
+| Diagnostics / Missing calibration is explicit | Lane B, `DiagnosticsSnapshotTests.testMissingCalibrationIsExplicit`; `testNoTokenHostOrSubjectIsIncluded` covers the privacy clause | written, not compiled |
+| Diagnostics / Read off a real device **[Device]** | Manual: Diagnostics screen during a live session; values go into section 3 | pending owner (device) |
+| Diagnostics / Live capture on a real face **[Device]** | Manual `tests.md` "Gate behaviour" and "Live capture" | pending owner (device) |
+
+### 2.4 `ios-scan-delivery`
+
+| Requirement / Scenario | Lane and evidence | Result |
+| :--- | :--- | :--- |
+| Save first, send second / Name sanitising | Lane B, `CaptureStoreTests.testNameSanitising` | written, not compiled |
+| Save first, send second / Capture survives a failed send | Lane B, `CaptureStoreTests.testAFailedSendLeavesTheFileAndDoesNotMarkItSent`; app order is save then `ScanClient.send` | written, not compiled |
+| Save first, send second / Protection and backup flags **[Device]** | Manual: Files/resource values on the phone; the code sets `.complete` and `isExcludedFromBackup` | pending owner (device) |
+| Host and token / Valid hosts | Lane B, `HostURLTests.testValidHostsAreAcceptedAndNormalised`, `testPathAndTrailingSlashAreStripped` | written, not compiled |
+| Host and token / Invalid hosts | Lane B, `HostURLTests.testInvalidHostsAreRejectedWithAMessage`, `testSchemeMustBeHTTPOrHTTPS` | written, not compiled |
+| Host and token / Token round trip **[Device]** | Manual: save, relaunch, read; Keychain implementation uses `WhenUnlockedThisDeviceOnly` | pending owner (device) |
+| Consent gate / Consent off | Lane B, `CaptureReadinessTests.testConsentOffDisablesStartWithAReason`; the Start button binds to `readiness.canStart` | written, not compiled |
+| Consent gate / No other privacy keys | Lane A, `PlistTest.test_usage_descriptions_are_exactly_camera_and_local_network`, `test_no_other_privacy_permission_is_requested` | pass (sandbox) |
+| Upload request / Request shape | Lane B, `ScanClientTests.testRequestShape` (URLProtocol stub) | written, not compiled |
+| Upload request / No automatic retry | Lane B, `ScanClientTests.testNoAutomaticRetryOn429` | written, not compiled |
+| Every response mapped / Success | Lane B, `ScanResponseTests.testSuccessCarriesIdPathAndMetrics` | written, not compiled |
+| Every response mapped / Low coverage | Lane B, `ScanResponseTests.testLowCoverageShowsBothNumbersAndAdvice` | written, not compiled |
+| Every response mapped / Gate closed and wrong token | Lane B, `ScanResponseTests.testGateClosedAndWrongToken`, `testTokenNotConfigured` | written, not compiled |
+| Every response mapped / Unknown status | Lane B, `ScanResponseTests.testUnknownStatusWithNonJSONDoesNotCrash`; `testTooLargeBusyAndServerError` and `testBundleAndQualityCodes` cover the other codes | written, not compiled |
+| Every response mapped / Token never echoed | Lane B, `ScanResponseTests.testTheTokenNeverAppearsInAnyMessage`; Lane A `SecretLoggingTest.test_no_log_statement_mentions_a_token`, `test_kit_uses_os_logger_with_fixed_messages` | written, not compiled; pass (sandbox) for the source-level guard |
+| Network failures / Unreachable host | Lane B, `ScanResponseTests.testNetworkErrorMappings` | written, not compiled |
+| Network failures / Local network permission hint | Lane B, `ScanResponseTests.testNetworkErrorMappings` (offline branch names Settings and Local Network) | written, not compiled |
+| Network failures / First send on a real LAN **[Device]** | Manual `tests.md` "Send over the LAN" | pending owner (device) |
+| Share a saved capture / Shared file is the saved file | Lane B, `ShareItemTests.testSharedFileIsTheSavedFileUnchanged` | written, not compiled |
+| Share a saved capture / Offline import **[Device]** | Manual `tests.md` "Offline path" | pending owner (device) |
+
+## 3. Resolved Assumptions & Empirical Proof
+
+Only items actually checked in this run are called resolved. Everything else is carried forward from `research.md` exactly as open.
+
+| Assumption from `research.md` | How checked here | Result |
+| :--- | :--- | :--- |
+| The Mac bytes are pinned by the written spec, not by the reader | `tests/test_ios_writer_vector.py` regenerates the fixture with an independent encoder that never imports `scan_bundle`; `test_regeneration_reproduces_the_checked_in_bytes_and_json` passes | **Resolved (sandbox)**: the checked-in `.bin`/`.json` are reproducible byte for byte |
+| `scan_bundle.read_bundle` accepts the vector | `test_read_bundle_accepts_the_vector_and_matches_the_json` passes; metadata, vertices, shapes, dtypes, poses, intrinsics and depth all match the JSON | **Resolved (sandbox)** |
+| Column-major poses and row-major intrinsics are visible in the stored bytes | `test_poses_are_column_major_with_translation_in_floats_12_to_14` and `test_intrinsics_are_row_major_with_cx_and_cy_at_the_python_indices` pass | **Resolved (sandbox)** |
+| A changed payload byte is a CRC failure, and `depth_mirrored` changes only metadata/`meta_len`/CRC | `test_a_flipped_payload_byte_is_a_crc_mismatch` and `test_depth_mirrored_only_changes_metadata_length_and_crc` pass | **Resolved (sandbox)** |
+| The iOS tree can be checked without a Swift compiler | all 16 `tests/test_ios_project_files.py` checks pass (imports, manifests, plist, secrets, ignore rules, README, logging, colours) | **Resolved (sandbox)** |
+| This sandbox cannot build Swift | `command -v swift swiftc xcodebuild xcodegen` printed nothing | **Resolved (sandbox)**: no Swift claim is made |
+| Depth calibration is non-nil and matches the depth grid | needs the phone and the Diagnostics screen | **Open**, carried forward |
+| The depth map is aligned to the anchor's grid | needs the sticker test and the on-device alignment check | **Open**, carried forward |
+| Consecutive `ARFrame`s repeat a depth map | the collector de-duplicates regardless; the printed frame rate is still needed | **Open**, carried forward |
+| Depth is 640x480 on the owner's phone | needs the Diagnostics screen | **Open**, carried forward |
+| `converting(toDepthDataType:)` yields metres | needs a device run | **Open**, carried forward |
+| `isDepthDataFiltered` is meaningful for ARKit depth | needs the Diagnostics screen | **Open**, carried forward |
+| `NSAllowsLocalNetworking` is needed only for `.local` hosts | needs the raw-IP and `.local` device runs | **Open**, carried forward |
+| The first request shows the local-network prompt | needs the first device send | **Open**, carried forward |
+| iOS 18.4 local-network errors do not affect this phone | needs the actual phone | **Open**, carried forward |
+| Keychain works under a Personal Team | needs the phone | **Open**, carried forward |
+| `Float16` is available in the owner's Xcode/device | needs the first `swift test` / build | **Open**, carried forward |
+| XcodeGen output builds with no manual edits | needs `xcodegen` on the Mac | **Open**, carried forward |
+| The owner's iOS/Xcode versions | unknown; deployment target is iOS 17.0 pending | **Open**, carried forward |
+| Per-vertex agreement can detect a mirrored map off centre | unit test is written; the first device run decides | **Open**, carried forward |
+| The gate constants admit a good face | unverified defaults; tune from Diagnostics | **Open**, carried forward |
+
+There are no first-device facts to record yet: task 8.3 is untouched.
+
+## 4. Nomenclature & Code Symbol Audit
+
+| Glossary term (`research.md`) | Final code symbol | Location | Compliant? |
+| :--- | :--- | :--- | :--- |
+| Capture bundle (never "app bundle") | `CaptureBundleWriter`, `.cscn`, `CaptureMetadata` | `ios/CarverScanKit/Sources/CarverScanKit/CaptureBundleWriter.swift`, `BundleTypes.swift` | Yes; the app bundle is only `PRODUCT_BUNDLE_IDENTIFIER`/`Info.plist` |
+| Depth frame (map + poses, not an `ARFrame`) | `CandidateFrame` (contains `depth`, both poses, timestamp) | `BundleTypes.swift` | Yes |
+| Capture session (not `ARSession`) | `CaptureCollector`, `AppModel.beginCapture` | `CaptureCollector.swift`, `AppModel.swift` | Yes; `ARSession` is only the driver type |
+| Kit | `CarverScanKit` target; no ARKit/UIKit/SwiftUI imports | `ios/CarverScanKit/` | Yes, guarded by `KitImportsTest` |
+| Host | `HostURL.parse`, `Settings.host` | `HostURL.swift`, `Settings.swift` | Yes |
+| Token | `TokenStore`, `KeychainTokenStore`, `X-Scan-Token` | `Settings.swift`, `ScanClient.swift` | Yes; never in `UserDefaults` or a message |
+| Face space | `faceVertices`, `anchorWorldFromFace`, `facePoint` | `BundleTypes.swift`, `Geometry.swift` | Yes |
+| Reference dimensions | `referenceWidth`/`referenceHeight`, `ref_width`/`ref_height` | `BundleTypes.swift`, `CaptureBundleWriter.swift` | Yes |
+| Alignment check | `AlignmentCheck`, `AlignmentState`, `DepthAgreement` | `AlignmentCheck.swift`, `DepthAgreement.swift` | Yes; display-only, never writes `Settings` |
+| Personal Team | README only; no team ID in `project.yml` | `ios/project.yml`, `ios/README.md` | Yes |
+| Writer | `CaptureBundleWriter` (Swift); `make_ios_writer_vector.py` (independent Python encoder) | both, plus `scan_bundle.read_bundle` as the reader | Yes |
+
+One deliberate naming note: `CaptureShareItem` is a Kit value type, not a SwiftUI `Transferable`; the view passes its `URL` to `ShareLink`, so the Kit keeps no UI dependency.
+
+## 5. Verbatim Execution Logs (Lane A)
+
+Logs are kept under the git-ignored `logs/ios-scan-verify/` directory.
+
+### 5.1 Narrow vector + project-file tests
+
+```
+$ scripts/safe-test.sh tests/test_ios_writer_vector.py tests/test_ios_project_files.py
+safe-test: available_mb=5365 threshold_mb=4608
+... 25 tests ...
+----------------------------------------------------------------------
+Ran 25 tests in 0.047s
+
+OK
+safe-test: status=0 peak_rss_mb=34 wall_s=0 tier=default
+```
+
+Note on task 1.4: the intended red run was performed by the scaffolding pass before
+group 2 (the vector) and group 3 (the `ios/` tree) existed, and is recorded in
+`tasks.md`. It is not repeated here because that would mean deleting the committed
+artifacts; the green runs above cover the same files after implementation.
+
+### 5.2 Narrow three-file run (before the expensive tiers)
+
+```
+$ scripts/safe-test.sh tests/test_ios_writer_vector.py tests/test_ios_project_files.py tests/test_module_structure.py
+safe-test: waiting for /tmp/carving-sim-test.lock
+safe-test: available_mb=5346 threshold_mb=4608
+... 38 tests, all ok ...
+----------------------------------------------------------------------
+Ran 38 tests in 9.508s
+
+OK
+safe-test: status=0 peak_rss_mb=99 wall_s=10 tier=default
+```
+
+### 5.3 Default tier (once)
+
+Full log: `logs/ios-scan-verify/default-tier.log`.
+
+```
+$ scripts/safe-test.sh
+... 593 tests, 28 skipped ...
+----------------------------------------------------------------------
+Ran 593 tests in 382.184s
+
+OK (skipped=28)
+safe-test: status=0 peak_rss_mb=1113 wall_s=383 tier=default
+```
+
+Limits are `peak_rss_mb <= 1536` and `wall_s <= 600`; both met.
+
+### 5.4 Node lane (once)
+
+Full log: `logs/ios-scan-verify/node-lane.log`.
+
+```
+$ scripts/safe-test.sh --node
+1..90
+# tests 90
+# suites 0
+# pass 89
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 309409.600568
+safe-test: status=0 peak_rss_mb=799 wall_s=311 tier=default
+```
+
+### 5.5 OpenSpec validation
+
+```
+$ openspec validate add-ios-face-scan-app --strict
+Change 'add-ios-face-scan-app' is valid
+```
+
+## 6. Landed Tech Footprint & Patterns
+
+| Adopted pattern / technology (`research.md`) | Implementation file(s) | Verification |
+| :--- | :--- | :--- |
+| `ARSession` + `ARFaceTrackingConfiguration`, copy out and drop the `ARFrame` | `ios/CarverScan/ARSessionDriver.swift` | written, not compiled (Lane C) |
+| Pure `CarverScanKit` package testable without a phone | `ios/CarverScanKit/Package.swift`, `Sources/CarverScanKit/` | written, not compiled (Lane B) |
+| Frame gate with named, tunable constants | `FrameGate.swift`; constants exposed in `FrameGateTests` | written, not compiled |
+| Depth agreement doubles as the mirror detector, display-only | `DepthAgreement.swift`, `AlignmentCheck.swift` | written, not compiled |
+| Streaming writer with a running CRC and temp-file-then-move | `CRC32.swift`, `CaptureBundleWriter.swift` | written, not compiled; vector bytes pass (Lane A) |
+| Frame budget by dtype, then count | `FramePlan.swift` | written, not compiled |
+| Save first, `URLSession` upload from file, no retry | `CaptureStore.swift`, `ScanClient.swift` | written, not compiled |
+| Keychain token, `WhenUnlockedThisDeviceOnly` | `Settings.swift` | written, not compiled; device round trip pending |
+| XcodeGen project, Swift 5 language mode | `ios/project.yml` | written, not compiled (Lane C) |
+| Independent Python encoder + text-level `ios/` guards | `scripts/make_ios_writer_vector.py`, `tests/test_ios_writer_vector.py`, `tests/test_ios_project_files.py` | pass (sandbox) |
+
+## 7. Invalidated Hypotheses & Mid-Build Adjustments
+
+| Original belief | What proved wrong | Final resolution |
+| :--- | :--- | :--- |
+| The Swift code would be compiled in this run | No Swift toolchain exists in the sandbox | Swift is written but uncompiled; Lane B/C belong to the owner. One fix-up round is expected and was planned for in `architecture.md`. |
+| Every [Linux] task implies a verified build | The [Linux] Swift tasks are authoring tasks only | They are ticked as **written, uncompiled**, never as verified. |
+
+No code-level hypothesis from `architecture.md` was invalidated: the format, gate, plan, writer, delivery and privacy decisions all survived static review and the Python parity tests. What remains untested is exactly what needs Apple's compiler and hardware.
+
+## 8. Implementation-Discovered Deferrals
+
+- **First Swift compile and app build**: deferred to the owner's Mac (Lane B and C). The Kit API is intentionally small and plain to keep the expected fix-up round short.
+- **All camera, Keychain, file-protection, local-network and orientation behaviour**: deferred to the owner's Face ID iPhone (task 8.3).
+- **No attempt was made to render the UI**: there is no Xcode or Simulator here, and the handoff forbids inventing screenshots. The views follow `design.md` for the owner's device review.
+
+## 9. Quick Re-Verification
+
+```bash
+cd <repo-root>
+scripts/safe-test.sh tests/test_ios_writer_vector.py tests/test_ios_project_files.py
+```
+
+Expected: `Ran 25 tests ... OK`, `safe-test: status=0`.
+
+On the owner's Mac:
+
+```bash
+cd ios/CarverScanKit && swift test
+cd ../ && xcodegen
+xcodebuild -project CarverScan.xcodeproj -scheme CarverScan \
+  -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```

@@ -72,6 +72,15 @@ biometric data) that `GET /api/presets` lists and the editor places like any
 other target. The relief is single-view: the face must face the camera, so open
 mouths, undercuts and the back of the head are not captured.
 
+## iPhone app
+
+The phone side lives in [`ios/`](ios/README.md): a small SwiftUI app plus the
+`CarverScanKit` package that captures a TrueDepth burst, writes the `CSCN` v1
+bundle and sends it to `POST /api/scans`. `ios/README.md` has the ordered
+first-run steps and the two server variables (`CARVER_ALLOW_SCAN_UPLOAD` and
+`CARVER_SCAN_TOKEN`). The app is built and run on the owner's Mac and iPhone; it
+is not part of the Python test tier.
+
 ## Tests
 
 ```bash
