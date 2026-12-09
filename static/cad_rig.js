@@ -126,7 +126,7 @@ export class CadCarverRig {
 
     this.materials = createSceneMaterials();
     this.machineDetail = options.machineDetail === 'tool' ? 'tool' : 'full';
-    this.ghostsVisible = true;
+    this.ghostsVisible = false;
     this.machineFailed = false;
     this.loaded = false;
     this.loadError = null;

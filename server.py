@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -48,7 +48,7 @@ import kinematics
 import stock_geometry
 import target_placement
 import toolpath_sim
-from server_support import ROOT, SERVICE_NAME, VERSION
+from server_support import ROOT, SERVICE_NAME, VERSION, scan_upload
 from server_support.collision_report import _collision_report, _write_collision_log
 from server_support.encoding import _encode_mesh, _encode_trajectory
 from server_support.models import SimulationRequest
@@ -57,25 +57,18 @@ from server_support.vendor import mount_three
 
 STATIC_DIR = ROOT / "static"
 
-
 THREE_DIR = ROOT / "node_modules" / "three"
-
 
 PRESET_DIR = ROOT / "presets"
 
-
 PRESETS_DIR = PRESET_DIR
 
-
 LOGGER = logging.getLogger(SERVICE_NAME)
-
 
 # Upload limits advertised to static/upload.js through GET /api/health.
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
-
 ACCEPTED_FORMATS = [".stl", ".obj", ".3mf"]
-
 
 PRESET_LABELS = {"base_head": "Base Head", "demo_head": "Demo Head (face-up)"}
 
@@ -148,7 +141,8 @@ def _resolve_preset_mesh(mesh_path: str) -> str:
                 }
             ]
         )
-    return candidate.relative_to(ROOT).as_posix()
+    # Report ``presets/<name>`` even when the configured directory is elsewhere.
+    return (Path("presets") / candidate.relative_to(presets)).as_posix()
 
 
 def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
@@ -686,6 +680,11 @@ def sculpt_and_sim_job_cancel(job_id: str, response: Response) -> dict[str, Any]
             return {"job_id": job_id, "status": "cancelling"}
         del _JOBS[job_id]
         return {"job_id": job_id, "status": "deleted"}
+
+
+@app.post("/api/scans", status_code=201)
+async def upload_scan(request: Request) -> Response:
+    return await scan_upload.handle(request, PRESET_DIR)
 
 
 mount_three(app, THREE_DIR, ROOT / "package.json")

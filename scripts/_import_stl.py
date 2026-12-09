@@ -30,6 +30,8 @@ ALLOWED_SOURCE_META_KEYS = (
     "generator_evidence",
     "subject",
     "consent",
+    "expression",
+    "device",
     "licence",
     "licence_notes",
 )
@@ -49,6 +51,38 @@ def validate_source_meta(source_meta: Mapping[str, Any] | None) -> dict[str, Any
             + ", ".join(ALLOWED_SOURCE_META_KEYS)
         )
     return dict(source_meta)
+
+
+_SOURCE_OVERRIDE_KEYS = ("path", "sha256")
+
+
+def validate_source_override(
+    source_override: Mapping[str, Any] | None,
+) -> dict[str, str] | None:
+    """Validate the optional ``source`` override: exactly ``path`` and ``sha256``."""
+
+    if source_override is None:
+        return None
+    if not isinstance(source_override, Mapping):
+        raise ValueError("source_override must be a mapping with path and sha256")
+    keys = set(source_override)
+    missing = sorted(set(_SOURCE_OVERRIDE_KEYS) - keys)
+    extra = sorted(keys - set(_SOURCE_OVERRIDE_KEYS))
+    if missing or extra:
+        raise ValueError(
+            "source_override must hold exactly path and sha256"
+            + (f"; missing {missing}" if missing else "")
+            + (f"; unexpected {extra}" if extra else "")
+        )
+    path = source_override["path"]
+    sha256 = source_override["sha256"]
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("source_override['path'] must be a non-empty string")
+    if not isinstance(sha256, str) or len(sha256) != 64:
+        raise ValueError("source_override['sha256'] must be a 64-character hex digest")
+    if any(character not in "0123456789abcdef" for character in sha256.lower()):
+        raise ValueError("source_override['sha256'] must be hexadecimal")
+    return {"path": path, "sha256": sha256.lower()}
 
 #: 10k faces is about 300x lighter than the 77,886-face source, and this import
 #: verifies the deviation instead of trusting the face budget alone.
@@ -109,6 +143,41 @@ def _require_solid(mesh: trimesh.Trimesh, label: str) -> None:
         raise ValueError(f"{label} winding is inconsistent")
     if float(mesh.volume) <= 0.0:
         raise ValueError(f"{label} does not enclose a positive volume")
+
+
+#: fast_simplification aggressions tried in order. 7 is its default; the quadric
+#: collapse does not promise a manifold result, and on a real TrueDepth relief
+#: it can fold two flaps onto one rim edge. A gentler pass that still reaches
+#: the face budget usually stays closed, so each is tried before giving up.
+DECIMATION_AGGRESSIONS = (7, 6, 5, 4)
+
+
+def decimate_solid(mesh: trimesh.Trimesh, face_count: int) -> trimesh.Trimesh:
+    """Decimate to at most ``face_count`` faces, keeping a closed solid.
+
+    Returns the first aggression's result that is watertight, consistently
+    wound and within the budget; raises ``ValueError`` when none is.
+    """
+
+    for aggression in DECIMATION_AGGRESSIONS:
+        reduced = mesh.simplify_quadric_decimation(
+            face_count=int(face_count), aggression=aggression
+        )
+        reduced = trimesh.Trimesh(
+            vertices=np.asarray(reduced.vertices, dtype=np.float64),
+            faces=np.asarray(reduced.faces, dtype=np.int64),
+            process=False,
+        )
+        if (
+            reduced.is_watertight
+            and reduced.is_winding_consistent
+            and len(reduced.faces) <= int(face_count)
+        ):
+            return reduced
+    raise ValueError(
+        f"no decimation to {int(face_count)} faces stayed watertight "
+        f"(aggressions tried: {', '.join(map(str, DECIMATION_AGGRESSIONS))})"
+    )
 
 
 def load_stl_mesh(source: Path) -> trimesh.Trimesh:
@@ -209,28 +278,27 @@ def import_stl(
     max_hausdorff_mm: float = MAX_HAUSDORFF_MM,
     samples: int = MIN_HAUSDORFF_SAMPLES,
     source_meta: Mapping[str, Any] | None = None,
+    source_override: Mapping[str, Any] | None = None,
 ) -> tuple[Path, Path]:
     """Decimate ``source_path``, verify it, and write ``<name>.stl`` + sidecar.
 
     Nothing is written unless every check passes, and both outputs are replaced
     atomically after the decimation has been verified. ``source_meta`` is merged
     into the sidecar's ``source`` block; its keys are allow-listed and an
-    unknown key aborts before any work.
+    unknown key aborts before any work. ``source_override`` replaces exactly the
+    ``path`` and ``sha256`` of that block (a scan names its bundle, not the
+    temporary STL); when it is ``None`` the output is unchanged.
     """
 
     meta = validate_source_meta(source_meta)
+    override = validate_source_override(source_override)
     if target_faces <= 0:
         raise ValueError("--target-faces must be a positive integer")
     source = Path(source_path)
     raw = load_stl_mesh(source)
     faces_before = len(raw.faces)
 
-    decimated = raw.simplify_quadric_decimation(face_count=int(target_faces))
-    decimated = trimesh.Trimesh(
-        vertices=np.asarray(decimated.vertices, dtype=np.float64),
-        faces=np.asarray(decimated.faces, dtype=np.int64),
-        process=False,
-    )
+    decimated = decimate_solid(raw, int(target_faces))
     _require_solid(decimated, "decimated mesh")
     if len(decimated.faces) > target_faces:
         raise ValueError(
@@ -259,6 +327,9 @@ def import_stl(
         "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "licence": meta.get("licence", "unverified"),
     }
+    if override is not None:
+        source_block["path"] = override["path"]
+        source_block["sha256"] = override["sha256"]
     for key in ALLOWED_SOURCE_META_KEYS:
         if key in meta:
             source_block[key] = meta[key]

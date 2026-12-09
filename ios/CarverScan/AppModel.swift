@@ -1,0 +1,377 @@
+import AVFoundation
+import CarverScanKit
+import Combine
+import Foundation
+import SwiftUI
+import UIKit
+import os
+
+/// The app's glue: it owns the settings, the session driver, the collector and
+/// the saved captures, and exposes plain values to the SwiftUI views.
+final class AppModel: ObservableObject {
+    let settings: Settings
+    let tokenStore: TokenStore
+
+    private let captureStore: CaptureStore?
+    private let driver = ARSessionDriver()
+    private let previewRenderer = PreviewRenderer()
+    private let logger = Logger(subsystem: "com.example.carverscan", category: "capture")
+
+    private var collector: CaptureCollector?
+    private var latestFrame: CandidateFrame?
+    /// Capture timestamps of the last 60 *distinct* depth maps, recorded for every
+    /// frame (not throttled) so the measured depth rate reflects the sensor.
+    private var depthTimestamps: [TimeInterval] = []
+    private var lastDepthSeenAt = Date.distantPast
+    private var lastDiagnosticsAt = Date.distantPast
+
+    @Published var host: String {
+        didSet {
+            settings.host = host
+            hostError = Self.validationMessage(for: host)
+        }
+    }
+    @Published var subject: String {
+        didSet { settings.subject = subject }
+    }
+    @Published var expression: String {
+        didSet { settings.expression = expression }
+    }
+    @Published var consent: Bool {
+        didSet { settings.consent = consent }
+    }
+    @Published var depthMirrored: Bool {
+        didSet { settings.depthMirrored = depthMirrored }
+    }
+    @Published var token: String
+
+    @Published var hostError: String?
+    @Published var statusText = "Ready"
+    @Published var frameCount = 0
+    @Published var isCapturing = false
+    @Published var captures: [CaptureItem] = []
+    @Published var diagnostics: DiagnosticsSnapshot?
+    @Published var alignment: AlignmentState = .noDepth
+    @Published var previewImage: Image?
+    @Published var result: ScanResult?
+    @Published var sendingURL: URL?
+
+    init() {
+        let settings = Settings()
+        self.settings = settings
+        let tokenStore = KeychainTokenStore()
+        self.tokenStore = tokenStore
+        self.host = settings.host
+        self.subject = settings.subject
+        self.expression = settings.expression
+        self.consent = settings.consent
+        self.depthMirrored = settings.depthMirrored
+        self.token = tokenStore.load() ?? ""
+        self.captureStore = try? CaptureStore()
+        self.hostError = Self.validationMessage(for: settings.host)
+
+        driver.onFrame = { [weak self] frame, pixelBuffer in
+            self?.receive(frame: frame, pixelBuffer: pixelBuffer)
+        }
+        refreshCaptures()
+    }
+
+    // MARK: - Readiness
+
+    var readiness: CaptureReadiness {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        let permission = status != .denied && status != .restricted
+        return CaptureReadiness.check(
+            consent: consent,
+            permission: permission,
+            supported: ARSessionDriver.isSupported
+        )
+    }
+
+    var startDisabledReason: String? {
+        isCapturing ? nil : readiness.reason
+    }
+
+    // MARK: - Capture
+
+    func startCapture() {
+        guard !isCapturing else { return }
+        let readiness = readiness
+        guard readiness.canStart else {
+            statusText = readiness.reason ?? "Cannot start."
+            return
+        }
+        requestCameraPermission { [weak self] granted in
+            guard let self else { return }
+            guard granted else {
+                self.statusText = "Camera access is denied. Allow it in Settings."
+                return
+            }
+            self.beginCapture()
+        }
+    }
+
+    func cancelCapture() {
+        stopCapture(message: "Cancelled")
+    }
+
+    private func beginCapture() {
+        let collector = CaptureCollector()
+        collector.start(at: Date.timeIntervalSinceReferenceDate)
+        self.collector = collector
+        latestFrame = nil
+        frameCount = 0
+        isCapturing = true
+        alignment = .noDepth
+        diagnostics = nil
+        depthTimestamps.removeAll()
+        lastDepthSeenAt = Date()
+        statusText = "Hold steady"
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        driver.start()
+    }
+
+    private func stopCapture(message: String) {
+        driver.stop()
+        isCapturing = false
+        collector = nil
+        statusText = message
+    }
+
+    private func receive(frame: CandidateFrame, pixelBuffer: CVPixelBuffer?) {
+        latestFrame = frame
+        if let depth = frame.depth, !depth.isEmpty,
+           frame.depthTimestamp != depthTimestamps.last {
+            depthTimestamps.append(frame.depthTimestamp)
+            if depthTimestamps.count > 60 {
+                depthTimestamps.removeFirst(depthTimestamps.count - 60)
+            }
+            lastDepthSeenAt = Date()
+        }
+        if let depth = frame.depth, !depth.isEmpty, frame.isTracked {
+            let unmirrored = DepthAgreement.measure(frame: frame, mirrored: false)
+            let mirrored = DepthAgreement.measure(frame: frame, mirrored: true)
+            alignment = AlignmentCheck.evaluate(
+                unmirrored: unmirrored, mirrored: mirrored
+            )
+            updateDiagnostics(for: frame)
+        }
+        if let pixelBuffer, let image = previewRenderer.image(from: pixelBuffer) {
+            previewImage = image
+        }
+
+        guard isCapturing, let collector else { return }
+        let event = collector.offer(
+            frame, at: Date.timeIntervalSinceReferenceDate
+        )
+        frameCount = collector.frames.count
+        switch event {
+        case .collecting:
+            // Video frames without a fresh depth map would flip the line to
+            // "No depth yet" many times a second; only show that after a pause.
+            if frame.depth != nil || Date().timeIntervalSince(lastDepthSeenAt) > 1 {
+                statusText = gateAdvice(frame)
+            }
+        case .finished(let frames):
+            finishCapture(frames)
+        case .failed(let failure):
+            stopCapture(message: failure.message)
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
+    }
+
+    private func finishCapture(_ frames: [CandidateFrame]) {
+        driver.stop()
+        isCapturing = false
+        collector = nil
+        guard let last = frames.last else {
+            statusText = "No usable frames were collected."
+            return
+        }
+        guard let captureStore else {
+            statusText = "The app's Documents directory is unavailable."
+            return
+        }
+        do {
+            let plan = try FramePlan.make(
+                width: last.width,
+                height: last.height,
+                requestedFrames: frames.count
+            )
+            var planned = Array(frames.prefix(plan.frameCount))
+            for index in planned.indices {
+                planned[index].dtype = plan.dtype
+            }
+            let metadata = settings.metadata(
+                capturedAt: Date(),
+                device: "\(UIDevice.current.model)/TrueDepth"
+            )
+            let writer = try CaptureBundleWriter(
+                frames: planned,
+                vertices: last.faceVertices,
+                metadata: metadata
+            )
+            let data = try writer.data()
+            let item = try captureStore.save(data, metadata: metadata)
+            statusText = "Saved \(planned.count) frames as \(item.expression)"
+            refreshCaptures()
+            logger.info("capture finished")
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        } catch {
+            statusText = error.localizedDescription
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
+    }
+
+    private func updateDiagnostics(for frame: CandidateFrame) {
+        let now = Date()
+        guard now.timeIntervalSince(lastDiagnosticsAt) >= 0.25 else { return }
+        lastDiagnosticsAt = now
+        diagnostics = DiagnosticsSnapshot.make(
+            frame: frame,
+            isDepthDataFiltered: driver.lastDepthWasFiltered,
+            depthFrameRate: measuredFrameRate()
+        )
+    }
+
+    private func measuredFrameRate() -> Double {
+        guard let first = depthTimestamps.first,
+              let last = depthTimestamps.last,
+              depthTimestamps.count >= 2,
+              last > first else {
+            return 0
+        }
+        return Double(depthTimestamps.count - 1) / (last - first)
+    }
+
+    private func gateAdvice(_ frame: CandidateFrame) -> String {
+        switch FrameGate().evaluate(frame) {
+        case .admitted:
+            return "Hold steady"
+        case .rejected(let reason):
+            return reason.advice
+        }
+    }
+
+    private func requestCameraPermission(completion: @escaping (Bool) -> Void) {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            completion(true)
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                DispatchQueue.main.async { completion(granted) }
+            }
+        default:
+            completion(false)
+        }
+    }
+
+    // MARK: - Captures and delivery
+
+    func refreshCaptures() {
+        if let captureStore {
+            captures = (try? captureStore.list()) ?? []
+        } else {
+            captures = []
+        }
+    }
+
+    func send(_ item: CaptureItem) {
+        guard sendingURL == nil else { return }
+        guard let hostURL = try? HostURL.parse(host) else {
+            result = ScanResult(
+                kind: .failure,
+                message: hostError ?? "Enter the Mac's address in Settings."
+            )
+            return
+        }
+        guard !token.isEmpty else {
+            result = ScanResult(
+                kind: .failure,
+                message: "Enter the scan token in Settings."
+            )
+            return
+        }
+
+        sendingURL = item.url
+        let client = ScanClient(
+            host: hostURL,
+            token: token,
+            session: URLSession(configuration: .default)
+        )
+        client.send(fileURL: item.url) { [weak self] outcome in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.sendingURL = nil
+                if let captureStore = self.captureStore {
+                    _ = try? captureStore.mark(
+                        item, as: outcome.isSuccess ? .sent : .failed
+                    )
+                }
+                self.refreshCaptures()
+                self.result = outcome
+                UINotificationFeedbackGenerator().notificationOccurred(
+                    outcome.isSuccess ? .success : .error
+                )
+            }
+        }
+    }
+
+    func delete(_ item: CaptureItem) {
+        do {
+            try captureStore?.delete(item)
+            refreshCaptures()
+        } catch {
+            statusText = error.localizedDescription
+        }
+    }
+
+    func saveToken() {
+        do {
+            try tokenStore.save(token)
+            statusText = "Token saved to the Keychain."
+        } catch {
+            statusText = error.localizedDescription
+        }
+    }
+
+    // MARK: - Validation
+
+    private static func validationMessage(for host: String) -> String? {
+        guard !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        do {
+            _ = try HostURL.parse(host)
+            return nil
+        } catch {
+            return (error as? LocalizedError)?.errorDescription
+                ?? "That address is not valid."
+        }
+    }
+}
+
+extension GateReason {
+    /// Words for the capture screen, paired with a symbol in the view.
+    var advice: String {
+        switch self {
+        case .notTracked: return "Face not tracked"
+        case .noDepth: return "No depth yet"
+        case .noCalibration: return "Depth calibration missing"
+        case .tooClose: return "Too close"
+        case .tooFar: return "Too far"
+        case .turnedAway: return "Turn toward the camera"
+        case .lowAgreement: return "Depth does not match the face"
+        }
+    }
+}
+
+extension SendState {
+    var label: String {
+        switch self {
+        case .notSent: return "Not sent"
+        case .sent: return "Sent"
+        case .failed: return "Failed"
+        }
+    }
+}

@@ -39,6 +39,48 @@ Regenerate the committed CAD artifacts after a STEP revision:
 .venv-cad/bin/python scripts/extract_machine.py
 ```
 
+## Face scan pipeline
+
+A Face ID iPhone (a follow-up iOS change) can post raw TrueDepth depth frames, or
+you can import an AirDropped bundle with the CLI; either way the Mac does all the
+geometry and writes a normal preset. The container is fixed by
+[`specs/face-scan-capture-bundle/spec.md`](openspec/changes/add-face-scan-relief-pipeline/specs/face-scan-capture-bundle/spec.md):
+`CSCN` magic, `u16` version 1, a JSON metadata block (`subject`, `consent` must
+be `true`, `captured_at`, optional `expression`/`device`/`depth_mirrored`), the
+face vertices, 1-60 frame records (depth map, intrinsics at a reference
+resolution, `anchor_world_from_face` and `camera_world_from_camera`) and a
+trailing CRC-32. Depth is CV-style (+Z forward), the poses are ARKit-style, and
+only `depth_mirrored` is a reader-side switch. Import without a server:
+
+```bash
+.venv/bin/python scripts/scan_to_preset.py tests/fixtures/scan_bundle_golden.bin --out-dir presets/
+```
+
+The upload route is disabled unless both variables are set, and the token is a
+shared secret that gates **only** this route (the rest of the API, including
+simulation and `presets/`, has no authentication, so keep it on a trusted
+network):
+
+```bash
+CARVER_ALLOW_SCAN_UPLOAD=1 CARVER_SCAN_TOKEN=<secret> .venv/bin/uvicorn server:app --host 0.0.0.0 --port 8000
+curl -H "X-Scan-Token: <secret>" -H "Content-Type: application/octet-stream" \
+  --data-binary @bundle.bin http://127.0.0.1:8000/api/scans
+```
+
+The result is a `presets/scan_*.{stl,json}` preset (git-ignored: personal
+biometric data) that `GET /api/presets` lists and the editor places like any
+other target. The relief is single-view: the face must face the camera, so open
+mouths, undercuts and the back of the head are not captured.
+
+## iPhone app
+
+The phone side lives in [`ios/`](ios/README.md): a small SwiftUI app plus the
+`CarverScanKit` package that captures a TrueDepth burst, writes the `CSCN` v1
+bundle and sends it to `POST /api/scans`. `ios/README.md` has the ordered
+first-run steps and the two server variables (`CARVER_ALLOW_SCAN_UPLOAD` and
+`CARVER_SCAN_TOKEN`). The app is built and run on the owner's Mac and iPhone; it
+is not part of the Python test tier.
+
 ## Tests
 
 ```bash

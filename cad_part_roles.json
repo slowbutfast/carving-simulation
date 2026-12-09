@@ -1,7 +1,10 @@
 {
   "schema_version": 1,
-  "description": "Ordered prefix -> link rules for the Wax Face Carver v2 STEP assembly. First matching rule wins. Occurrences that match no rule become 'unassigned'; FST_* fasteners are resolved by proximity to the nearest assigned part.",
+  "description": "Ordered prefix -> link rules for the Wax Face Carver v2 STEP assembly. First matching rule wins. Switch_SS-5GL instances are pinned by full occurrence name because they are mounted on different links (no generic Switch_SS-5GL rule: a renumbered export must surface as unassigned). Occurrences that match no rule become 'unassigned'; FST_* fasteners are resolved by proximity to the nearest assigned part.",
   "rules": [
+    {"prefix": "Switch_SS-5GL:1", "link": "z"},
+    {"prefix": "Switch_SS-5GL:2", "link": "z"},
+    {"prefix": "Switch_SS-5GL:3", "link": "orbit"},
     {"prefix": "Base_Plate", "link": "static"},
     {"prefix": "Pedestal", "link": "static"},
     {"prefix": "Drip_Plate", "link": "static"},
@@ -17,7 +20,6 @@
     {"prefix": "Orbit_Belt", "link": "static"},
     {"prefix": "Block_Fixture", "link": "static"},
     {"prefix": "Race_Wires_Static", "link": "static"},
-    {"prefix": "Switch_SS-5GL", "link": "static"},
 
     {"prefix": "Platform_Ring", "link": "orbit"},
     {"prefix": "Turntable_Carrier", "link": "orbit"},

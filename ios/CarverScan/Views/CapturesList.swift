@@ -1,0 +1,126 @@
+import CarverScanKit
+import SwiftUI
+
+struct CapturesList: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var pendingDelete: CaptureItem?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.captures.isEmpty {
+                    Section {
+                        Text("No captures yet. Capture a face and it will appear here.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(model.captures, id: \.url) { item in
+                    row(item)
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                pendingDelete = item
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                }
+            }
+            .navigationTitle("Captures")
+            .refreshable { model.refreshCaptures() }
+            .confirmationDialog(
+                "Delete this capture?",
+                isPresented: Binding(
+                    get: { pendingDelete != nil },
+                    set: { if !$0 { pendingDelete = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) {
+                    if let item = pendingDelete {
+                        model.delete(item)
+                        pendingDelete = nil
+                    }
+                }
+                Button("Cancel", role: .cancel) { pendingDelete = nil }
+            } message: {
+                Text("A capture cannot be recreated once the face is gone.")
+            }
+        }
+    }
+
+    private func row(_ item: CaptureItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(item.capturedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.body)
+                Spacer()
+                Text(item.sendState.label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Text(item.expression)
+                    .font(.callout)
+                Spacer()
+                Text(sizeText(item.sizeBytes))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 16) {
+                Button {
+                    model.send(item)
+                } label: {
+                    if model.sendingURL == item.url {
+                        ProgressView()
+                            .frame(minWidth: 44, minHeight: 44)
+                    } else {
+                        Label("Send", systemImage: "paperplane")
+                            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                    }
+                }
+                // Borderless keeps each control's tap to itself: with the
+                // default style a List row fires every button in it at once,
+                // so Send would also open the share sheet.
+                .buttonStyle(.borderless)
+                .disabled(model.sendingURL != nil || sendDisabledReason != nil)
+
+                ShareLink(item: item.url) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                }
+                .buttonStyle(.borderless)
+            }
+            if let reason = sendDisabledReason {
+                Text(reason)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            "\(item.capturedAt.formatted(date: .abbreviated, time: .shortened)), \(item.expression), \(sizeText(item.sizeBytes)), \(item.sendState.label)"
+        )
+        .accessibilityAction(named: "Send") { model.send(item) }
+    }
+
+    private var sendDisabledReason: String? {
+        if model.sendingURL != nil {
+            return "Another send is in progress."
+        }
+        if let hostError = model.hostError {
+            return hostError
+        }
+        if model.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Enter the Mac's address in Settings."
+        }
+        if model.token.isEmpty {
+            return "Enter the scan token in Settings."
+        }
+        return nil
+    }
+
+    private func sizeText(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+}

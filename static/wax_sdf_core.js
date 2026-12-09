@@ -216,6 +216,14 @@ export function heatedSDF(point, pose, tool = DEFAULT_TOOL) {
   return roundedBoxSDF(ln, lw, ls, [0, 0, hl], [ht, hw, hl]) - kerf;
 }
 
+/**
+ * Effective SDF value of a voxel that belongs to a floating island: slightly
+ * outside, so the mesher sees no surface there.  `data` itself is never edited.
+ */
+export const ISLAND_EPSILON = 1e-3;
+/** Offset added to the analytic stock SDF when the grid is initialised. */
+const STOCK_SDF_OFFSET = 1e-3;
+
 export class WaxSDFCore {
   constructor({
     shape = 'cylinder',
@@ -226,6 +234,7 @@ export class WaxSDFCore {
     gridN = 64,
     chunkSize = 16,
     paddingVoxels = 2,
+    cullIslands = true,
   } = {}) {
     this.shape = shape === 'box' ? 'box' : 'cylinder';
     this.R_stock = Number(R_stock);
@@ -256,6 +265,19 @@ export class WaxSDFCore {
     this.modified = false;
     this._dirty = new Set();
     this._allDirty = true;
+    /**
+     * Derived island mask (meshing only): 0 marks a solid voxel that is not
+     * 6-connected to the stock base, 1 everything else.  `data` is untouched.
+     */
+    this.cullIslands = cullIslands !== false;
+    this._attached = new Uint8Array(this.N * this.N * this.N).fill(1);
+    this._scratchMark = null;
+    this._scratchStack = null;
+    this._islandCount = 0;
+    this._islandVoxels = 0;
+    this._needsRefresh = true;
+    /** Chunks whose last emitted payload was non-empty (see meshDirtyChunks). */
+    this._emittedChunks = new Set();
     /** Analytic stock distance, negative inside; `_initialize` and `query` share it. */
     this.stockSDF =
       this.shape === 'box'
@@ -274,12 +296,20 @@ export class WaxSDFCore {
         const y = origin.y + j * v;
         for (let i = 0; i < N; i++) {
           const x = origin.x + i * v;
-          this.data[index++] = stockSDF(x, y, z) + 1e-3;
+          this.data[index++] = stockSDF(x, y, z) + STOCK_SDF_OFFSET;
         }
       }
     }
     this._dirty.clear();
     this._allDirty = true;
+    this._resetIslandMask();
+  }
+
+  _resetIslandMask() {
+    this._attached.fill(1);
+    this._islandCount = 0;
+    this._islandVoxels = 0;
+    this._needsRefresh = true;
   }
 
   idx(i, j, k) {
@@ -296,8 +326,31 @@ export class WaxSDFCore {
     return this.data[this.idx(i, j, k)];
   }
 
+  /**
+   * Value the mesher sees: island voxels read as slightly outside.  Carving and
+   * collision keep using `voxel()`.
+   */
+  meshVoxel(i, j, k) {
+    const value = this.voxel(i, j, k);
+    if (!this.inBounds(i, j, k) || this._attached[this.idx(i, j, k)] === 1) return value;
+    return value > ISLAND_EPSILON ? value : ISLAND_EPSILON;
+  }
+
   /** Trilinear SDF query (exact analytic stock SDF before any subtraction). */
   query(x, y, z) {
+    return this._sample(x, y, z, false);
+  }
+
+  /** `query` over the mesher's effective values (islands read as outside). */
+  _meshQuery(x, y, z) {
+    return this._sample(x, y, z, true);
+  }
+
+  _read(masked, i, j, k) {
+    return masked ? this.meshVoxel(i, j, k) : this.voxel(i, j, k);
+  }
+
+  _sample(x, y, z, masked) {
     if (!this.modified) return this.stockSDF(x, y, z);
     const { N, voxelSize: v, origin } = this;
     const gx = (x - origin.x) / v;
@@ -312,14 +365,14 @@ export class WaxSDFCore {
     const fx = gx - i0;
     const fy = gy - j0;
     const fz = gz - k0;
-    const c000 = this.voxel(i0, j0, k0);
-    const c100 = this.voxel(i0 + 1, j0, k0);
-    const c010 = this.voxel(i0, j0 + 1, k0);
-    const c110 = this.voxel(i0 + 1, j0 + 1, k0);
-    const c001 = this.voxel(i0, j0, k0 + 1);
-    const c101 = this.voxel(i0 + 1, j0, k0 + 1);
-    const c011 = this.voxel(i0, j0 + 1, k0 + 1);
-    const c111 = this.voxel(i0 + 1, j0 + 1, k0 + 1);
+    const c000 = this._read(masked, i0, j0, k0);
+    const c100 = this._read(masked, i0 + 1, j0, k0);
+    const c010 = this._read(masked, i0, j0 + 1, k0);
+    const c110 = this._read(masked, i0 + 1, j0 + 1, k0);
+    const c001 = this._read(masked, i0, j0, k0 + 1);
+    const c101 = this._read(masked, i0 + 1, j0, k0 + 1);
+    const c011 = this._read(masked, i0, j0 + 1, k0 + 1);
+    const c111 = this._read(masked, i0 + 1, j0 + 1, k0 + 1);
     const c00 = c000 + (c100 - c000) * fx;
     const c10 = c010 + (c110 - c010) * fx;
     const c01 = c001 + (c101 - c001) * fx;
@@ -331,9 +384,9 @@ export class WaxSDFCore {
 
   _gradient(x, y, z) {
     const h = this.voxelSize * 0.5;
-    const gx = this.query(x + h, y, z) - this.query(x - h, y, z);
-    const gy = this.query(x, y + h, z) - this.query(x, y - h, z);
-    const gz = this.query(x, y, z + h) - this.query(x, y, z - h);
+    const gx = this._meshQuery(x + h, y, z) - this._meshQuery(x - h, y, z);
+    const gy = this._meshQuery(x, y + h, z) - this._meshQuery(x, y - h, z);
+    const gz = this._meshQuery(x, y, z + h) - this._meshQuery(x, y, z - h);
     const length = Math.hypot(gx, gy, gz) || 1;
     return [gx / length, gy / length, gz / length];
   }
@@ -531,7 +584,10 @@ export class WaxSDFCore {
         }
       }
     }
-    if (touched > 0) this.modified = true;
+    if (touched > 0) {
+      this.modified = true;
+      this._needsRefresh = true;
+    }
     return touched;
   }
 
@@ -591,6 +647,140 @@ export class WaxSDFCore {
     this.modified = true;
     this._dirty.clear();
     this._allDirty = true;
+    this._resetIslandMask();
+  }
+
+  /**
+   * Mark the chunks whose mesh depends on voxel (i, j, k): the cells that read
+   * it as a corner (i-1..i) and the vertices whose normal samples reach it
+   * (two voxels past the cell on the low side, one on the high side).
+   */
+  _markDirtyWide(i, j, k) {
+    const cs = this.chunkSize;
+    const maxChunk = this.chunksPerAxis - 1;
+    const lo = (v) => Math.max(0, Math.floor((v - 2) / cs));
+    const hi = (v) => Math.min(maxChunk, Math.floor((v + 1) / cs));
+    for (let cz = lo(k); cz <= hi(k); cz++) {
+      for (let cy = lo(j); cy <= hi(j); cy++) {
+        for (let cx = lo(i); cx <= hi(i); cx++) {
+          // `_allDirty` is left alone: after restore() it must stay set.
+          this._dirty.add(this._chunkIndex(cx, cy, cz));
+        }
+      }
+    }
+  }
+
+  /** `{ islands, voxels }` from the last connectivity refresh. */
+  islandStats() {
+    return { islands: this._islandCount, voxels: this._islandVoxels };
+  }
+
+  /**
+   * Iterative 6-neighbour flood fill over solid voxels (`data < 0`) from the
+   * voxels already pushed on `stack`; returns the number of voxels visited.
+   */
+  _floodSolid(mark, stack, top, label) {
+    const { N, data, strideZ } = this;
+    let visited = 0;
+    while (top > 0) {
+      const index = stack[--top];
+      visited += 1;
+      const i = index % N;
+      const j = ((index / N) | 0) % N;
+      const k = (index / strideZ) | 0;
+      let n;
+      if (i > 0 && mark[(n = index - 1)] === 0 && data[n] < 0) {
+        mark[n] = label;
+        stack[top++] = n;
+      }
+      if (i < N - 1 && mark[(n = index + 1)] === 0 && data[n] < 0) {
+        mark[n] = label;
+        stack[top++] = n;
+      }
+      if (j > 0 && mark[(n = index - N)] === 0 && data[n] < 0) {
+        mark[n] = label;
+        stack[top++] = n;
+      }
+      if (j < N - 1 && mark[(n = index + N)] === 0 && data[n] < 0) {
+        mark[n] = label;
+        stack[top++] = n;
+      }
+      if (k > 0 && mark[(n = index - strideZ)] === 0 && data[n] < 0) {
+        mark[n] = label;
+        stack[top++] = n;
+      }
+      if (k < N - 1 && mark[(n = index + strideZ)] === 0 && data[n] < 0) {
+        mark[n] = label;
+        stack[top++] = n;
+      }
+    }
+    return visited;
+  }
+
+  /**
+   * Recompute which solid voxels are 6-connected to the stock base and update
+   * the derived mask.  Solid = `data < 0`; seeds = solid voxels of the lowest
+   * stock layer (first layer with z >= 0).  No solid seed means nothing is
+   * culled.  Chunks of every voxel whose mask value changed are marked dirty so
+   * a pocket severed from another chunk is re-meshed.  Never writes `data`.
+   */
+  refreshConnectivity() {
+    this._needsRefresh = false;
+    if (!this.cullIslands) return this.islandStats();
+    const { N, data, voxelSize: v, origin, strideZ } = this;
+    const total = N * N * N;
+    if (!this._scratchMark) {
+      this._scratchMark = new Uint8Array(total);
+      this._scratchStack = new Int32Array(total);
+    }
+    const mark = this._scratchMark;
+    const stack = this._scratchStack;
+    mark.fill(0);
+
+    // Lowest stock layer: first k whose stock SDF can be negative.  The grid is
+    // usually aligned so a layer sits exactly on the seat plane (z = 0), where
+    // the initial SDF is 0 + 1e-3 (not solid); that layer is skipped.
+    let seedLayer = 0;
+    while (seedLayer < N && origin.z + seedLayer * v <= STOCK_SDF_OFFSET + 1e-9) seedLayer += 1;
+
+    let seeds = 0;
+    if (seedLayer < N) {
+      const base = seedLayer * strideZ;
+      for (let index = base; index < base + strideZ; index++) {
+        if (data[index] < 0) {
+          mark[index] = 1;
+          stack[seeds++] = index;
+        }
+      }
+    }
+
+    let islands = 0;
+    let islandVoxels = 0;
+    if (seeds > 0) {
+      this._floodSolid(mark, stack, seeds, 1);
+      for (let index = 0; index < total; index++) {
+        if (data[index] < 0 && mark[index] === 0) {
+          mark[index] = 2;
+          stack[0] = index;
+          islandVoxels += this._floodSolid(mark, stack, 1, 2);
+          islands += 1;
+        }
+      }
+    }
+
+    const attached = this._attached;
+    // Mask already all-attached and still no islands: nothing to diff.
+    const unchanged = islands === 0 && this._islandCount === 0;
+    for (let index = 0; index < total && !unchanged; index++) {
+      const next = mark[index] === 2 ? 0 : 1;
+      if (attached[index] !== next) {
+        attached[index] = next;
+        this._markDirtyWide(index % N, ((index / N) | 0) % N, (index / strideZ) | 0);
+      }
+    }
+    this._islandCount = islands;
+    this._islandVoxels = islandVoxels;
+    return this.islandStats();
   }
 
   _sampleCylinderBody(frame, body, radius, span, samples) {
@@ -849,6 +1039,7 @@ export class WaxSDFCore {
   }
 
   meshAll() {
+    this.refreshConnectivity();
     const collector = this._emptyCollector();
     const total = this.chunksPerAxis ** 3;
     const sharedMap = new Map();
@@ -880,7 +1071,7 @@ export class WaxSDFCore {
           let negative = 0;
           for (let c = 0; c < 8; c++) {
             const corner = CORNERS[c];
-            const value = this.voxel(i + corner[0], j + corner[1], k + corner[2]);
+            const value = this.meshVoxel(i + corner[0], j + corner[1], k + corner[2]);
             values[c] = value;
             if (value < 0) negative += 1;
           }
@@ -895,12 +1086,22 @@ export class WaxSDFCore {
 
   /** Meshes only the dirty chunks; each chunk is a separate BufferGeometry payload. */
   meshDirtyChunks() {
+    // The island mask is refreshed first: it can add chunks to the dirty set.
+    if (this._needsRefresh) this.refreshConnectivity();
     const dirty = this.dirtyChunkIndices();
     const meshes = [];
     for (const chunkIndex of dirty) {
       const collector = this._emptyCollector();
       this._meshChunkInto(chunkIndex, collector);
-      if (collector.indices.length === 0) continue;
+      if (collector.indices.length === 0) {
+        // A chunk that lost its last surface (e.g. an island was culled) must
+        // still ship an empty payload so the renderer drops the stale mesh.
+        if (this._emittedChunks.delete(chunkIndex)) {
+          meshes.push({ chunkIndex, ...this._finalizeCollector(collector) });
+        }
+        continue;
+      }
+      this._emittedChunks.add(chunkIndex);
       const finalized = this._finalizeCollector(collector);
       meshes.push({ chunkIndex, ...finalized });
     }
