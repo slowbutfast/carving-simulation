@@ -28,13 +28,14 @@ flowchart LR
         R["server.py<br/>POST /api/scans (route only)"]
         H["server_support/scan_upload.py<br/>gate, auth, body cap, lock, error map"]
         B["scan_bundle.py<br/>read_bundle: parse, CRC, validate"]
-        F["scan_relief.py<br/>fuse, mask, fill, smooth, taper, extrude"]
+        F["scan_relief.py<br/>fuse, mask, fill, smooth, taper"]
+        S["scan_solid.py<br/>heightfield -> watertight solid"]
         I["scripts/_import_stl.import_stl<br/>decimate, Hausdorff gate, normalise,<br/>atomic STL + sidecar"]
         P[("presets/scan_*.stl + .json")]
         L["/api/presets glob"]
         E["toolpath editor<br/>mesh_path -> place_target"]
         C["scripts/scan_to_preset.py (CLI)"]
-        R --> H --> B --> F --> I --> P
+        R --> H --> B --> F --> S --> I --> P
         C --> B
         P --> L --> E
     end
@@ -91,8 +92,8 @@ A flat header plus raw arrays has no parse ambiguity, needs no decompression (no
 ### D3. Conventions are fixed by the contract; deviations are fixed in the writer
 Depth space is CV-style (+Z forward), poses are ARKit-style; the reader converts once. Only `depth_mirrored` is a reader-side switch, because front-camera orientation is the one convention we cannot verify without a device. Alternative: heuristics that detect a flipped or mirrored scan on the Mac. Rejected: a mirrored face is undetectable (faces are near-symmetric), and silent auto-correction hides writer bugs. The iOS change owns on-device verification of handedness.
 
-### D4. Two modules: `scan_bundle.py` and `scan_relief.py`
-`scan_bundle.py` has only numpy and zlib; `scan_relief.py` adds scipy and trimesh. Both stay under the 700-line source budget, the reader can be imported by lightweight tools, and the fixture generator depends only on the reader's layout constants. `scan_relief` re-exports `read_bundle` and `BundleError`.
+### D4. Three modules: `scan_bundle.py`, `scan_relief.py` and `scan_solid.py`
+`scan_bundle.py` has only numpy and zlib; `scan_relief.py` adds scipy and trimesh. Both stay under the 700-line source budget, the reader can be imported by lightweight tools, and the fixture generator depends only on the reader's layout constants. `scan_relief` re-exports `read_bundle` and `BundleError`. The heightfield-to-solid builder (`_border_ring`, `solid_from_grid`, `build_solid`) lives in `scan_solid.py` — numpy and trimesh only, no import of `scan_relief` at run time (the `Relief` argument is a typing-only `TYPE_CHECKING` import) — so the pipeline module stays under the same 700-line budget; `scan_relief` imports `build_solid` and `solid_from_grid` from it, which keeps the existing callers and tests unchanged.
 
 ### D5. Fusion: per-frame top surface, then per-cell median across frames
 Within a frame, the highest Z per cell (a depth camera sees the top surface). Across frames, a median in face space after registration through `inv(anchor) * camera`. This cancels head motion that ARKit tracks, rejects speckle and one-frame outliers, and needs no iterative alignment (no ICP). Memory: the stack is `frames x cells` float32; at the 60-frame and 400x400-cell caps that is about 38 MB. Frames are unprojected one at a time and discarded, so peak memory is the 50 MiB blob plus under 120 MB of arrays, far below the 1536 MB test cap.
