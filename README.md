@@ -62,7 +62,7 @@ simulation and `presets/`, has no authentication, so keep it on a trusted
 network):
 
 ```bash
-CARVER_ALLOW_SCAN_UPLOAD=1 CARVER_SCAN_TOKEN=<secret> .venv/bin/uvicorn server:app
+CARVER_ALLOW_SCAN_UPLOAD=1 CARVER_SCAN_TOKEN=<secret> .venv/bin/uvicorn server:app --host 0.0.0.0 --port 8000
 curl -H "X-Scan-Token: <secret>" -H "Content-Type: application/octet-stream" \
   --data-binary @bundle.bin http://127.0.0.1:8000/api/scans
 ```

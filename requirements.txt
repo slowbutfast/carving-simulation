@@ -9,6 +9,10 @@ trimesh>=5.2,<5.3
 # and trimesh.proximity both need an rtree of the triangle bounds.
 rtree>=1.1
 manifold3d>=3.5
+# Runtime: scan uploads decimate the relief solid through trimesh's
+# simplify_quadric_decimation, which imports this lazily (scripts/_import_stl.py).
+# Its tests skip when it is missing, so a server without it fails on first scan.
+fast_simplification>=0.2
 fastapi>=0.110
 uvicorn>=0.29
 python-multipart>=0.0.9

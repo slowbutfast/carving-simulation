@@ -145,6 +145,41 @@ def _require_solid(mesh: trimesh.Trimesh, label: str) -> None:
         raise ValueError(f"{label} does not enclose a positive volume")
 
 
+#: fast_simplification aggressions tried in order. 7 is its default; the quadric
+#: collapse does not promise a manifold result, and on a real TrueDepth relief
+#: it can fold two flaps onto one rim edge. A gentler pass that still reaches
+#: the face budget usually stays closed, so each is tried before giving up.
+DECIMATION_AGGRESSIONS = (7, 6, 5, 4)
+
+
+def decimate_solid(mesh: trimesh.Trimesh, face_count: int) -> trimesh.Trimesh:
+    """Decimate to at most ``face_count`` faces, keeping a closed solid.
+
+    Returns the first aggression's result that is watertight, consistently
+    wound and within the budget; raises ``ValueError`` when none is.
+    """
+
+    for aggression in DECIMATION_AGGRESSIONS:
+        reduced = mesh.simplify_quadric_decimation(
+            face_count=int(face_count), aggression=aggression
+        )
+        reduced = trimesh.Trimesh(
+            vertices=np.asarray(reduced.vertices, dtype=np.float64),
+            faces=np.asarray(reduced.faces, dtype=np.int64),
+            process=False,
+        )
+        if (
+            reduced.is_watertight
+            and reduced.is_winding_consistent
+            and len(reduced.faces) <= int(face_count)
+        ):
+            return reduced
+    raise ValueError(
+        f"no decimation to {int(face_count)} faces stayed watertight "
+        f"(aggressions tried: {', '.join(map(str, DECIMATION_AGGRESSIONS))})"
+    )
+
+
 def load_stl_mesh(source: Path) -> trimesh.Trimesh:
     """Load a single ``.stl`` mesh, refusing an unusable source."""
 
@@ -263,12 +298,7 @@ def import_stl(
     raw = load_stl_mesh(source)
     faces_before = len(raw.faces)
 
-    decimated = raw.simplify_quadric_decimation(face_count=int(target_faces))
-    decimated = trimesh.Trimesh(
-        vertices=np.asarray(decimated.vertices, dtype=np.float64),
-        faces=np.asarray(decimated.faces, dtype=np.int64),
-        process=False,
-    )
+    decimated = decimate_solid(raw, int(target_faces))
     _require_solid(decimated, "decimated mesh")
     if len(decimated.faces) > target_faces:
         raise ValueError(

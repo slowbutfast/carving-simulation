@@ -40,6 +40,54 @@ needs_fast_simplification = unittest.skipUnless(
 )
 
 
+class TestDecimateSolid(unittest.TestCase):
+    """The watertight retry, with the decimator stubbed so it needs no package."""
+
+    @staticmethod
+    def _stub(broken_aggressions):
+        calls = []
+
+        def simplify(mesh, face_count=None, aggression=None):
+            calls.append(aggression)
+            reduced = trimesh.creation.icosphere(subdivisions=2)
+            if aggression in broken_aggressions:
+                # One missing face: an open, non-watertight result.
+                reduced = trimesh.Trimesh(
+                    reduced.vertices, reduced.faces[1:], process=False
+                )
+            return reduced
+
+        return simplify, calls
+
+    def test_a_non_watertight_pass_is_retried_more_gently(self):
+        from unittest import mock
+
+        from scripts._import_stl import decimate_solid
+
+        simplify, calls = self._stub({7})
+        source = trimesh.creation.icosphere(subdivisions=4)
+        with mock.patch.object(
+            trimesh.Trimesh, "simplify_quadric_decimation", simplify
+        ):
+            reduced = decimate_solid(source, 1000)
+        self.assertEqual(calls, [7, 6])
+        self.assertTrue(reduced.is_watertight)
+
+    def test_no_watertight_pass_raises(self):
+        from unittest import mock
+
+        from scripts._import_stl import DECIMATION_AGGRESSIONS, decimate_solid
+
+        simplify, calls = self._stub(set(DECIMATION_AGGRESSIONS))
+        source = trimesh.creation.icosphere(subdivisions=4)
+        with mock.patch.object(
+            trimesh.Trimesh, "simplify_quadric_decimation", simplify
+        ):
+            with self.assertRaisesRegex(ValueError, "stayed watertight"):
+                decimate_solid(source, 1000)
+        self.assertEqual(calls, list(DECIMATION_AGGRESSIONS))
+
+
 class TestCommittedDemoHeadPreset(unittest.TestCase):
     """The committed files, independent of whether the decimator is installed."""
 

@@ -412,6 +412,22 @@ class TaperTest(unittest.TestCase):
         np.testing.assert_allclose(heights[~mask], floor, atol=1e-9)
         np.testing.assert_allclose(heights[mask], 50.0, atol=1e-9)
 
+    def test_a_face_deeper_than_the_base_rests_on_the_floor(self):
+        # A real capture's silhouette fringe can drop more than
+        # base_thickness_mm below the nose; it must not pierce the bottom cap.
+        axes = np.arange(80) * 1.0 - 39.5
+        grid_x, grid_y = np.meshgrid(axes, axes)
+        mask = (grid_x**2 + grid_y**2) <= 400.0
+        values = np.where(mask, 50.0, np.nan)
+        values[mask & (grid_x > 15.0)] = -80.0
+        heights, floor = scan_relief.taper_to_floor(
+            values, mask, 1.0, scan_relief.ReliefParams()
+        )
+        self.assertAlmostEqual(floor, 50.0 - 90.0, places=9)
+        self.assertGreaterEqual(float(heights.min()), floor)
+        np.testing.assert_allclose(heights[mask & (grid_x > 15.0)], floor, atol=1e-9)
+        np.testing.assert_allclose(heights[mask & (grid_x < 0.0)], 50.0, atol=1e-9)
+
 
 class SolidTest(unittest.TestCase):
     def _axes(self, count=24, pitch=1.0):

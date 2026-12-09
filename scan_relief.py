@@ -545,6 +545,11 @@ def taper_to_floor(
         values,
         floor + np.maximum(edge - floor, 0.0) * (1.0 - blend),
     )
+    # A face deeper than ``base_thickness_mm`` (the relief gate allows up to
+    # ``max_relief_mm``) would pierce the bottom cap. Real captures do this in
+    # the steep silhouette fringe at the mask margin; that fringe is undercut
+    # and unreachable from the front, so it rests on the floor instead.
+    heights = np.maximum(heights, floor)
     heights[0, :] = floor
     heights[-1, :] = floor
     heights[:, 0] = floor
@@ -641,6 +646,9 @@ def write_scan_preset(
     bundle = read_bundle(payload)
     relief = relief_from_bundle(bundle, settings)
     mesh = build_solid(relief)
+    # ``scripts/`` may be absent from a hosted deployment; import it lazily.
+    from scripts._import_stl import decimate_solid, import_stl
+
     # A 0.75 mm grid solid is ~100k faces, and the importer's Hausdorff estimate
     # holds every triangle inside the point-to-nearest-vertex box of each
     # sample: on this fan-capped solid that is over 2 GB. Handing the importer a
@@ -649,14 +657,7 @@ def write_scan_preset(
     # to ``target_faces``.
     source_budget = max(4 * int(settings.target_faces), int(settings.target_faces))
     if len(mesh.faces) > source_budget:
-        reduced = mesh.simplify_quadric_decimation(face_count=source_budget)
-        mesh = trimesh.Trimesh(
-            vertices=np.asarray(reduced.vertices, dtype=np.float64),
-            faces=np.asarray(reduced.faces, dtype=np.int64),
-            process=False,
-        )
-        if not mesh.is_watertight:
-            raise ValueError("the reduced relief solid is not watertight")
+        mesh = decimate_solid(mesh, source_budget)
 
     source_meta: dict[str, Any] = {
         "generator": "scan_relief",
@@ -671,9 +672,6 @@ def write_scan_preset(
     with tempfile.TemporaryDirectory(prefix="scan-relief-") as temporary:
         source = Path(temporary) / f"{preset_id}.stl"
         mesh.export(source, file_type="stl")
-        # ``scripts/`` may be absent from a hosted deployment; import it lazily.
-        from scripts._import_stl import import_stl
-
         _stl_path, sidecar_path = import_stl(
             source,
             output,
