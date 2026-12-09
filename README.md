@@ -72,6 +72,16 @@ biometric data) that `GET /api/presets` lists and the editor places like any
 other target. The relief is single-view: the face must face the camera, so open
 mouths, undercuts and the back of the head are not captured.
 
+## Model viewer
+
+Open `http://<host>:8000/viewer.html` (or choose **File > 3D Model Viewer...**
+in the studio) to look through the presets before a carve. `Left` / `Right`
+cycle, drag orbits, the wheel zooms, `R` restores the default view and `L`
+changes the raking light. The viewer shows the **raw preset solid**; the carve
+scales and slices that model to the stock, so the placed target in the studio is
+what is actually cut. A scan sent from the phone appears after a reload of the
+viewer (it does not poll for new scans).
+
 ## iPhone app
 
 The phone side lives in [`ios/`](ios/README.md): a small SwiftUI app plus the

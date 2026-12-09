@@ -267,6 +267,13 @@ select {
   outline: none;
 }
 
+/* The File menu's viewer item is an anchor; match the button rows. */
+a.menu-option {
+  text-decoration: none;
+  color: inherit;
+  display: flex;
+}
+
 .menu-check {
   visibility: hidden;
   font-weight: 700;

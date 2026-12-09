@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Model Viewer</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/xp.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/build/three.module.js",
+        "three/addons/": "/vendor/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    /* Scoped viewer layout.  Only the shared xp.css tokens and classes are reused. */
+    #viewer-window {
+      width: min(1280px, 100%);
+      height: min(900px, calc(100vh - 48px));
+    }
+
+    #viewer-window .viewer-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-sm);
+      padding: var(--space-md) var(--space-lg);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border-shadow);
+    }
+
+    #viewer-window #viewer-select {
+      flex: 1 1 180px;
+      min-width: 140px;
+      max-width: 420px;
+    }
+
+    #viewer-window .viewer-spacer {
+      flex: 1 1 auto;
+    }
+
+    #viewer-window a.transport-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-decoration: none;
+      color: var(--on-surface);
+    }
+
+    #viewer-window .viewer-hint {
+      padding: 2px var(--space-lg) var(--space-sm);
+      color: var(--on-surface-muted);
+      font-size: 10px;
+      background: var(--surface);
+    }
+
+    #viewer-window #viewer-stage {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 180px;
+      margin: 0 var(--space-md);
+      overflow: hidden;
+      background: var(--desktop);
+      border: 2px solid;
+      border-color: var(--border-shadow) var(--border-highlight) var(--border-highlight) var(--border-shadow);
+      cursor: grab;
+      touch-action: none;
+      outline: none;
+    }
+
+    #viewer-window #viewer-stage:active {
+      cursor: grabbing;
+    }
+
+    #viewer-window #viewer-stage:focus-visible {
+      outline: 2px solid var(--titlebar-start);
+      outline-offset: -2px;
+    }
+
+    #viewer-window #viewer-stage canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #viewer-window #viewer-note {
+      padding: var(--space-sm) var(--space-lg);
+      color: var(--on-surface-muted);
+      font-size: 11px;
+      line-height: 1.4;
+      background: var(--surface);
+      border-top: 1px solid var(--border-shadow);
+    }
+
+    #viewer-window .status-bar {
+      flex: 0 0 auto;
+    }
+
+    #viewer-window #viewer-status {
+      font-family: var(--font-code);
+      font-size: 12px;
+    }
+
+    @media (max-width: 899px) {
+      #viewer-window {
+        width: 100%;
+        height: 100vh;
+        height: 100dvh;
+      }
+    }
+
+    @media (max-width: 599px) {
+      #viewer-window .viewer-toolbar {
+        gap: 4px;
+        padding: var(--space-sm) var(--space-sm);
+      }
+
+      #viewer-window #viewer-prev {
+        order: 0;
+      }
+
+      #viewer-window #viewer-next {
+        order: 1;
+      }
+
+      #viewer-window #viewer-select {
+        order: 2;
+        flex: 1 1 100%;
+        max-width: none;
+      }
+
+      #viewer-window #viewer-retry {
+        order: 2;
+        flex: 1 1 100%;
+      }
+
+      #viewer-window #viewer-reset {
+        order: 3;
+      }
+
+      #viewer-window #viewer-light {
+        order: 4;
+      }
+
+      #viewer-window #viewer-studio {
+        order: 5;
+      }
+
+      #viewer-window .viewer-spacer {
+        display: none;
+      }
+
+      #viewer-window .viewer-toolbar button,
+      #viewer-window .viewer-toolbar a.transport-btn {
+        flex: 1 1 auto;
+      }
+
+      #viewer-window .viewer-hint {
+        padding-inline: var(--space-sm);
+      }
+
+      #viewer-window #viewer-stage {
+        margin: 0;
+        border-left: 0;
+        border-right: 0;
+      }
+
+      #viewer-window #viewer-note {
+        padding-inline: var(--space-sm);
+      }
+    }
+
+    @media (pointer: coarse) {
+      #viewer-window .viewer-toolbar button,
+      #viewer-window .viewer-toolbar select,
+      #viewer-window .viewer-toolbar a.transport-btn {
+        min-width: 44px;
+        min-height: 44px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="desktop">
+    <main class="window" id="viewer-window" aria-label="3D Model Viewer">
+      <div class="titlebar">
+        <div class="titlebar-icon" aria-hidden="true"></div>
+        <div class="titlebar-text">3D Model Viewer</div>
+      </div>
+
+      <div class="viewer-toolbar" role="toolbar" aria-label="Model controls">
+        <button class="transport-btn" id="viewer-prev" type="button" disabled>Previous</button>
+        <select class="xp-select" id="viewer-select" aria-label="Model" disabled></select>
+        <button class="transport-btn" id="viewer-next" type="button" disabled>Next</button>
+        <span class="viewer-spacer"></span>
+        <button class="transport-btn" id="viewer-reset" type="button">Reset view</button>
+        <button class="transport-btn" id="viewer-light" type="button">Light</button>
+        <a class="transport-btn" id="viewer-studio" href="/">Open Studio</a>
+        <button class="transport-btn" id="viewer-retry" type="button" hidden>Retry</button>
+      </div>
+
+      <div class="viewer-hint" id="viewer-hint">Left / Right: previous / next   Drag: orbit   Wheel: zoom   R: reset   L: light</div>
+
+      <div
+        class="viewer-stage"
+        id="viewer-stage"
+        tabindex="0"
+        role="img"
+        aria-label="3D model viewer stage"
+      ></div>
+
+      <div class="viewer-note" id="viewer-note">
+        This is the raw preset solid. The carve scales and slices it to fit the
+        stock, so the placed target shown in the studio is the part that is
+        actually cut. The viewer never shows the placed or sliced target.
+      </div>
+
+      <footer class="status-bar">
+        <div class="status-cell status-grow" id="viewer-status" aria-live="polite">Loading models...</div>
+      </footer>
+    </main>
+  </div>
+
+  <script type="module" src="/viewer.js"></script>
+</body>
+</html>

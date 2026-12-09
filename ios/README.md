@@ -74,6 +74,8 @@ Before trusting a scan for a carve, check the first real capture:
   nose is the highest point near x = 0, and the forehead is at +Y.
 - Send once over the LAN and confirm the local-network prompt appears once and
   the result sheet reports the preset id and metrics.
+- Open `http://<mac-ip>:8000/viewer.html` after sending to preview the new scan
+  on the Mac; the viewer needs no app change and appears in the preset list.
 
 ## Offline path (AirDrop)
 

@@ -193,6 +193,7 @@ export function wireEvents() {
     closeMenus();
     hooks.sculptAndSimulate();
   });
+  document.getElementById('menu-viewer')?.addEventListener('click', closeMenus);
   dom['menu-play']?.addEventListener('click', () => {
     closeMenus();
     hooks.togglePlay();

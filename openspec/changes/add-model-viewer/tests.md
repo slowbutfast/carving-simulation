@@ -26,7 +26,7 @@ All runs go through `scripts/safe-test.sh` (foreground, serialised). During impl
 - Each new JS file is under the 700-line budget.
 - ESLint (part of `npm run test:node`) reports zero errors for the new files.
 
-### Lane C: real browser (`tests/test_viewer_page.mjs`, headless Chromium, real server)
+### Lane C: real browser (`tests/test_viewer_page.mjs` and `tests/test_viewer_states.mjs` on the shared `tests/viewer_harness.mjs`, headless Chromium, real server)
 
 The test spawns the real server on an ephemeral port, as `tests/test_browser_smoke.mjs` does, with `SKIP_BROWSER_TESTS=1` skipping it and a missing Chromium failing loudly with the install command. It uses a temporary presets directory only through the real `/api/presets` of the running server plus `page.route` fulfilment for failure cases; it does not write to the repository `presets/` directory. It verifies:
 
@@ -41,6 +41,7 @@ The test spawns the real server on an ephemeral port, as `tests/test_browser_smo
 - Presets API 500: status names the failure, `Retry` is present, retry succeeds once the route is restored, no console error.
 - Empty list: status says no models; arrows do nothing.
 - One preset's STL 404: its error is shown, `ArrowRight` continues to the next model.
+- Cycling through more distinct models than the 5-entry cache keeps `renderer.info.memory.geometries` at 6 or fewer (exposed as `window.__viewer.geometries`).
 - Every recorded request is a `GET` to an allowed path; after 5 idle seconds there is no second `/api/presets` request.
 - At 375 x 700 there is no horizontal scrollbar and every control is visible; controls are at least 44 px under an emulated coarse pointer.
 - The mesh transform is the identity (position, rotation, scale) for every preset shown.
