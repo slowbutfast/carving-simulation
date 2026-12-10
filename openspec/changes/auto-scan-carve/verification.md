@@ -3,7 +3,7 @@
 - **Status**: All automated Linux (Python + Node + ESLint + Playwright Chromium) and macOS (`swift test`) specs verified passing; hardware smoke test confirmed auto-send `201` and autonomous loop on iPhone + Mac.
 - **Date**: 2026-12-10
 - **Environment**: Linux sandbox (`.venv` Python 3.11, Node 20+, Playwright Chromium 1255 via `scripts/safe-test.sh`) + Owner macOS (`arm64e-apple-macos14.0`, Swift 5.9+ `swift test`) + Face ID iPhone (`CarverScan`).
-- **Branch / Commits**: `feat/auto-scan-carve` (`bce3012` autonomous scan-to-carve; `b2de47e` backend volumetric SDF audit + worker precheck).
+- **Branch / Commits**: `feat/auto-scan-carve` (`bce3012` autonomous scan-to-carve; `b2de47e` backend volumetric SDF audit + worker precheck; `1c440eb` initial OpenSpec record; `48a84a3` model library separation, CRUD API/UI, and generation-heartbeat fix).
 
 ## Requirement Adherence Audit Matrix
 
@@ -16,13 +16,15 @@
 | `upfront-collision-audit` | Headless pre-play worker sweep before autonomous playback | `tests/test_wax_worker.mjs` (2 new `precheck` tests), `tests/test_auto_carve.mjs` (`opts.precheck === true`) | **PASS** |
 | `xp-studio-ui` | `#autoCarve`, `#menu-auto-carve`, `#auto-carve-badge`, strictly 5 footer status cells, zero emojis, acyclic ES module graph | `tests/test_xp_ui_lint.mjs`, `tests/test_studio_modules.mjs`, `tests/test_browser_smoke.mjs` | **PASS** |
 | `volumetric-wax-viewer` | Worker `precheck` emits no meshes and restores frame 0 | `tests/test_wax_worker.mjs` | **PASS** |
+| `model-library-crud` | Three-way classification, STL/OBJ import + normalisation, watertight rejection, sidecar rename, delete, `403` bundled/read-only protection | `tests/test_model_library.py` (7/7), `tests/test_module_structure.py` | **PASS** |
+| `model-viewer-page` | Grouped `<optgroup>` selector in `static/viewer.js` | `tests/test_viewer_core.mjs`, `tests/test_viewer_page.mjs`, `tests/test_viewer_states.mjs` | **PASS** |
 
 ## Resolved Assumptions & Empirical Proof
 
 | Assumption from research.md | How Verified in Code/Tests | Result / Value | Volatility |
 | :--- | :--- | :--- | :--- |
 | NumPy 128³ volumetric SDF audit stays fast enough not to blow `safe-test.sh` or `test_browser_smoke.mjs` timeouts | 2D+1D vertical blade separation + Z-height body culling benchmarked on 87,810 frames + `scripts/safe-test.sh --node` | `0.84 s` for clean 87,810-frame path; `test_browser_smoke.mjs` passed | decays (scales with frames) |
-| `server.py` stays under 700-line budget with new `/api/auto-carve` route | `scripts/safe-test.sh tests/test_module_structure.py` | `server.py` = 696 lines (`<= 700`) | stable |
+| `server.py` stays under 700-line budget with `/api/auto-carve` and `/api/models` CRUD routes | `scripts/safe-test.sh tests/test_module_structure.py` | `server.py` = 684 lines (`<= 700`) | stable |
 | `CarverScanKit` changes build and pass cleanly under SwiftPM on macOS | Owner ran `cd ios/CarverScanKit && swift test` | 81/81 tests passed in 0.042 s | stable |
 
 ## Nomenclature & Code Symbol Audit
@@ -51,6 +53,7 @@
 | Naive 3D per-frame NumPy loop in `sdf_audit.py` would be fast enough under Chromium SwiftShader | Added ~3.7 s+ on 87,810 frames, pushing `test_browser_smoke.mjs` past its 110 s response timeout | Added 2D+1D vertical blade separation and Z-height body culling (`0.84 s` total) | Exact same math for vertical poses, ~4.4x speedup; `test_browser_smoke.mjs` passed |
 | `sdf_audit.py` could read `R_stock_mm`/`X_stock_mm`/`Y_stock_mm` directly | `test_stock_geometry.py::test_only_the_stock_modules_reference_the_dimensions` failed | Delegated stock span & analytic SDF to `stock_geometry.py` | Preserves single stock-shape branching point invariant |
 | Horizontal rapid test hits `blade` first | 2.5 mm shaft radius is wider along X than 1.0 mm blade half-thickness, so shaft contacts wall first | Tested both tip-first rapid plunge (`body == "blade"`) and horizontal side entry (`body == "shaft"`) | Matches real tool geometry |
+| `setInterval` for generation lease renewal | `tests/test_xp_ui_lint.mjs` enforces chained `setTimeout` across studio modules | Replaced with chained `setTimeout` (`scheduleGenHeartbeat`) cleared in `finally` | Avoids overlapping slow requests and passes XP lint guard |
 
 ## Implementation-Discovered Deferrals
 
@@ -60,19 +63,19 @@
 
 ```text
 # Node + ESLint + Playwright Chromium (`scripts/safe-test.sh --node`)
-ℹ tests 141
-ℹ pass 140
+ℹ tests 142
+ℹ pass 141
 ℹ fail 0
 ℹ skipped 1
-safe-test: status=0 peak_rss_mb=789 wall_s=448 tier=default
+safe-test: status=0 peak_rss_mb=801 wall_s=442 tier=default
 
-# Python targeted guard & audit rerun (`scripts/safe-test.sh tests/test_stock_geometry.py tests/test_sdf_audit.py tests/test_module_structure.py`)
-Ran 38 tests in 9.654s — OK
-safe-test: status=0 peak_rss_mb=107 wall_s=10 tier=default
+# Full Python default tier (`scripts/safe-test.sh`)
+Ran 621 tests in 431.521s — OK (skipped=27)
+safe-test: status=0 peak_rss_mb=1108 wall_s=432 tier=default
 
-# Full Python default tier prior to stock_geometry delegation fix (`scripts/safe-test.sh`)
-Ran 614 tests in 430.910s (613 ok, 1 test_stock_geometry failure resolved above, 27 heavy skipped)
-safe-test: status=0 peak_rss_mb=1116 wall_s=432 tier=default
+# Targeted Python Model Library + structure guards (`scripts/safe-test.sh tests/test_model_library.py tests/test_scan_upload.py tests/test_auto_carve_api.py tests/test_module_structure.py`)
+Ran 46 tests in 16.353s — OK
+safe-test: status=0 peak_rss_mb=1038 wall_s=17 tier=default
 
 # macOS SwiftPM (`cd ios/CarverScanKit && swift test`)
 Test Suite 'All tests' passed — Executed 81 tests, with 0 failures in 0.042 seconds
@@ -82,9 +85,10 @@ Test Suite 'All tests' passed — Executed 81 tests, with 0 failures in 0.042 se
 
 | Metric / Count | Before | After | Delta / Observation |
 | :--- | :--- | :--- | :--- |
-| `server.py` lines | 699 | 696 | `-3` (within 700-line `SOURCE_BUDGET`) |
+| `server.py` lines | 699 | 684 | `-15` (within 700-line `SOURCE_BUDGET`) |
 | `tests/test_studio_modules.mjs` lines | 897 | 898 | `+1` (within 900-line `TEST_BUDGET`) |
-| Node tests passing | 134 | 140 | `+6` (`4` auto-carve + `2` worker precheck) |
+| Python default tier tests passing | 593 | 621 | `+28` (auto-carve + SDF audit + model library) |
+| Node tests passing | 134 | 141 | `+7` (`5` auto-carve/library + `2` worker precheck) |
 | Swift `CarverScanKitTests` passing | 76 | 81 | `+5` (`AutoSendPolicyTests` + `429 carve_in_progress`) |
 
 ## Quick Re-Verification (60-Second Audit)

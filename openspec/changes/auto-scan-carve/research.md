@@ -12,6 +12,8 @@
 - **2026-12-10 — Owner live hardware feedback & follow-up:**
   > "All right, actually, I think it works. I wasn't doing the full restart. I think it works, but there's like shank collisions, but I wish we could capture that or detect that error during the toolpath generation versus running it and then waiting for it to run and then finding out that it can't actually get carved. ... SHANK_COLLISION: Worker SDF collision at frame 66676 (shaft) · finishing · r 43.57 θ 34.00 h 92.26 φ 0.00 · sdf -0.58"
   > "can we go ahead and try to implement two and three: 2. Fail fast before playback starts (pre-play worker audit) ... 3. Backend SDF audit during generation"
+- **2026-12-10 — Owner model management request:**
+  > "And then finally also within this branch as well, can you make it so that the presets are easier to manage and can you propose that we can do that? Just basic like CRUD features for the models. perhaps separate imported models vs bundled presets? Like in my head, I don't think a model that you import should be a preset. I feel like that should be, uh, presented separately as in like a imported model or something or like a face scan or something."
 
 ### Raised but not acted on
 
@@ -52,7 +54,7 @@ No external code or third-party packages were adopted. All backend, web studio, 
 
 | Claim | Value | How verified | Date | Volatility |
 | :--- | :--- | :--- | :--- | :--- |
-| `server.py` size budget | `<= 700` lines (696 after change) | `scripts/safe-test.sh tests/test_module_structure.py` | 2026-12-10 | stable |
+| `server.py` size budget | `<= 700` lines (684 after model library refactor) | `scripts/safe-test.sh tests/test_module_structure.py` | 2026-12-10 | stable |
 | XP footer status bar cell count | Exactly 5 `.status-cell` elements, zero emojis in HTML/CSS/JS | `scripts/safe-test.sh --node` (`tests/test_xp_ui_lint.mjs`) | 2026-12-10 | stable |
 | Studio ES module graph | Acyclic across `app.js` + 11 `static/studio/*.js` modules | `scripts/safe-test.sh --node` (`tests/test_studio_modules.mjs`) | 2026-12-10 | stable |
 | `CarverScanKit` platform-neutral imports | Only `{Foundation, simd, CoreVideo, AVFoundation, CoreGraphics, Security, os}` | `scripts/safe-test.sh tests/test_ios_project_files.py` + `swift test` on macOS (81/81 pass) | 2026-12-10 | stable |

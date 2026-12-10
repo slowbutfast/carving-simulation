@@ -11,3 +11,10 @@ The footer `.status-bar` SHALL keep strictly five `.status-cell` elements, and t
 #### Scenario: XP shell lint guards stay green
 - **WHEN** `tests/test_xp_ui_lint.mjs` runs
 - **THEN** the footer has exactly 5 status cells, all HTML/CSS/JS sources are free of Unicode emojis, and `#auto-carve-badge` toggles visibility via `[hidden]`
+
+### Requirement: Separate Bundled Presets from Face Scans and Imported Models with CRUD controls
+In the `Model Source` panel of `static/index.html`, `#preset-select` SHALL list bundled presets only, while `#model-library` ("Your Models") SHALL render separate **Face Scans** and **Imported Models** groups with inline Select, Rename (`#model-rename-row`, toggled via `[hidden]`), Delete (with confirmation), and Refresh (`#model-refresh-btn`) controls, and `#menu-presets` SHALL group entries under `Bundled Presets`, `Face Scans`, and `Imported Models`. Dropping a file in `#upload-zone` SHALL preview it locally and persist it via `POST /api/models` when `models_writable` is true.
+
+#### Scenario: Studio separates bundled presets from user models in DOM and selection state
+- **WHEN** `applyPresetsList` receives bundled presets, face scans, and imported models
+- **THEN** `#preset-select` contains only bundled presets, `#model-library` renders `Face Scans` and `Imported Models` headings, and selecting a user model stores its ID in `state.selectedLibraryModelId` for `sculptAndSimulate`

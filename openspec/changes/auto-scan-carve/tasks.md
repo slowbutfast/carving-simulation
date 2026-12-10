@@ -22,7 +22,13 @@
 - [x] 4.1 Add `Settings.autoSend`, `AutoSendPolicy.swift`, and `ScanResponse.swift` `429 carve_in_progress` handling in `CarverScanKit`
 - [x] 4.2 Wire auto-send, `AutoSendBannerView`, `CaptureScreen` toggle/sending state, `SettingsView` toggle, and `ResultSheet` copy in `ios/CarverScan/`
 
-## 5. Verification & OpenSpec Record
+## 5. Model Library Separation & CRUD
 
-- [x] 5.1 Run `scripts/safe-test.sh`, `scripts/safe-test.sh --node`, and `swift test` (macOS Lane B) with zero failures
-- [x] 5.2 Record empirical results and requirement adherence matrix in `verification.md`
+- [x] 5.1 Implement `server_support/model_library.py` (classification, listing, watertight STL/OBJ/3MF import, atomic sidecar rename, delete, read-only gating), `ModelRenameRequest`, `/api/models` routes in `server.py` (684/700 lines), and `presets/import_*` in `.gitignore`
+- [x] 5.2 Separate `#preset-select` (Bundled Presets) from `#model-library` (Face Scans & Imported Models) with inline Rename, Delete, Refresh, and drop-zone import persistence across `static/index.html`, `static/xp.css`, `static/studio/*.js`, and `<optgroup>` grouping in `static/viewer.js`
+- [x] 5.3 Fix `auto_carve.js` generation heartbeat renewal using chained `setTimeout` and add tests in `tests/test_model_library.py` and `tests/test_auto_carve.mjs`
+
+## 6. Verification & OpenSpec Record
+
+- [x] 6.1 Run full `scripts/safe-test.sh` (621/621), `scripts/safe-test.sh --node` (141/141), and `swift test` (81/81) with zero failures
+- [x] 6.2 Record empirical results and requirement adherence matrix in `verification.md` and pass `openspec validate auto-scan-carve --strict`

@@ -20,19 +20,27 @@ Capturing a face on CarverScan and carving it in 4-DOF Wax Carver Studio previou
   - Run a fast vectorized NumPy 128³ volumetric SDF replay matching `WaxSDFCore` inside `toolpath/pipeline.py` so `SHANK_COLLISION` and `RAPID_COLLISION` fail generation upfront with HTTP `422` and structured collision diagnostics.
   - Add headless `precheck` mode to `static/wax_worker.js` and `view.wax.precheck()` so Auto-Carve verifies all frames without meshing and resets to frame 0 before starting playback.
 
+- **Model Library Separation & CRUD (`server_support/model_library.py`, `server.py`, `static/`, `.gitignore`):**
+  - Classify models into read-only **Bundled Presets** (`category: "preset"`), mutable **Face Scans** (`scan_*`, `category: "scan"`), and mutable **Imported Models** (`import_*`, `category: "imported"`, git-ignored via `presets/import_*`).
+  - Add `POST /api/models` (watertight STL/OBJ/3MF import + XY-centering/min-Z=0 normalization), `PATCH /api/models/{model_id}` (atomic sidecar `display_name` rename), and `DELETE /api/models/{model_id}` (removing user models while refusing bundled presets with `403`), plus `models_writable` on `GET /api/health` (`CARVER_READ_ONLY=1` / `VERCEL` read-only safety).
+  - Separate `#preset-select` (Bundled Presets) from a new **Your Models** list (`#model-library`) showing **Face Scans** and **Imported Models** with inline Select, Rename, Delete, and Refresh controls, grouped `#menu-presets`, and `<optgroup>` grouping in `/viewer.html`.
+  - Renew the 2 s `generating` heartbeat with chained `setTimeout` during generation + precheck so the 10 s server lease never expires mid-generation.
+
 ## Capabilities
 
 ### New Capabilities
 - `auto-scan-carve`: Opt-in end-to-end autonomous scan-to-carve orchestration across iOS Auto-send, server carve-lease tracking and `429 carve_in_progress` rejection, and Web Studio live import → generate → play → stop-on-`COMPLETE`.
 - `upfront-collision-audit`: Backend vectorized NumPy volumetric SDF audit during toolpath generation and headless pre-play worker audit so `SHANK_COLLISION` and `RAPID_COLLISION` fail fast before playback begins.
+- `model-library-crud`: Three-way separation of Bundled Presets, Face Scans, and Imported Models with watertight upload/import, sidecar rename, delete, and read-only bundled/hosted protection.
 
 ### Modified Capabilities
-- `xp-studio-ui`: Adds the `#autoCarve` Simulation panel toggle, `#menu-auto-carve` checkable menu option, and `.viewport-toolbar` `#auto-carve-badge` pill while preserving strictly 5 footer status cells and zero emojis.
+- `xp-studio-ui`: Adds the `#autoCarve` Simulation panel toggle, `#menu-auto-carve` checkable menu option, `.viewport-toolbar` `#auto-carve-badge` pill, and the **Your Models** Face Scans / Imported Models library with inline CRUD controls while preserving strictly 5 footer status cells and zero emojis.
 - `volumetric-wax-viewer`: Adds the headless `precheck` worker command (`precheck` / `precheck_progress` / `precheck_done`) and `VolumetricWaxGrid.precheck()` promise API.
+- `model-viewer-page`: Groups `#viewer-select` options into `<optgroup>` sections (`Bundled Presets`, `Face Scans`, `Imported Models`) when multiple categories exist.
 
 ## Impact
 
-- **Backend:** New `server_support/auto_carve.py` (stdlib-only) and `toolpath/sdf_audit.py` (stdlib + `numpy` + `stock_geometry`); edits to `server.py` (kept at 696/700 lines), `server_support/models.py`, `server_support/scan_upload.py`, `toolpath/pipeline.py`.
-- **Web Studio:** New `static/studio/auto_carve.js`; edits to `static/app.js`, `static/index.html`, `static/xp.css`, `static/wax_worker.js`, `static/wax_sdf.js`, `static/studio/{api,context,shell,simulation,transport}.js`.
+- **Backend:** New `server_support/auto_carve.py`, `server_support/model_library.py`, and `toolpath/sdf_audit.py`; edits to `server.py` (684/700 lines), `server_support/models.py`, `server_support/scan_upload.py`, `toolpath/pipeline.py`, `.gitignore`.
+- **Web Studio & Viewer:** New `static/studio/auto_carve.js`; edits to `static/app.js`, `static/index.html`, `static/xp.css`, `static/viewer.js`, `static/wax_worker.js`, `static/wax_sdf.js`, `static/studio/{api,context,model_panel,shell,simulation,transport}.js`.
 - **iOS:** New `ios/CarverScanKit/Sources/CarverScanKit/AutoSendPolicy.swift`; edits to `Settings.swift`, `ScanResponse.swift`, `AppModel.swift`, `CaptureScreen.swift`, `SettingsView.swift`, `ResultSheet.swift`.
-- **Tests:** New `tests/test_auto_carve_api.py`, `tests/test_sdf_audit.py`, `tests/test_auto_carve.mjs`, `ios/CarverScanKit/Tests/CarverScanKitTests/AutoSendPolicyTests.swift`; updates to `tests/test_studio_modules.mjs`, `tests/test_wax_worker.mjs`, `package.json`, `ScanResponseTests.swift`.
+- **Tests:** New `tests/test_auto_carve_api.py`, `tests/test_model_library.py`, `tests/test_sdf_audit.py`, `tests/test_auto_carve.mjs`, `ios/CarverScanKit/Tests/CarverScanKitTests/AutoSendPolicyTests.swift`; updates to `tests/test_studio_modules.mjs`, `tests/test_wax_worker.mjs`, `package.json`, `ScanResponseTests.swift`.

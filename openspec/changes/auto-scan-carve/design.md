@@ -77,6 +77,14 @@ rounded:
   - **Listening** (`data-phase="listening"`): Visible pill with `#2f8f46` CSS circle `.auto-carve-dot` and `AUTO-CARVE: LISTENING`.
   - **Generating / Precheck / Carving** (`data-phase="generating" | "carving"`): `.auto-carve-dot` switches to `var(--cutter-hot)` (`#f97316`), text updates to `AUTO-CARVE: GENERATING <label>` / `AUTO-CARVE: CARVING <label>`, and `#processing-overlay` shows `"Checking collisions"` during worker precheck.
 
+### Component: Web Studio Model Library (`#model-library`, `#model-rename-row`, `#preset-select`)
+- **Visual Hierarchy & Placement**: Inside the `Model Source` panel, `#preset-select` ("Bundled presets") stays cleanly separated from a scrollable XP inset well (`#model-library`, max-height `150px`) titled **Your Models** with a **Refresh** button (`#model-refresh-btn`) and grouped **Face Scans** / **Imported Models** sections.
+- **Component States**:
+  - **Empty**: Shows muted `.field-note` ("No face scans or imported models yet.").
+  - **Row Default / Selected**: Full-width text button with ellipsis overflow plus right-aligned `Rename` and `Delete` mini-buttons; selected row highlights with `#dbe8fa`.
+  - **Inline Rename (`#model-rename-row`)**: Toggled with `[hidden]`; displays `.xp-input` + `Save` + `Cancel` (`Enter` commits, `Escape` cancels).
+  - **Read-only (`models_writable: false`)**: `Rename` and `Delete` buttons render disabled.
+
 ### Component: iOS `AutoSendBannerView` & Capture Panel Toggle
 - **Visual Hierarchy & Placement**: Placed at the top of `CaptureScreen`'s bottom `.regularMaterial` panel above status text; compact `Toggle("Auto-send to studio", isOn: $model.autoSend)` sits directly above `captureButton` (mirrored in `SettingsView` `"Mac"` section).
 - **Component States**:
