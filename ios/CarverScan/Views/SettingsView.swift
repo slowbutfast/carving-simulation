@@ -31,6 +31,10 @@ struct SettingsView: View {
                     }
                     Toggle("Show token", isOn: $showToken)
                     Button("Save token to the Keychain") { model.saveToken() }
+                    Toggle("Auto-send after capture", isOn: $model.autoSend)
+                    Text("When on, finished captures save locally first and then upload immediately. Sends are rejected if the studio is still carving a previous scan.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("Subject") {

@@ -13,6 +13,7 @@ public final class Settings {
         static let expression = "carver.expression"
         static let consent = "carver.consent"
         static let depthMirrored = "carver.depthMirrored"
+        static let autoSend = "carver.autoSend"
     }
 
     private let defaults: UserDefaults
@@ -38,6 +39,10 @@ public final class Settings {
         didSet { defaults.set(depthMirrored, forKey: Key.depthMirrored); notify() }
     }
 
+    public var autoSend: Bool {
+        didSet { defaults.set(autoSend, forKey: Key.autoSend); notify() }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.host = defaults.string(forKey: Key.host) ?? ""
@@ -45,6 +50,7 @@ public final class Settings {
         self.expression = defaults.string(forKey: Key.expression) ?? ""
         self.consent = defaults.bool(forKey: Key.consent)
         self.depthMirrored = defaults.bool(forKey: Key.depthMirrored)
+        self.autoSend = defaults.bool(forKey: Key.autoSend)
     }
 
     public func metadata(capturedAt: Date, device: String? = nil) -> CaptureMetadata {

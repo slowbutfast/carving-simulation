@@ -53,6 +53,8 @@
             <button class="menu-option" id="menu-prev" type="button" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>Previous Frame</span></button>
             <button class="menu-option" id="menu-next" type="button" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>Next Frame</span></button>
             <button class="menu-option" id="menu-end" type="button" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>Carve to End</span></button>
+            <div class="menu-separator" role="separator"></div>
+            <button class="menu-option" id="menu-auto-carve" type="button" role="menuitemcheckbox" aria-checked="false"><span class="menu-check" aria-hidden="true"></span><span>Auto-Carve Incoming Scans</span></button>
           </div>
         </div>
         <div class="menu-entry">
@@ -186,6 +188,12 @@
             </label>
             <div class="field-note" id="collisionCount">0 worker runs · 0 backend events</div>
 
+            <label class="radio-option">
+              <input type="checkbox" id="autoCarve" />
+              <span>Auto-carve incoming scans</span>
+            </label>
+            <div class="field-note" id="auto-carve-note">Off: scans wait until you select them and click Sculpt &amp; Simulate.</div>
+
             <div class="panel-title diagnostics-heading">Diagnostics <span id="diag-count">0</span></div>
             <div class="diagnostics" id="diagnostics">
               <div class="diag info"><code>READY</code> Load a preset or upload a model to generate a toolpath.</div>
@@ -196,6 +204,10 @@
         <section class="viewport-shell">
           <div class="viewport-toolbar">
             <span class="viewport-title">3D Inspection</span>
+            <span class="auto-carve-badge" id="auto-carve-badge" hidden aria-live="polite">
+              <span class="auto-carve-dot" aria-hidden="true"></span>
+              <span id="auto-carve-badge-text">AUTO-CARVE: LISTENING</span>
+            </span>
             <span class="viewport-hint">Drag to orbit · Wheel to zoom · Right-drag to pan</span>
           </div>
           <div class="inset-well viewport-well">

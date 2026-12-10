@@ -69,7 +69,17 @@ final class ScanResponseTests: XCTestCase {
             headers: ["Retry-After": "7"]
         )
         XCTAssertEqual(busy.kind, .retry)
+        XCTAssertEqual(busy.code, "busy")
         XCTAssertTrue(busy.message.contains("7"))
+
+        let carving = ScanResponse.interpret(
+            status: 429,
+            body: json(#"{"code":"carve_in_progress","message":"busy"}"#),
+            headers: ["Retry-After": "5"]
+        )
+        XCTAssertEqual(carving.kind, .retry)
+        XCTAssertEqual(carving.code, "carve_in_progress")
+        XCTAssertTrue(carving.message.lowercased().contains("carving"))
         XCTAssertTrue(
             ScanResponse.interpret(status: 500, body: json("{}"))
                 .message.lowercased().contains("log")

@@ -53,6 +53,14 @@ struct CaptureScreen: View {
 
     private var panel: some View {
         VStack(spacing: 12) {
+            if let banner = model.banner {
+                AutoSendBannerView(
+                    banner: banner,
+                    onRetry: banner.retryItem != nil ? { model.retryBannerSend() } : nil,
+                    onDismiss: { model.dismissBanner() }
+                )
+            }
+
             Text(model.statusText)
                 .font(.headline)
                 .multilineTextAlignment(.center)
@@ -66,6 +74,16 @@ struct CaptureScreen: View {
             ProgressView(value: progress)
                 .animation(reduceMotion ? nil : .default, value: progress)
                 .accessibilityLabel("Capture progress")
+
+            Toggle("Auto-send to studio", isOn: $model.autoSend)
+                .font(.subheadline)
+                .disabled(model.isCapturing || model.sendingURL != nil)
+            if let warning = model.autoSendWarning {
+                Text(warning)
+                    .font(.footnote)
+                    .foregroundStyle(Color("StatusWarning"))
+                    .multilineTextAlignment(.center)
+            }
 
             captureButton
             if let reason = model.startDisabledReason {
@@ -89,6 +107,14 @@ struct CaptureScreen: View {
             .controlSize(.large)
             .frame(maxWidth: .infinity, minHeight: 50)
             .accessibilityHint("Stops the current capture")
+        } else if model.sendingURL != nil {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Sending...")
+            }
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityLabel("Sending capture to Mac")
         } else {
             Button("Start") {
                 model.startCapture()
@@ -98,6 +124,66 @@ struct CaptureScreen: View {
             .frame(maxWidth: .infinity, minHeight: 50)
             .disabled(!model.readiness.canStart)
             .accessibilityHint("Starts a face capture")
+        }
+    }
+}
+
+struct AutoSendBannerView: View {
+    let banner: AutoSendBanner
+    let onRetry: (() -> Void)?
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(tint)
+                .font(.title3)
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(banner.title)
+                    .font(.subheadline.weight(.semibold))
+                Text(banner.message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let onRetry {
+                    Button("Retry Send", action: onRetry)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .padding(.top, 2)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 32, minHeight: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss banner")
+        }
+        .padding(12)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
+    }
+
+    private var tint: Color {
+        switch banner.kind {
+        case .success: return Color("StatusSuccess")
+        case .rejected: return Color("StatusWarning")
+        case .failure: return Color("StatusError")
+        }
+    }
+
+    private var symbol: String {
+        switch banner.kind {
+        case .success: return "checkmark.circle.fill"
+        case .rejected: return "exclamationmark.triangle.fill"
+        case .failure: return "xmark.octagon.fill"
         }
     }
 }

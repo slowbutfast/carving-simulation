@@ -765,8 +765,9 @@ a.menu-option {
 
 .viewport-toolbar {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-md);
   padding: 2px 2px 0;
 }
@@ -774,6 +775,36 @@ a.menu-option {
 .viewport-title {
   font-size: 11px;
   font-weight: 700;
+}
+
+.auto-carve-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border: 1px solid var(--border-shadow);
+  background: var(--surface-light);
+  color: var(--on-surface);
+}
+
+.auto-carve-badge[hidden] {
+  display: none;
+}
+
+.auto-carve-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2f8f46;
+  flex-shrink: 0;
+}
+
+.auto-carve-badge[data-phase='generating'] .auto-carve-dot,
+.auto-carve-badge[data-phase='carving'] .auto-carve-dot {
+  background: var(--cutter-hot);
 }
 
 .viewport-hint {

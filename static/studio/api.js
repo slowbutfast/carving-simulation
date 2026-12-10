@@ -4,7 +4,7 @@ import { limitsFromHealth } from '../upload.js';
 import { listFormats } from '../upload.js';
 import { uploadSubtitle } from '../upload.js';
 
-import { state, dom } from './context.js';
+import { state, dom, hooks } from './context.js';
 import { setStatusText } from './status.js';
 
 // ---------------------------------------------------------------------------
@@ -43,10 +43,13 @@ export async function loadLimits() {
   try {
     const body = await requestJson('Load limits', '/api/health');
     state.limits = limitsFromHealth(body);
+    state.scanUploadEnabled =
+      typeof body?.scan_upload_enabled === 'boolean' ? body.scan_upload_enabled : null;
   } catch (error) {
     console.warn('[carver] could not read /api/health; using default upload limits', error);
   }
   applyUploadLimits();
+  hooks.refreshAutoCarveUi?.();
 }
 
 export function applyUploadLimits() {
@@ -83,6 +86,25 @@ export function populatePresetMenu() {
   }
 }
 
+export function applyPresetsList(presets, { selectId = null } = {}) {
+  state.presets = presets || [];
+  if (dom['preset-select']) {
+    dom['preset-select'].innerHTML = '';
+    for (const preset of state.presets) {
+      const option = document.createElement('option');
+      option.value = preset.id;
+      option.textContent = preset.label || preset.name || preset.id;
+      dom['preset-select'].appendChild(option);
+    }
+    const selected =
+      (selectId && state.presets.find((preset) => preset.id === selectId)) ||
+      state.presets.find((preset) => preset.default) ||
+      state.presets[0];
+    if (selected) dom['preset-select'].value = selected.id;
+  }
+  populatePresetMenu();
+}
+
 export async function loadPresets() {
   // Every trigger (button, menu, direct call) reads `state.presetsReady`; the
   // action button is also held disabled for the round trip for visible feedback.
@@ -92,19 +114,8 @@ export async function loadPresets() {
   state.presetsReady = false;
   try {
     const body = await requestJson('Load presets', '/api/presets');
-    state.presets = (body && body.presets) || [];
-    if (dom['preset-select']) {
-      dom['preset-select'].innerHTML = '';
-      for (const preset of state.presets) {
-        const option = document.createElement('option');
-        option.value = preset.id;
-        option.textContent = preset.label || preset.name || preset.id;
-        dom['preset-select'].appendChild(option);
-      }
-      const selected = state.presets.find((preset) => preset.default) ?? state.presets[0];
-      if (selected) dom['preset-select'].value = selected.id;
-    }
-    populatePresetMenu();
+    state.latestScan = body && body.latest_scan ? body.latest_scan : null;
+    applyPresetsList((body && body.presets) || []);
   } catch (error) {
     if (dom['preset-select']) {
       dom['preset-select'].innerHTML =

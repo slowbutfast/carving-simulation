@@ -6,6 +6,7 @@ import {
   state,
   dom,
   view,
+  hooks,
 } from './context.js';
 import { frameAt } from './decode.js';
 import { setStatusState, showFault } from './status.js';
@@ -60,9 +61,11 @@ export function play() {
   setStatusState('PLAYING', '');
 }
 
-export function pause() {
+export function pause(silent = false) {
+  const wasPlaying = state.playing;
   state.playing = false;
   if (dom.playBtn) dom.playBtn.textContent = 'Play';
+  if (wasPlaying && !silent) hooks.onPlaybackStateChange?.('pause');
   if (state.faultCode) return;
   setStatusState('PAUSED', '');
 }
@@ -107,8 +110,9 @@ export function tick() {
       if (state.faultFrame !== null && next >= state.faultFrame) {
         state.index = state.faultFrame;
         updateRigAt(state.index);
-        pause();
+        pause(true);
         showFault(state.faultCode);
+        hooks.onPlaybackStateChange?.('fault');
       } else {
         state.index = next;
         updateRigAt(state.index);
@@ -119,8 +123,9 @@ export function tick() {
           view.wax.seek(state.index, 'play');
         }
         if (state.index >= state.frameCount - 1) {
-          pause();
+          pause(true);
           setStatusState('COMPLETE', '');
+          hooks.onPlaybackStateChange?.('complete');
         }
       }
     }

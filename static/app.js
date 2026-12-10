@@ -22,33 +22,50 @@ import {
 } from './studio/scene.js';
 import { frameAt } from './studio/decode.js';
 import { loadLimits, loadPresets, selectPreset } from './studio/api.js';
-import { handleCustomFile } from './studio/model_panel.js';
+import { clearPreview, handleCustomFile } from './studio/model_panel.js';
 import { wakeActiveJob } from './studio/jobs.js';
 import { sculptAndSimulate } from './studio/simulation.js';
 import {
   carveToEnd,
   pause,
+  play,
   scrubTo,
   stepBy,
   togglePlay,
   updateRigAt,
   updateStatusCells,
 } from './studio/transport.js';
+import {
+  initAutoCarve,
+  markManualIntervention,
+  onAutoCarveVisibility,
+  onPlaybackStateChange,
+  refreshAutoCarveUi,
+  setAutoCarveEnabled,
+} from './studio/auto_carve.js';
 import { setStatusState, setStatusText, showIdleState } from './studio/status.js';
 import { switchMobileTab, syncSliderOutputs, wireEvents } from './studio/shell.js';
 
 Object.assign(hooks, {
   applyMachineDetail,
   carveToEnd,
+  clearPreview,
   frameAt,
   handleCustomFile,
+  markManualIntervention,
+  onAutoCarveVisibility,
+  onPlaybackStateChange,
   pause,
+  play,
+  refreshAutoCarveUi,
   resize,
   scrubTo,
   sculptAndSimulate,
   selectPreset,
+  setAutoCarveEnabled,
   setStatusState,
   stepBy,
+  switchMobileTab,
   togglePlay,
   updateRigAt,
   updateStatusCells,
@@ -69,7 +86,7 @@ function start() {
   updateUnassignedNote();
   updateProvenance();
   loadLimits();
-  loadPresets();
+  loadPresets().then(() => initAutoCarve());
   // No generation on load (`generate-on-demand`): the studio opens idle and
   // starts a job only from #simulate-button or the Sculpt & Simulate menu item.
   showIdleState();

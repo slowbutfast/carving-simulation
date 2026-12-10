@@ -71,6 +71,11 @@ export const JOB_MAX_TRANSIENT_FAILURES = 3;
 
 export const JOB_STOPPING_MESSAGE = 'Previous generation is stopping — try again in a moment';
 
+/** Autonomous Scan-to-Carve polling / lease heartbeat interval (ms). */
+export const AUTO_CARVE_POLL_MS = 2000;
+
+export const AUTO_CARVE_STORAGE_KEY = 'carver.autoCarve';
+
 /** Backend phase keys -> the label announced once per phase transition. */
 export const JOB_PHASE_LABELS = new Map([
   ['sculpt', 'Sculpting'],
@@ -108,6 +113,11 @@ export const state = {
   limits: { ...DEFAULT_LIMITS, acceptedFormats: [...DEFAULT_LIMITS.acceptedFormats] },
   presets: [],
   customFile: null,
+  autoCarve: false,
+  autoCarvePhase: 'off',
+  autoCarveScanId: null,
+  latestScan: null,
+  scanUploadEnabled: null,
 };
 
 export const dom = {};
@@ -124,6 +134,10 @@ for (const id of [
   'sliderNote',
   'auditAll',
   'collisionCount',
+  'autoCarve',
+  'auto-carve-note',
+  'auto-carve-badge',
+  'auto-carve-badge-text',
   'showGhost',
   'showStock',
   'stock-shape',
@@ -168,6 +182,7 @@ for (const id of [
   'menu-prev',
   'menu-next',
   'menu-end',
+  'menu-auto-carve',
   'menu-about',
   'menu-presets',
   'mobile-tabs',

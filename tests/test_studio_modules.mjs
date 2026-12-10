@@ -33,6 +33,7 @@ const STUDIO_MODULES = [
   'transport.js',
   'status.js',
   'shell.js',
+  'auto_carve.js',
 ];
 
 const read = (absolute) => fs.readFileSync(absolute, 'utf8');

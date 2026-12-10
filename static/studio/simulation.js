@@ -11,6 +11,7 @@ import {
   state,
   dom,
   view,
+  hooks,
 } from './context.js';
 import { decodeBase64, decodeColumns } from './decode.js';
 import {
@@ -115,8 +116,10 @@ if (dom['stock-shape']) {
 }
 applyStockShape();
 
-export async function sculptAndSimulate() {
-  if (state.generating || !state.presetsReady) return;
+export async function sculptAndSimulate(options = {}) {
+  const opts =
+    options && typeof options.preventDefault === 'function' ? {} : options || {};
+  if (state.generating || !state.presetsReady) return 'skipped';
   state.generating = true;
   setStatusState('CARVING', '');
   setStatusText('Generating toolpath...');
@@ -126,6 +129,7 @@ export async function sculptAndSimulate() {
 
   let job = null;
   let clientLoadFailure = null;
+  let outcome = 'error';
   try {
     const sliders = {};
     for (const id of SLIDER_IDS) {
@@ -136,7 +140,12 @@ export async function sculptAndSimulate() {
     // The select holds the empty-value "Configured default" option until the
     // presets load or when the API fails; that omits `mesh_path` so the server's
     // configured default target applies.
-    const selectedPreset = dom['preset-select'] ? dom['preset-select'].value : '';
+    const selectedPreset =
+      typeof opts.presetId === 'string' && opts.presetId
+        ? opts.presetId
+        : dom['preset-select']
+          ? dom['preset-select'].value
+          : '';
     const jobBody = {
       sliders,
       preset: stockPresetValue(),
@@ -151,7 +160,8 @@ export async function sculptAndSimulate() {
 
     if (started.status === 429) {
       reportJobFailure(JOB_STOPPING_MESSAGE);
-      return;
+      outcome = 'busy';
+      return outcome;
     }
     if (!started.ok) {
       reportJobFailure(
@@ -159,11 +169,11 @@ export async function sculptAndSimulate() {
           ? jobErrorText(started.body) || 'The sculpt request is not valid.'
           : jobFailureMessage(started)
       );
-      return;
+      return outcome;
     }
     if (!started.body || !started.body.job_id) {
       reportJobFailure('The server did not return a toolpath job id.');
-      return;
+      return outcome;
     }
 
     job = {
@@ -178,7 +188,7 @@ export async function sculptAndSimulate() {
     attachPageHide(job);
 
     const payload = await pollJob(job);
-    if (!payload) return;
+    if (!payload) return outcome;
     try {
       loadSimulation(payload);
     } catch (error) {
@@ -186,6 +196,18 @@ export async function sculptAndSimulate() {
       throw new ClientLoadError('The viewer could not load the toolpath', { cause: error });
     }
     acknowledgeJob(job.id);
+    if (state.faultCode) {
+      outcome = 'fault';
+    } else if (
+      opts.autoPlay &&
+      state.autoCarve &&
+      (!opts.shouldAutoPlay || opts.shouldAutoPlay())
+    ) {
+      hooks.play?.();
+      outcome = state.playing ? 'playing' : 'ok';
+    } else {
+      outcome = 'ok';
+    }
   } catch (error) {
     if (error instanceof ClientLoadError) {
       clientLoadFailure = error.cause;
@@ -207,6 +229,7 @@ export async function sculptAndSimulate() {
   }
   // Reach the page's error handlers (the click handler does not await this).
   if (clientLoadFailure) throw clientLoadFailure;
+  return outcome;
 }
 
 export function loadSimulation(body) {

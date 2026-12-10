@@ -48,31 +48,22 @@ import kinematics
 import stock_geometry
 import target_placement
 import toolpath_sim
-from server_support import ROOT, SERVICE_NAME, VERSION, scan_upload
+from server_support import ROOT, SERVICE_NAME, VERSION, auto_carve, scan_upload
 from server_support.collision_report import _collision_report, _write_collision_log
 from server_support.encoding import _encode_mesh, _encode_trajectory
-from server_support.models import SimulationRequest
+from server_support.models import AutoCarveStateRequest, SimulationRequest
 from server_support.vendor import mount_three
 
-
 STATIC_DIR = ROOT / "static"
-
 THREE_DIR = ROOT / "node_modules" / "three"
-
 PRESET_DIR = ROOT / "presets"
-
 PRESETS_DIR = PRESET_DIR
-
 LOGGER = logging.getLogger(SERVICE_NAME)
-
 # Upload limits advertised to static/upload.js through GET /api/health.
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
-
 ACCEPTED_FORMATS = [".stl", ".obj", ".3mf"]
-
 PRESET_LABELS = {"demo_head": "Demo Head (face-up)"}
 HIDDEN_PRESETS = {"base_head"}  # the sculpt sliders' base mesh: loaded by face_sculpt, never listed
-
 app = FastAPI(title="Carving Studio API", version=VERSION)
 
 
@@ -163,6 +154,7 @@ def health() -> dict[str, Any]:
         "max_frames": kinematics.load_config()["api"]["max_frames"],
         "max_upload_bytes": MAX_UPLOAD_BYTES,
         "accepted_formats": list(ACCEPTED_FORMATS),
+        "scan_upload_enabled": scan_upload.is_configured(),
     }
 
 
@@ -195,7 +187,7 @@ def presets() -> dict[str, Any]:
                 "default": default_slug == "demo_head",
             }
         )
-    return {"presets": entries}
+    return {"presets": entries, "latest_scan": auto_carve.latest_scan()}
 
 
 # ---------------------------------------------------------------------------
@@ -685,6 +677,11 @@ def sculpt_and_sim_job_cancel(job_id: str, response: Response) -> dict[str, Any]
 @app.post("/api/scans", status_code=201)
 async def upload_scan(request: Request) -> Response:
     return await scan_upload.handle(request, PRESET_DIR)
+
+
+@app.post("/api/auto-carve")
+def auto_carve_state(request: AutoCarveStateRequest) -> dict[str, Any]:
+    return auto_carve.update_session(request.client_id, request.state, request.scan_id)
 
 
 mount_three(app, THREE_DIR, ROOT / "package.json")
