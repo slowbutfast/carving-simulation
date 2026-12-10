@@ -37,7 +37,7 @@ The viewer SHALL contain a link labelled `Open Studio` to `/` and SHALL show a o
 The order of models in the viewer SHALL be the order of `GET /api/presets` unchanged, so bundled presets (sorted by file name) precede scan presets named `scan_<UTC>_<sha6>`, and scans appear in capture order. A scan uploaded after the page has loaded SHALL appear after a reload of the viewer, and the viewer SHALL NOT poll.
 
 #### Scenario: Scans follow bundled presets **[Browser]**
-- **WHEN** the presets directory contains `base_head`, `demo_head`, `head_2` and a scan preset
+- **WHEN** the listed presets are `demo_head`, `head_2` and a scan preset (`base_head` is hidden; see `xp-studio-ui`)
 - **THEN** cycling from the first model with `ArrowRight` visits them in that order and the scan is last
 
 #### Scenario: A new scan appears after reload **[Browser]**

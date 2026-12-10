@@ -15,6 +15,7 @@ import {
   waitForModel,
   waitForReady,
   withViewer,
+  syntheticModels,
   viewerSuite,
 } from './viewer_harness.mjs';
 
@@ -188,30 +189,35 @@ viewerSuite('the model viewer page renders and cycles models in a headless brows
   });
 
   await t.test('three quick presses with slow STLs land on the third model', async () => {
+    // Five models, so the three presses visit three distinct, non-wrapping ones.
+    const models = await syntheticModels(base, 5, 'rapid');
     await withViewer(
       browser,
       base,
       {
         route: (page) =>
-          page.route('**/presets/*.stl', async (route) => {
-            await sleep(350);
-            await route.continue();
+          models.install(page, {
+            stl: async (route, id, serve) => {
+              await sleep(350);
+              return serve(route);
+            },
           }),
       },
       async ({ page, errors }) => {
         await waitForReady(page);
         const start = (await readState(page)).index;
-        const expected = wrap(start + 3);
+        assert.equal(start, 0, 'the synthetic default is the first model');
+        const expected = 3;
         await page.keyboard.press('ArrowRight');
         await page.keyboard.press('ArrowRight');
         await page.keyboard.press('ArrowRight');
-        await waitForModel(page, expected, labels[expected]);
+        await waitForModel(page, expected, models.labels[expected]);
         // Any superseded response arriving late must not replace the last one.
         await sleep(1_200);
         const state = await readState(page);
         assert.equal(state.index, expected);
-        assert.ok(state.status.includes(labels[expected]));
-        assert.match(state.status, new RegExp(`^${expected + 1} / ${count}\\s{2}`));
+        assert.ok(state.status.includes(models.labels[expected]));
+        assert.match(state.status, new RegExp(`^${expected + 1} / ${models.list.length}\\s{2}`));
         assertNoErrors(errors);
       }
     );

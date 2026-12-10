@@ -70,8 +70,8 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 ACCEPTED_FORMATS = [".stl", ".obj", ".3mf"]
 
-PRESET_LABELS = {"base_head": "Base Head", "demo_head": "Demo Head (face-up)"}
-
+PRESET_LABELS = {"demo_head": "Demo Head (face-up)"}
+HIDDEN_PRESETS = {"base_head"}  # the sculpt sliders' base mesh: loaded by face_sculpt, never listed
 
 app = FastAPI(title="Carving Studio API", version=VERSION)
 
@@ -174,7 +174,7 @@ def presets() -> dict[str, Any]:
     default_slug = Path(str(target["path"])).stem if target and target.get("path") else None
     entries: list[dict[str, Any]] = []
     if PRESETS_DIR.exists():
-        for path in sorted(PRESETS_DIR.glob("*.stl")):
+        for path in sorted(p for p in PRESETS_DIR.glob("*.stl") if p.stem not in HIDDEN_PRESETS):
             slug = path.stem
             entries.append(
                 {
@@ -188,11 +188,11 @@ def presets() -> dict[str, Any]:
     if not entries:
         entries.append(
             {
-                "id": "base_head",
-                "slug": "base_head",
-                "label": "Base Head",
-                "path": "/presets/base_head.stl",
-                "default": default_slug == "base_head",
+                "id": "demo_head",
+                "slug": "demo_head",
+                "label": PRESET_LABELS["demo_head"],
+                "path": "/presets/demo_head.stl",
+                "default": default_slug == "demo_head",
             }
         )
     return {"presets": entries}

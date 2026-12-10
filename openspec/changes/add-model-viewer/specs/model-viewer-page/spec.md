@@ -9,9 +9,9 @@ The viewer SHALL be the files `static/viewer.html` and `static/viewer.js`, serve
 - **WHEN** the real server is running and `GET /viewer.html` is requested
 - **THEN** the response is 200 with an HTML content type and the page contains the import map entries for `three` and `three/addons/`
 
-#### Scenario: The server is unchanged **[Unit]**
+#### Scenario: The server gains no route **[Unit]**
 - **WHEN** `server.py` is compared to its state on `main`
-- **THEN** it is byte-identical, and `wc -l` still reports 699
+- **THEN** it has no new route or decorator, `wc -l` still reports 699, and its only edits are the in-place `HIDDEN_PRESETS` lines required by `xp-studio-ui` ("The sculpt base mesh is not listed as a preset")
 
 ### Requirement: The model list comes from the presets API
 On load the page SHALL fetch `GET /api/presets` and use its `presets` array, in the order returned, as the cycling list. It SHALL load a model by fetching the entry's `path` and parsing it with `STLLoader`. The initial model SHALL be the entry whose `id` equals the `?preset=` query value when one is given and known; otherwise the entry with `default: true`; otherwise the first entry.

@@ -39,10 +39,10 @@
 
 ## 6. Owner Checks (not runnable in the sandbox)
 
-- [ ] 6.1 Look at `base_head`, `demo_head` and `head_2` in the viewer and record which face the viewer and which do not (research.md, Unverified assumptions); adjust the default pose if needed.
-- [ ] 6.2 Open a real scan in the viewer on a desktop browser; record whether it reads as a face and whether it looks mirrored (not a substitute for the sticker test).
-- [ ] 6.3 Open `/viewer.html` on the phone over the LAN; record touch orbit, pinch and the buttons.
-- [ ] 6.4 Record whether the studio File menu closes after choosing the link, and whether the stage colour keeps a shallow relief readable.
+- [x] 6.1 Look at `base_head`, `demo_head` and `head_2` in the viewer and record which face the viewer and which do not (research.md, Unverified assumptions); adjust the default pose if needed. **Owner, 2026-12-10:** "the initial angle is fine cause you can just move the object around. looks good to me." Default pose kept. Per-preset orientation was not reported individually; the review's headless screenshots record `demo_head` as a face relief and `base_head` as a featureless ellipsoid (verification.md).
+- [x] 6.2 Open a real scan in the viewer on a desktop browser; record whether it reads as a face and whether it looks mirrored (not a substitute for the sticker test). **Owner, 2026-12-10:** "the scan looks like me in the model viewer. looks great." Mirroring was not assessed separately; the sticker test remains the check.
+- [ ] 6.3 Open `/viewer.html` on the phone over the LAN; record touch orbit, pinch and the buttons. **Owner, 2026-12-10:** "the buttons work." Touch orbit and pinch not reported; left open.
+- [ ] 6.4 Record whether the studio File menu closes after choosing the link, and whether the stage colour keeps a shallow relief readable. Not reported by the owner. The menu closing is asserted by `tests/test_viewer_states.mjs`; readability is supported only by the owner's "looks great" for the scan.
 
 ## 7. Verification & Empirical Audit
 
@@ -51,3 +51,10 @@
 - [x] 7.3 Populate `verification.md`: the Requirement Adherence Audit Matrix covering every scenario in `specs/` (including the **[Manual]** ones, marked pending the owner), resolved assumptions, the glossary and code-symbol audit, execution logs and the 60-second re-verification commands.
 - [x] 7.4 Update `patch.md` with any defects found during implementation or review.
 - [x] 7.5 (review) Fix the GPU geometry leak in the viewer cache (PATCH-01) with a browser test that failed first (10 live geometries, bound 6).
+
+## 8. Owner Follow-ups (2026-12-10)
+
+- [x] 8.1 Hide `base_head` from `/api/presets` (and so from the studio Presets menu and the viewer), keeping the file for the sculpt sliders and tests; fallback entry to `demo_head`; tests written first (PATCH-04).
+- [x] 8.2 Make the viewer browser tests independent of the bundled preset count (`syntheticModels`; harness floor 2) (PATCH-04).
+- [x] 8.3 Run node test files serially to stop timing tests failing under parallel browser load (PATCH-05).
+- [x] 8.4 Re-run `scripts/safe-test.sh --node` and `scripts/safe-test.sh`; record results in verification.md.

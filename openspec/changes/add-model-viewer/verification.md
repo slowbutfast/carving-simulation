@@ -1,6 +1,6 @@
 ## Executive Summary & Environment
 
-- **Status**: Implemented and verified in the sandbox. Every automated scenario passes; the four owner checks (tasks 6.1 to 6.4) are open. The OpenCode run timed out uncommitted; the review fixed a GPU geometry leak (PATCH-01) and a test-budget failure (PATCH-02) and corrected unearned task ticks (PATCH-03). See `patch.md`.
+- **Status**: Implemented and verified in the sandbox. Every automated scenario passes. Owner checks 6.1 and 6.2 are done (2026-12-10); 6.3 is partly reported (buttons work; touch orbit and pinch not reported) and 6.4 was not reported. At the owner's request `base_head` is now hidden from the preset list (PATCH-04), and the node lane runs serially (PATCH-05). The OpenCode run timed out uncommitted; the review fixed a GPU geometry leak (PATCH-01) and a test-budget failure (PATCH-02) and corrected unearned task ticks (PATCH-03). See `patch.md`.
 - **Date**: 2026-12-09
 - **Environment**: Linux aarch64 sandbox; Node v22.23.2; Python 3.11.2 (`.venv`); playwright-core 1.65.1 with the cached headless Chromium (SwiftShader WebGL); three.js 0.187.0 from `/vendor`; all runs through `scripts/safe-test.sh`.
 
@@ -11,7 +11,7 @@ Browser tests are in `tests/test_viewer_page.mjs` (P) and `tests/test_viewer_sta
 | Capability | Requirement & Scenario | Verification Method / Test File | Status |
 | :--- | :--- | :--- | :--- |
 | `model-viewer-page` | Static page / The page is served | P: "the page is served and shows the default preset" (HTTP 200, `text/html`, both import-map entries) | **PASS** |
-| `model-viewer-page` | Static page / The server is unchanged | `git diff origin/main --quiet -- server.py` exits 0; `wc -l server.py` = 699; `tests/test_module_structure.py` green | **PASS** |
+| `model-viewer-page` | Static page / The server gains no route | `git diff origin/main -- server.py` shows only the `HIDDEN_PRESETS` edits (no route, no decorator); `wc -l server.py` = 699; `tests/test_module_structure.py` green | **PASS** |
 | `model-viewer-page` | Presets API / Default model | P: "the page is served and shows the default preset" | **PASS** |
 | `model-viewer-page` | Presets API / Deep link | P: "a deep link opens the named model and an unknown id is reported" | **PASS** |
 | `model-viewer-page` | Presets API / Unknown deep link | same subtest | **PASS** |
@@ -41,7 +41,7 @@ Browser tests are in `tests/test_viewer_page.mjs` (P) and `tests/test_viewer_sta
 | `model-viewer-page` | Errors / One bad model | S: "one 404 model shows its error and cycling continues" | **PASS** |
 | `model-viewer-page` | Touch and keyboard / Buttons cycle | P: "the Previous and Next buttons cycle exactly like the arrow keys" | **PASS** |
 | `model-viewer-page` | Touch and keyboard / Phone width | S: "375 px phone width has no horizontal overflow and 44 px controls"; phone screenshot | **PASS** |
-| `model-viewer-page` | Touch and keyboard / Touch orbit on a phone | Owner, task 6.3 | **PENDING (owner)** |
+| `model-viewer-page` | Touch and keyboard / Touch orbit on a phone | Owner, task 6.3: "the buttons work" on the phone | **PARTIAL (owner)**: buttons confirmed; drag-orbit and pinch not reported |
 | `model-viewer-page` | Read-only / No writes | S: "every request is a read-only GET and the viewer never polls" | **PASS** |
 | `model-viewer-page` | Read-only / Emoji guard and lint | L: "UI sources are free of Unicode emoji"; ESLint zero errors in the lane | **PASS** |
 | `model-viewer-navigation` | File menu / The item exists and opens a new tab | L: "index.html offers 3D Model Viewer in the static File menu" | **PASS** |
@@ -53,6 +53,9 @@ Browser tests are in `tests/test_viewer_page.mjs` (P) and `tests/test_viewer_sta
 | `model-viewer-navigation` | Order / A new scan appears after reload | same subtest | **PASS** (same route-injection caveat) |
 | `model-viewer-navigation` | Order / No polling | S: "every request is a read-only GET and the viewer never polls" | **PASS** |
 | `xp-studio-ui` | XP shell, menu bar / Window chrome, menus, mobile tabs, emoji-free guard | L (emoji guard over the 3 new files and existing ones); `tests/test_browser_smoke.mjs` | **PASS** (see OBS-01 for one intermittent smoke failure) |
+| `xp-studio-ui` | Sculpt base mesh not listed / base_head is not listed | `tests/test_server_ui.py::test_presets_hide_the_sculpt_base_mesh` (red first), `::test_presets_lists_the_bundled_targets` | **PASS** |
+| `xp-studio-ui` | Sculpt base mesh not listed / A hidden configured target marks no default | `tests/test_server_ui.py::test_a_hidden_configured_target_marks_no_default` (red first) | **PASS** |
+| `xp-studio-ui` | Sculpt base mesh not listed / The empty-list fallback is demo_head | `tests/test_server_ui.py::test_the_empty_list_fallback_is_demo_head_not_the_hidden_mesh` | **PASS** |
 | `xp-studio-ui` | XP shell, menu bar / The File menu offers the viewer | S: "the studio File menu opens the viewer without disturbing the studio" | **PASS** |
 
 ## Resolved Assumptions & Empirical Proof
@@ -62,9 +65,10 @@ Browser tests are in `tests/test_viewer_page.mjs` (P) and `tests/test_viewer_sta
 | Headless Chromium renders the viewer | Both browser suites pass; screenshots captured | Renders; WebGL via SwiftShader | decays |
 | Arrow keys do not double-fire on a focused select | P: "a focused dropdown moves exactly one entry" | Moves one entry | stable |
 | `html=True` serves `/viewer.html` with the extension | P: HTTP 200 | Served | stable |
-| Default pose reads well | Headless screenshots, 1280 x 800 and 375 x 700 | `demo_head` reads as a face, forehead above chin, but the view is a diagonal three-quarter view that rolls the face about 40 degrees on screen; a more frontal default may read better. Left to owner task 6.1 | decays |
+| Default pose reads well | Headless screenshots; owner 2026-12-10 | Diagonal three-quarter view rolls the face about 40 degrees. Owner: "the initial angle is fine cause you can just move the object around." Kept | decays |
+| A real scan reads correctly in the viewer | Owner, desktop browser, 2026-12-10 | "the scan looks like me in the model viewer. looks great." Mirroring not assessed separately; the sticker test remains the check | decays |
 | Which bundled presets are face-up | Screenshots | `demo_head` is a face relief, face toward +Z. `base_head` renders as a smooth ellipsoid with no features, so "face-up" does not apply. `head_2` (258 faces) captured, not judged | decays |
-| Phone Safari handles touch orbit | Not checkable here | PENDING (owner, 6.3) | decays |
+| Phone Safari handles touch orbit | Owner, phone over the LAN | Buttons work; drag-orbit and pinch not reported | decays |
 | A hosted deployment serves the viewer | Not checked | PENDING | decays |
 
 ## Nomenclature & Code Symbol Audit
@@ -98,9 +102,8 @@ Browser tests are in `tests/test_viewer_page.mjs` (P) and `tests/test_viewer_sta
 
 ## Implementation-Discovered Deferrals
 
-- **More frontal default camera.** Reason: taste call for the owner (6.1); one constant (`INITIAL_DIRECTION` in `static/viewer_core.js`).
 - **Double spaces in the status line and hint collapse in HTML.** The text content is exact (what tests assert); the rendering shows single spaces. Reason: cosmetic; `white-space: pre` on `#viewer-status` would fix it.
-- **Studio smoke test 15 s `pageerror` wait under three parallel browser suites** (OBS-01). Reason: one failure in four lane runs, in code this change does not touch.
+- **Deleting `base_head` outright** (file, landmarks, golden digest, sculpt-on-base_head paths, ~20 tests). Reason: the owner chose to hide it; deletion needs the heavy tier to re-capture goldens.
 - Carried from planning: placed-target preview, iOS "open in viewer" button, polling for new scans.
 
 ## Empirical Execution Logs & Evidence
@@ -159,10 +162,36 @@ The sizes and face counts match an independent `trimesh` load of the same STLs (
 | Live GPU geometries after 9 models | 10 | at most 6 | PATCH-01 |
 | `presets/` contents | 3 STLs | 3 STLs | tests never write there |
 
+After the owner follow-ups (PATCH-04, PATCH-05), 2026-12-10:
+
+```
+$ scripts/safe-test.sh tests/test_server_ui.py      # before the server edit
+FAIL: test_a_hidden_configured_target_marks_no_default
+FAIL: test_presets_hide_the_sculpt_base_mesh
+Ran 9 tests  FAILED (failures=2)
+
+$ scripts/safe-test.sh --node                       # parallel, base_head hidden
+not ok 68 - refreshConnectivity on a demo-scale 128^3 carve stays within the 60 ms budget
+  error: 'refresh took 63.5 ms'
+safe-test: status=1 peak_rss_mb=795 wall_s=365 tier=default
+
+$ scripts/safe-test.sh --node                       # --test-concurrency=1
+# refreshConnectivity 128^3: 30.3 ms (budget 60 ms)
+# tests 135  # pass 134  # fail 0  # skipped 1
+safe-test: status=0 peak_rss_mb=802 wall_s=396 tier=default
+
+$ scripts/safe-test.sh
+Ran 599 tests in 381.362s
+OK (skipped=28)
+safe-test: status=0 peak_rss_mb=1116 wall_s=382 tier=default
+```
+
+`server.py` is 699 lines; its only changes from `origin/main` are the in-place `HIDDEN_PRESETS` edits.
+
 ## Quick Re-Verification (60-Second Audit)
 
 ```bash
-git diff origin/main --quiet -- server.py && wc -l server.py
+wc -l server.py
 scripts/safe-test.sh tests/test_module_structure.py
 ```
 Expected output:

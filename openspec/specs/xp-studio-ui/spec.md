@@ -213,3 +213,18 @@ Until `GET /api/presets` settles, no generation SHALL start from any trigger (`#
 #### Scenario: demo_head is marked as the default
 - **WHEN** `/api/presets` is requested with the default configuration
 - **THEN** exactly one entry has `default: true`, and its id is `demo_head`, with the label `Demo Head (face-up)`
+
+### Requirement: The sculpt base mesh is not listed as a preset
+`GET /api/presets` SHALL omit every preset whose stem is in `server.HIDDEN_PRESETS`, which is `{"base_head"}`: the ellipsoid the facial sculpt sliders deform, which `face_sculpt.load_base_head` still loads from `presets/base_head.stl`. The file SHALL stay on disk. Hidden presets SHALL NOT be marked `default`, even when the configured `target_mesh.path` names one. When no visible preset exists, the single fallback entry SHALL be `demo_head`, not a hidden preset. Because the studio Presets menu and the model viewer both read this list, neither offers `base_head`.
+
+#### Scenario: base_head is not listed
+- **WHEN** `/api/presets` is requested with the bundled presets
+- **THEN** `demo_head` and `head_2` are listed, `base_head` is not, and `presets/base_head.stl` still exists
+
+#### Scenario: A hidden configured target marks no default
+- **WHEN** `target_mesh.path` is `presets/base_head.stl`
+- **THEN** no entry has `default: true` and `base_head` is not listed
+
+#### Scenario: The empty-list fallback is demo_head
+- **WHEN** the presets directory has no visible preset
+- **THEN** the list is exactly one entry, `demo_head`, marked default

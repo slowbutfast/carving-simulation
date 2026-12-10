@@ -215,6 +215,34 @@ export async function readState(page) {
 }
 
 /**
+ * `n` synthetic models for tests that need more models than are bundled: the
+ * real `head_2` STL served under fake ids.  `install(page, { stl })` routes
+ * `/api/presets` to the list; `stl(route, id)` may fulfil each model itself
+ * (to delay or fail one), otherwise every model is served normally.
+ */
+export async function syntheticModels(base, n, prefix = 'model') {
+  const bytes = Buffer.from(await (await fetch(`${base}/presets/head_2.stl`)).arrayBuffer());
+  const list = Array.from({ length: n }, (_, index) => ({
+    id: `${prefix}_${index}`,
+    slug: `${prefix}_${index}`,
+    label: `Model ${index}`,
+    path: `/presets/${prefix}_${index}.stl`,
+    default: index === 0,
+  }));
+  const serve = (route) => route.fulfill({ status: 200, contentType: 'model/stl', body: bytes });
+  const install = async (page, { stl } = {}) => {
+    await page.route('**/api/presets', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ presets: list }) })
+    );
+    await page.route(`**/presets/${prefix}_*.stl`, (route) => {
+      const id = new URL(route.request().url()).pathname.replace('/presets/', '').replace('.stl', '');
+      return stl ? stl(route, id, serve) : serve(route);
+    });
+  };
+  return { list, labels: list.map((entry) => entry.label), install };
+}
+
+/**
  * One server and one browser for a suite of subtests.  `body` receives the
  * suite context: `t`, `browser`, `base`, `presets`, `count`, `labels`,
  * `defaultIndex` and `wrap`.
@@ -237,7 +265,9 @@ export function viewerSuite(title, body) {
       const labels = presets.map(labelOf);
       const defaultIndex = presets.findIndex((preset) => preset.default);
       assert.ok(defaultIndex >= 0, 'the bundled presets must mark exactly one default');
-      assert.ok(count >= 3, `the bundled presets must list at least 3 entries, got ${count}`);
+      // demo_head and head_2; base_head is hidden from the list.  Tests that
+      // need more models use `syntheticModels`.
+      assert.ok(count >= 2, `the bundled presets must list at least 2 entries, got ${count}`);
       const wrap = (index) => ((index % count) + count) % count;
       await body({ t, browser, base, presets, count, labels, defaultIndex, wrap });
     } finally {

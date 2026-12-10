@@ -22,6 +22,7 @@ import {
   waitForReady,
   waitForStatus,
   withViewer,
+  syntheticModels,
   viewerSuite,
 } from './viewer_harness.mjs';
 
@@ -109,21 +110,28 @@ viewerSuite('the model viewer page handles failures, layout and the studio link'
   });
 
   await t.test('one 404 model shows its error and cycling continues', async () => {
-    const brokenIndex = wrap(defaultIndex + 1);
-    const broken = presets[brokenIndex];
-    const nextIndex = wrap(brokenIndex + 1);
+    // Four models, so the one after the broken model is fetched fresh rather
+    // than coming back from the cache as the already-shown default.
+    const models = await syntheticModels(base, 4, 'broken');
+    const brokenIndex = 1;
+    const broken = models.list[brokenIndex];
+    const nextIndex = 2;
+    const labels = models.labels;
     await withViewer(
       browser,
       base,
       {
         route: (page) =>
-          page.route(`**/presets/${broken.id}.stl`, (route) =>
-            route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' })
-          ),
+          models.install(page, {
+            stl: (route, id, serve) =>
+              id === broken.id
+                ? route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' })
+                : serve(route),
+          }),
       },
       async ({ page, errors }) => {
         await waitForReady(page);
-        await waitForModel(page, defaultIndex, labels[defaultIndex]);
+        await waitForModel(page, 0, labels[0]);
         await page.keyboard.press('ArrowRight');
         await page.waitForFunction(
           (label) => {
@@ -331,8 +339,9 @@ viewerSuite('the model viewer page handles failures, layout and the studio link'
     try {
       await page.goto(`${base}/`, { waitUntil: 'load' });
       await page.waitForFunction(
-        () => document.querySelectorAll('#preset-select option').length >= 3,
-        null,
+        // The studio has loaded the preset list: one option per listed preset.
+        (expected) => document.querySelectorAll('#preset-select option').length >= expected,
+        count,
         { timeout: 30_000 }
       );
 
