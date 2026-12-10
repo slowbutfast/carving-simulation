@@ -50,7 +50,6 @@ export async function loadLimits() {
     console.warn('[carver] could not read /api/health; using default upload limits', error);
   }
   applyUploadLimits();
-  renderModelLibrary();
   hooks.refreshAutoCarveUi?.();
 }
 
@@ -76,7 +75,7 @@ export function categoryOf(item) {
 }
 
 export function activeModelId() {
-  return state.selectedLibraryModelId || (dom['preset-select'] ? dom['preset-select'].value : '');
+  return dom['preset-select'] ? dom['preset-select'].value : '';
 }
 
 function modelLabel(item) {
@@ -122,67 +121,6 @@ export function populatePresetMenu() {
   appendMenuGroup(menu, 'Imported Models', imported, activeId);
 }
 
-function appendLibraryGroup(container, title, items, activeId) {
-  if (!items.length) return;
-  const heading = document.createElement('div');
-  heading.className = 'model-group-label';
-  heading.textContent = title;
-  container.appendChild(heading);
-
-  for (const item of items) {
-    const row = document.createElement('div');
-    row.className = 'model-row';
-    if (item.id === activeId) row.classList.add('active');
-    row.dataset.modelId = item.id;
-
-    const selectBtn = document.createElement('button');
-    selectBtn.type = 'button';
-    selectBtn.className = 'model-row-select';
-    selectBtn.dataset.modelSelect = item.id;
-    selectBtn.textContent = modelLabel(item);
-    selectBtn.title = modelLabel(item);
-
-    const actions = document.createElement('span');
-    actions.className = 'model-row-actions';
-
-    const renameBtn = document.createElement('button');
-    renameBtn.type = 'button';
-    renameBtn.className = 'model-mini-btn';
-    renameBtn.dataset.modelRename = item.id;
-    renameBtn.textContent = 'Rename';
-    renameBtn.disabled = !state.modelsWritable || item.mutable === false;
-
-    const deleteBtn = document.createElement('button');
-    deleteBtn.type = 'button';
-    deleteBtn.className = 'model-mini-btn danger';
-    deleteBtn.dataset.modelDelete = item.id;
-    deleteBtn.textContent = 'Delete';
-    deleteBtn.disabled = !state.modelsWritable || item.mutable === false;
-
-    actions.append(renameBtn, deleteBtn);
-    row.append(selectBtn, actions);
-    container.appendChild(row);
-  }
-}
-
-export function renderModelLibrary() {
-  const container = dom['model-library'];
-  if (!container) return;
-  container.innerHTML = '';
-  const scans = state.presets.filter((item) => categoryOf(item) === 'scan');
-  const imported = state.presets.filter((item) => categoryOf(item) === 'imported');
-  if (!scans.length && !imported.length) {
-    const empty = document.createElement('div');
-    empty.className = 'field-note';
-    empty.textContent = 'No face scans or imported models yet.';
-    container.appendChild(empty);
-    return;
-  }
-  const activeId = activeModelId();
-  appendLibraryGroup(container, 'Face Scans', scans, activeId);
-  appendLibraryGroup(container, 'Imported Models', imported, activeId);
-}
-
 function setModelNote(item) {
   if (!dom['model-note'] || !item) return;
   const cat = categoryOf(item);
@@ -192,42 +130,47 @@ function setModelNote(item) {
 
 export function applyPresetsList(presets, { selectId = null } = {}) {
   state.presets = presets || [];
-  const bundled = state.presets.filter((preset) => categoryOf(preset) === 'preset');
-  const selectPool = bundled.length ? bundled : state.presets;
+  const bundled = state.presets.filter((item) => categoryOf(item) === 'preset');
+  const scans = state.presets.filter((item) => categoryOf(item) === 'scan');
+  const imported = state.presets.filter((item) => categoryOf(item) === 'imported');
+  const groups = [
+    ['Bundled Presets', bundled],
+    ['Face Scans', scans],
+    ['Imported Models', imported],
+  ].filter(([, items]) => items.length > 0);
+
   if (dom['preset-select']) {
     dom['preset-select'].innerHTML = '';
-    for (const preset of selectPool) {
-      const option = document.createElement('option');
-      option.value = preset.id;
-      option.textContent = modelLabel(preset);
-      dom['preset-select'].appendChild(option);
+    if (groups.length <= 1) {
+      for (const preset of state.presets) {
+        const option = document.createElement('option');
+        option.value = preset.id;
+        option.textContent = modelLabel(preset);
+        dom['preset-select'].appendChild(option);
+      }
+    } else {
+      for (const [title, items] of groups) {
+        const optgroup = document.createElement('optgroup');
+        optgroup.label = title;
+        for (const preset of items) {
+          const option = document.createElement('option');
+          option.value = preset.id;
+          option.textContent = modelLabel(preset);
+          optgroup.appendChild(option);
+        }
+        dom['preset-select'].appendChild(optgroup);
+      }
     }
-    const defaultBundled =
-      (selectId && selectPool.find((preset) => preset.id === selectId)) ||
-      selectPool.find((preset) => preset.default) ||
-      selectPool[0];
-    if (defaultBundled) dom['preset-select'].value = defaultBundled.id;
-  }
-
-  const targetId =
-    selectId ||
-    (state.selectedLibraryModelId &&
-    state.presets.some((item) => item.id === state.selectedLibraryModelId)
-      ? state.selectedLibraryModelId
-      : null);
-  const chosen = targetId ? state.presets.find((item) => item.id === targetId) : null;
-  if (chosen && categoryOf(chosen) !== 'preset') {
-    state.selectedLibraryModelId = chosen.id;
-    setModelNote(chosen);
-  } else {
-    state.selectedLibraryModelId = '';
-    if (chosen && dom['preset-select']) {
+    const chosen =
+      (selectId && state.presets.find((preset) => preset.id === selectId)) ||
+      state.presets.find((preset) => preset.default) ||
+      state.presets[0];
+    if (chosen) {
       dom['preset-select'].value = chosen.id;
-      setModelNote(chosen);
+      if (selectId && chosen.id === selectId) setModelNote(chosen);
     }
   }
   populatePresetMenu();
-  renderModelLibrary();
 }
 
 export async function loadPresets({ selectId = null } = {}) {
@@ -240,6 +183,9 @@ export async function loadPresets({ selectId = null } = {}) {
   try {
     const body = await requestJson('Load presets', '/api/presets');
     state.latestScan = body && body.latest_scan ? body.latest_scan : null;
+    if (typeof body?.models_writable === 'boolean') {
+      state.modelsWritable = body.models_writable;
+    }
     applyPresetsList((body && body.presets) || [], { selectId });
   } catch (error) {
     if (dom['preset-select']) {
@@ -260,15 +206,9 @@ export function selectPreset(presetId) {
   const preset = state.presets.find((item) => item.id === presetId);
   if (!preset) return;
   state.customFile = null;
-  if (categoryOf(preset) === 'preset') {
-    state.selectedLibraryModelId = '';
-    if (dom['preset-select']) dom['preset-select'].value = presetId;
-  } else {
-    state.selectedLibraryModelId = presetId;
-  }
+  if (dom['preset-select']) dom['preset-select'].value = presetId;
   setModelNote(preset);
   populatePresetMenu();
-  renderModelLibrary();
 }
 
 export async function uploadModel(file) {
@@ -285,31 +225,4 @@ export async function uploadModel(file) {
   selectPreset(created.id);
   setStatusText(`Imported ${modelLabel(created)} · ready to carve`);
   return created;
-}
-
-export async function renameModel(modelId, label) {
-  const updated = await requestJson(
-    'Rename model',
-    `/api/models/${encodeURIComponent(modelId)}`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ label }),
-    }
-  );
-  const keepSelected = activeModelId() === modelId ? modelId : null;
-  await loadPresets({ selectId: keepSelected });
-  setStatusText(`Renamed model to ${modelLabel(updated)}`);
-  return updated;
-}
-
-export async function deleteModel(modelId) {
-  await requestJson('Delete model', `/api/models/${encodeURIComponent(modelId)}`, {
-    method: 'DELETE',
-  });
-  if (state.selectedLibraryModelId === modelId) {
-    state.selectedLibraryModelId = '';
-  }
-  await loadPresets();
-  setStatusText(`Deleted model ${modelId}`);
 }

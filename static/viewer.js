@@ -1,10 +1,11 @@
 /**
- * 3D model viewer page.
+ * Model Manager page (`/viewer.html`).
  *
  * A separate page by design: the studio scene is +Y up and owns the simulation
  * rig, while presets are authored in the machine frame (+Z up).  This module
- * keeps the mesh untouched, sets `camera.up = (0, 0, 1)` and only ever issues
- * GET requests.  All arithmetic lives in `viewer_core.js`, which has no imports.
+ * keeps the preview mesh untouched, sets `camera.up = (0, 0, 1)`, never polls,
+ * and delegates model CRUD (import, rename, delete) to `viewer_manager.js`.
+ * All arithmetic lives in `viewer_core.js`, which has no imports.
  */
 
 import * as THREE from 'three';
@@ -22,6 +23,7 @@ import {
   step,
   statusText,
 } from './viewer_core.js';
+import { categoryOf, createModelManager, labelOf } from './viewer_manager.js';
 
 const CACHE_CAPACITY = 5;
 const WAX_COLOR = 0xe8d595;
@@ -36,8 +38,6 @@ const nextBtn = document.getElementById('viewer-next');
 const resetBtn = document.getElementById('viewer-reset');
 const lightBtn = document.getElementById('viewer-light');
 const retryBtn = document.getElementById('viewer-retry');
-
-const labelOf = (preset) => preset.label || preset.name || preset.id;
 
 // ---------------------------------------------------------------------------
 // Scene: machine frame, Z up, one unchanged mesh
@@ -132,6 +132,8 @@ let loadController = null;
 let currentEntry = null;
 let hasShownModel = false;
 let listFailed = false;
+let modelsWritable = true;
+let manager = null;
 
 function syncStageState() {
   stage.dataset.index = String(index);
@@ -147,6 +149,7 @@ function syncSelection() {
   const preset = presets[index];
   if (preset) selectEl.value = preset.id;
   syncStageState();
+  manager?.sync();
 }
 
 function applyListControls() {
@@ -401,16 +404,6 @@ window.addEventListener('keydown', (event) => {
 // Preset list and controls
 // ---------------------------------------------------------------------------
 
-function categoryOf(preset) {
-  if (preset && (preset.category === 'scan' || preset.category === 'imported' || preset.category === 'preset')) {
-    return preset.category;
-  }
-  const id = String(preset?.id || '');
-  if (id.startsWith('scan_')) return 'scan';
-  if (id.startsWith('import_')) return 'imported';
-  return 'preset';
-}
-
 function fillSelect() {
   selectEl.innerHTML = '';
   const groups = [
@@ -441,20 +434,25 @@ function fillSelect() {
   }
 }
 
-async function loadList() {
+async function loadList({ selectId = null, keepCurrent = false } = {}) {
+  const previousId = keepCurrent && presets[index] ? presets[index].id : null;
   requestId += 1;
   if (loadController) loadController.abort();
   loadController = null;
   listFailed = false;
   retryBtn.hidden = true;
   setStatus('Loading models...');
-  let requested = null;
+  let requested = selectId || previousId;
+  const fromQuery = !selectId && !keepCurrent;
   try {
-    requested = new URLSearchParams(window.location.search).get('preset');
+    if (fromQuery) {
+      requested = new URLSearchParams(window.location.search).get('preset');
+    }
     const response = await fetch('/api/presets');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const body = await response.json();
     presets = Array.isArray(body && body.presets) ? body.presets : [];
+    modelsWritable = body?.models_writable !== false;
   } catch (error) {
     presets = [];
     index = -1;
@@ -464,6 +462,7 @@ async function loadList() {
     fillSelect();
     applyListControls();
     syncStageState();
+    manager?.sync();
     setStatus(`Could not load models: ${error.message}`);
     requestRender();
     return;
@@ -472,8 +471,11 @@ async function loadList() {
   fillSelect();
   if (presets.length === 0) {
     index = -1;
+    currentEntry = null;
+    mesh.visible = false;
     applyListControls();
     syncStageState();
+    manager?.sync();
     setStatus('No models found');
     requestRender();
     return;
@@ -481,16 +483,31 @@ async function loadList() {
 
   const target = initialIndex(presets, requested);
   const known = requested && presets.some((preset) => preset.id === requested);
-  const notice = requested && !known ? `requested "${requested}" not found` : '';
+  const notice = fromQuery && requested && !known ? `requested "${requested}" not found` : '';
   applyListControls();
+  manager?.sync();
   await selectIndex(target, notice);
 }
+
+manager = createModelManager({
+  getPresets: () => presets,
+  getCurrentId: () => (presets[index] ? presets[index].id : ''),
+  isWritable: () => modelsWritable,
+  onSelect: (modelId) => {
+    const target = presets.findIndex((preset) => preset.id === modelId);
+    if (target >= 0 && target !== index) selectIndex(target);
+  },
+  onReload: (opts) => loadList(opts),
+  onEvictCache: (modelId) => {
+    cache.delete(modelId);
+  },
+});
 
 prevBtn.addEventListener('click', () => navigate(-1));
 nextBtn.addEventListener('click', () => navigate(1));
 resetBtn.addEventListener('click', resetView);
 lightBtn.addEventListener('click', stepLight);
-retryBtn.addEventListener('click', loadList);
+retryBtn.addEventListener('click', () => loadList());
 selectEl.addEventListener('change', () => {
   const target = presets.findIndex((preset) => preset.id === selectEl.value);
   if (target >= 0 && target !== index) selectIndex(target);

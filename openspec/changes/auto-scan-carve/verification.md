@@ -17,14 +17,14 @@
 | `xp-studio-ui` | `#autoCarve`, `#menu-auto-carve`, `#auto-carve-badge`, strictly 5 footer status cells, zero emojis, acyclic ES module graph | `tests/test_xp_ui_lint.mjs`, `tests/test_studio_modules.mjs`, `tests/test_browser_smoke.mjs` | **PASS** |
 | `volumetric-wax-viewer` | Worker `precheck` emits no meshes and restores frame 0 | `tests/test_wax_worker.mjs` | **PASS** |
 | `model-library-crud` | Three-way classification, STL/OBJ import + normalisation, watertight rejection, sidecar rename, delete, `403` bundled/read-only protection | `tests/test_model_library.py` (7/7), `tests/test_module_structure.py` | **PASS** |
-| `model-viewer-page` | Grouped `<optgroup>` selector in `static/viewer.js` | `tests/test_viewer_core.mjs`, `tests/test_viewer_page.mjs`, `tests/test_viewer_states.mjs` | **PASS** |
+| `model-viewer-page` | Model Manager (`/viewer.html`, `static/viewer_manager.js`): separated categories, 3D preview, Import, inline Rename, Delete, Refresh, read-only mode, `<optgroup>` dropdown | `tests/test_viewer_core.mjs`, `tests/test_viewer_page.mjs`, `tests/test_viewer_states.mjs`, `tests/test_xp_ui_lint.mjs` | **PASS** |
 
 ## Resolved Assumptions & Empirical Proof
 
 | Assumption from research.md | How Verified in Code/Tests | Result / Value | Volatility |
 | :--- | :--- | :--- | :--- |
 | NumPy 128³ volumetric SDF audit stays fast enough not to blow `safe-test.sh` or `test_browser_smoke.mjs` timeouts | 2D+1D vertical blade separation + Z-height body culling benchmarked on 87,810 frames + `scripts/safe-test.sh --node` | `0.84 s` for clean 87,810-frame path; `test_browser_smoke.mjs` passed | decays (scales with frames) |
-| `server.py` stays under 700-line budget with `/api/auto-carve` and `/api/models` CRUD routes | `scripts/safe-test.sh tests/test_module_structure.py` | `server.py` = 684 lines (`<= 700`) | stable |
+| `server.py` stays under 700-line budget with `/api/auto-carve` and `/api/models` CRUD routes | `scripts/safe-test.sh tests/test_module_structure.py` | `server.py` = 688 lines (`<= 700`) | stable |
 | `CarverScanKit` changes build and pass cleanly under SwiftPM on macOS | Owner ran `cd ios/CarverScanKit && swift test` | 81/81 tests passed in 0.042 s | stable |
 
 ## Nomenclature & Code Symbol Audit
@@ -63,19 +63,19 @@
 
 ```text
 # Node + ESLint + Playwright Chromium (`scripts/safe-test.sh --node`)
-ℹ tests 142
-ℹ pass 141
+ℹ tests 143
+ℹ pass 142
 ℹ fail 0
 ℹ skipped 1
-safe-test: status=0 peak_rss_mb=801 wall_s=442 tier=default
+safe-test: status=0 peak_rss_mb=809 wall_s=451 tier=default
 
 # Full Python default tier (`scripts/safe-test.sh`)
 Ran 621 tests in 431.521s — OK (skipped=27)
 safe-test: status=0 peak_rss_mb=1108 wall_s=432 tier=default
 
-# Targeted Python Model Library + structure guards (`scripts/safe-test.sh tests/test_model_library.py tests/test_scan_upload.py tests/test_auto_carve_api.py tests/test_module_structure.py`)
-Ran 46 tests in 16.353s — OK
-safe-test: status=0 peak_rss_mb=1038 wall_s=17 tier=default
+# Targeted Python Model Library + structure guards (`scripts/safe-test.sh tests/test_model_library.py tests/test_module_structure.py tests/test_auto_carve_api.py`)
+Ran 29 tests in 9.597s — OK
+safe-test: status=0 peak_rss_mb=111 wall_s=10 tier=default
 
 # macOS SwiftPM (`cd ios/CarverScanKit && swift test`)
 Test Suite 'All tests' passed — Executed 81 tests, with 0 failures in 0.042 seconds
@@ -85,10 +85,10 @@ Test Suite 'All tests' passed — Executed 81 tests, with 0 failures in 0.042 se
 
 | Metric / Count | Before | After | Delta / Observation |
 | :--- | :--- | :--- | :--- |
-| `server.py` lines | 699 | 684 | `-15` (within 700-line `SOURCE_BUDGET`) |
+| `server.py` lines | 699 | 688 | `-11` (within 700-line `SOURCE_BUDGET`) |
 | `tests/test_studio_modules.mjs` lines | 897 | 898 | `+1` (within 900-line `TEST_BUDGET`) |
 | Python default tier tests passing | 593 | 621 | `+28` (auto-carve + SDF audit + model library) |
-| Node tests passing | 134 | 141 | `+7` (`5` auto-carve/library + `2` worker precheck) |
+| Node tests passing | 134 | 142 | `+8` (`5` auto-carve/library + `2` worker precheck + `1` Model Manager CRUD) |
 | Swift `CarverScanKitTests` passing | 76 | 81 | `+5` (`AutoSendPolicyTests` + `429 carve_in_progress`) |
 
 ## Quick Re-Verification (60-Second Audit)

@@ -170,7 +170,11 @@ def presets() -> dict[str, Any]:
         PRESETS_DIR, default_slug=_default_preset_slug(),
         preset_labels=PRESET_LABELS, hidden_presets=HIDDEN_PRESETS,
     )
-    return {"presets": entries, "latest_scan": auto_carve.latest_scan()}
+    return {
+        "presets": entries,
+        "latest_scan": auto_carve.latest_scan(),
+        "models_writable": model_library.is_writable(),
+    }
 
 
 # ---------------------------------------------------------------------------

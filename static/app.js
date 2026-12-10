@@ -22,10 +22,8 @@ import {
 } from './studio/scene.js';
 import { frameAt } from './studio/decode.js';
 import {
-  deleteModel,
   loadLimits,
   loadPresets,
-  renameModel,
   selectPreset,
   uploadModel,
 } from './studio/api.js';
@@ -57,7 +55,6 @@ Object.assign(hooks, {
   applyMachineDetail,
   carveToEnd,
   clearPreview,
-  deleteModel,
   frameAt,
   handleCustomFile,
   loadPresets,
@@ -67,7 +64,6 @@ Object.assign(hooks, {
   pause,
   play,
   refreshAutoCarveUi,
-  renameModel,
   resize,
   scrubTo,
   sculptAndSimulate,
@@ -96,8 +92,9 @@ function start() {
   switchMobileTab('model');
   updateUnassignedNote();
   updateProvenance();
+  const requestedPreset = new URLSearchParams(window.location.search).get('preset');
   loadLimits();
-  loadPresets().then(() => initAutoCarve());
+  loadPresets({ selectId: requestedPreset }).then(() => initAutoCarve());
   // No generation on load (`generate-on-demand`): the studio opens idle and
   // starts a job only from #simulate-button or the Sculpt & Simulate menu item.
   showIdleState();

@@ -532,109 +532,25 @@ a.menu-option {
   line-height: 1.25;
 }
 
-.model-library-header {
+.model-source-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: var(--space-sm);
-  margin-bottom: 4px;
+  margin-bottom: var(--space-xs);
 }
 
-.model-library-header .field-label {
+.model-source-header .field-label {
   margin: 0;
 }
 
-.model-library {
-  max-height: 150px;
-  overflow-y: auto;
-  margin-bottom: var(--space-sm);
-  padding: 4px;
-  background: var(--surface-light);
-  border: 1px solid var(--border-shadow);
-}
-
-.model-group-label {
-  padding: 2px 4px;
+.model-manager-link {
   font-size: 10px;
-  font-weight: 700;
-  color: var(--on-surface-muted);
-  border-bottom: 1px solid var(--border-light);
-  margin-top: 4px;
+  color: #0b4fb5;
+  text-decoration: underline;
 }
 
-.model-group-label:first-child {
-  margin-top: 0;
-}
-
-.model-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 2px 3px;
-}
-
-.model-row.active {
-  background: #dbe8fa;
-}
-
-.model-row-select {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  padding: 2px 3px;
-  font-size: 11px;
-  color: var(--on-surface);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-
-.model-row-actions {
-  display: inline-flex;
-  gap: 3px;
-  flex-shrink: 0;
-}
-
-.model-mini-btn {
-  padding: 1px 5px;
-  font-size: 10px;
-  background: var(--surface);
-  border: 1px solid var(--border-shadow);
-  color: var(--on-surface);
-  cursor: pointer;
-}
-
-.model-mini-btn:hover:not(:disabled) {
-  background: var(--surface-light);
-}
-
-.model-mini-btn:disabled {
-  color: var(--on-surface-disabled);
-  cursor: not-allowed;
-}
-
-.model-mini-btn.danger:hover:not(:disabled) {
-  color: #b91c1c;
-}
-
-.model-rename-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: var(--space-sm);
-}
-
-.model-rename-row[hidden] {
-  display: none;
-}
-
-.model-rename-row .xp-input {
-  flex: 1;
-  min-width: 0;
+.model-manager-link:hover {
+  color: #1c6de0;
 }
 
 .hybrid-fieldset {

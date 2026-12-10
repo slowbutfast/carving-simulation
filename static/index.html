@@ -36,7 +36,7 @@
             <div class="menu-separator" role="separator"></div>
             <button class="menu-option" id="menu-sculpt" type="button" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>Sculpt &amp; Simulate</span></button>
             <div class="menu-separator" role="separator"></div>
-            <a class="menu-option" id="menu-viewer" href="/viewer.html" target="_blank" rel="noopener" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>3D Model Viewer...</span></a>
+            <a class="menu-option" id="menu-viewer" href="/viewer.html" target="_blank" rel="noopener" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>Model Manager...</span></a>
           </div>
         </div>
         <div class="menu-entry">
@@ -75,24 +75,14 @@
 
           <section class="panel mobile-panel-active" data-tab-panel="model">
             <h2 class="panel-title">Model Source</h2>
-            <label class="field-label" for="preset-select">Bundled presets</label>
-            <select class="xp-select" id="preset-select" aria-label="Bundled preset model">
+            <div class="model-source-header">
+              <label class="field-label" for="preset-select">Model</label>
+              <a class="model-manager-link" id="open-model-manager" href="/viewer.html" target="_blank" rel="noopener">Manage Models...</a>
+            </div>
+            <select class="xp-select" id="preset-select" aria-label="Model">
               <option value="" selected>Configured default</option>
             </select>
             <div class="field-note" id="sliderNote" hidden>This target mesh has no landmark sidecar; facial sliders are ignored.</div>
-
-            <div class="model-library-header">
-              <span class="field-label">Your Models</span>
-              <button class="model-mini-btn" id="model-refresh-btn" type="button">Refresh</button>
-            </div>
-            <div class="model-library" id="model-library" role="region" aria-label="Face scans and imported models">
-              <div class="field-note">No face scans or imported models yet.</div>
-            </div>
-            <div class="model-rename-row" id="model-rename-row" hidden>
-              <input class="xp-input" id="model-rename-input" type="text" maxlength="80" aria-label="New model name" />
-              <button class="model-mini-btn" id="model-rename-save" type="button">Save</button>
-              <button class="model-mini-btn" id="model-rename-cancel" type="button">Cancel</button>
-            </div>
 
             <div class="upload-zone" id="upload-zone" tabindex="0" role="button" aria-label="Upload a custom STL, OBJ or 3MF">
               <div class="upload-icon" aria-hidden="true"></div>

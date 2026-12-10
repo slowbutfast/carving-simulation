@@ -77,13 +77,13 @@ rounded:
   - **Listening** (`data-phase="listening"`): Visible pill with `#2f8f46` CSS circle `.auto-carve-dot` and `AUTO-CARVE: LISTENING`.
   - **Generating / Precheck / Carving** (`data-phase="generating" | "carving"`): `.auto-carve-dot` switches to `var(--cutter-hot)` (`#f97316`), text updates to `AUTO-CARVE: GENERATING <label>` / `AUTO-CARVE: CARVING <label>`, and `#processing-overlay` shows `"Checking collisions"` during worker precheck.
 
-### Component: Web Studio Model Library (`#model-library`, `#model-rename-row`, `#preset-select`)
-- **Visual Hierarchy & Placement**: Inside the `Model Source` panel, `#preset-select` ("Bundled presets") stays cleanly separated from a scrollable XP inset well (`#model-library`, max-height `150px`) titled **Your Models** with a **Refresh** button (`#model-refresh-btn`) and grouped **Face Scans** / **Imported Models** sections.
+### Component: Model Manager Page (`/viewer.html`, `#manager-pane`, `#manager-rename-row`)
+- **Visual Hierarchy & Placement**: `/viewer.html` is titled **Model Manager** (opened from Studio via `File -> Model Manager...` or the compact `Manage Models...` link in `Model Source`). On desktop (`>= 720px`) it splits horizontally with a `280px` XP inset **Model Library** pane (`#manager-pane`) beside the 3D `#viewer-stage`; on narrow mobile viewports (`<= 719px`) it stacks vertically below `#viewer-stage` with zero horizontal overflow (`375px` phone test).
 - **Component States**:
-  - **Empty**: Shows muted `.field-note` ("No face scans or imported models yet.").
-  - **Row Default / Selected**: Full-width text button with ellipsis overflow plus right-aligned `Rename` and `Delete` mini-buttons; selected row highlights with `#dbe8fa`.
-  - **Inline Rename (`#model-rename-row`)**: Toggled with `[hidden]`; displays `.xp-input` + `Save` + `Cancel` (`Enter` commits, `Escape` cancels).
-  - **Read-only (`models_writable: false`)**: `Rename` and `Delete` buttons render disabled.
+  - **Categories**: Displays separate **Bundled Presets** (`Built-in` read-only badge + `Carve` link), **Face Scans** (`Carve`, `Rename`, `Delete`), and **Imported Models** (`Carve`, `Rename`, `Delete`) sections; active selection highlights with `#dbe8fa` and syncs bidirectionally with `#viewer-select` and the 3D stage.
+  - **Import & Refresh**: Top pane header holds `Import...` (`POST /api/models`) and `Refresh` (`GET /api/presets` on demand, zero background polling).
+  - **Inline Rename (`#manager-rename-row`)**: Toggled with `[hidden]`; displays `.xp-input` + `Save` + `Cancel` (`Enter` commits `PATCH /api/models/{id}`, `Escape` cancels; viewer keyboard shortcuts ignore form controls).
+  - **Read-only (`models_writable: false`)**: Disables `Import...`, `Rename`, and `Delete` and displays a read-only notice in `#manager-message`.
 
 ### Component: iOS `AutoSendBannerView` & Capture Panel Toggle
 - **Visual Hierarchy & Placement**: Placed at the top of `CaptureScreen`'s bottom `.regularMaterial` panel above status text; compact `Toggle("Auto-send to studio", isOn: $model.autoSend)` sits directly above `captureButton` (mirrored in `SettingsView` `"Mac"` section).

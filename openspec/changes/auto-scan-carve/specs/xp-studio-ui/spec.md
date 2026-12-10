@@ -12,9 +12,9 @@ The footer `.status-bar` SHALL keep strictly five `.status-cell` elements, and t
 - **WHEN** `tests/test_xp_ui_lint.mjs` runs
 - **THEN** the footer has exactly 5 status cells, all HTML/CSS/JS sources are free of Unicode emojis, and `#auto-carve-badge` toggles visibility via `[hidden]`
 
-### Requirement: Separate Bundled Presets from Face Scans and Imported Models with CRUD controls
-In the `Model Source` panel of `static/index.html`, `#preset-select` SHALL list bundled presets only, while `#model-library` ("Your Models") SHALL render separate **Face Scans** and **Imported Models** groups with inline Select, Rename (`#model-rename-row`, toggled via `[hidden]`), Delete (with confirmation), and Refresh (`#model-refresh-btn`) controls, and `#menu-presets` SHALL group entries under `Bundled Presets`, `Face Scans`, and `Imported Models`. Dropping a file in `#upload-zone` SHALL preview it locally and persist it via `POST /api/models` when `models_writable` is true.
+### Requirement: Uncluttered grouped model selector and Model Manager entry point
+In the `Model Source` panel of `static/index.html`, `#preset-select` SHALL render flat `<option>` entries when only a single category is present and `<optgroup>` sections (`Bundled Presets`, `Face Scans`, `Imported Models`) when user scans or imports exist, `#menu-presets` SHALL mirror those three groups, and `#menu-viewer` (in `#menu-file`, labeled `Model Manager...`) plus `#open-model-manager` SHALL link to `/viewer.html` for full Model Library management without crowding the Studio sidebar. Dropping a file in `#upload-zone` SHALL preview it locally and persist it via `POST /api/models` when `models_writable` is true, and opening `/?preset=<id>` SHALL pre-select that model.
 
-#### Scenario: Studio separates bundled presets from user models in DOM and selection state
+#### Scenario: Studio groups multi-category library cleanly in preset-select
 - **WHEN** `applyPresetsList` receives bundled presets, face scans, and imported models
-- **THEN** `#preset-select` contains only bundled presets, `#model-library` renders `Face Scans` and `Imported Models` headings, and selecting a user model stores its ID in `state.selectedLibraryModelId` for `sculptAndSimulate`
+- **THEN** `#preset-select` renders `Bundled Presets`, `Face Scans`, and `Imported Models` `<optgroup>` sections, `#menu-presets` mirrors those groups, and selecting any entry sets `#preset-select.value` for `sculptAndSimulate`

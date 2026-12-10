@@ -145,7 +145,6 @@ export async function sculptAndSimulate(options = {}) {
     // configured default target applies.
     const selectedPreset =
       (typeof opts.presetId === 'string' && opts.presetId) ||
-      state.selectedLibraryModelId ||
       (dom['preset-select'] ? dom['preset-select'].value : '');
     const jobBody = {
       sliders,

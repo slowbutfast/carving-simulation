@@ -22,8 +22,8 @@ Capturing a face on CarverScan and carving it in 4-DOF Wax Carver Studio previou
 
 - **Model Library Separation & CRUD (`server_support/model_library.py`, `server.py`, `static/`, `.gitignore`):**
   - Classify models into read-only **Bundled Presets** (`category: "preset"`), mutable **Face Scans** (`scan_*`, `category: "scan"`), and mutable **Imported Models** (`import_*`, `category: "imported"`, git-ignored via `presets/import_*`).
-  - Add `POST /api/models` (watertight STL/OBJ/3MF import + XY-centering/min-Z=0 normalization), `PATCH /api/models/{model_id}` (atomic sidecar `display_name` rename), and `DELETE /api/models/{model_id}` (removing user models while refusing bundled presets with `403`), plus `models_writable` on `GET /api/health` (`CARVER_READ_ONLY=1` / `VERCEL` read-only safety).
-  - Separate `#preset-select` (Bundled Presets) from a new **Your Models** list (`#model-library`) showing **Face Scans** and **Imported Models** with inline Select, Rename, Delete, and Refresh controls, grouped `#menu-presets`, and `<optgroup>` grouping in `/viewer.html`.
+  - Add `POST /api/models` (watertight STL/OBJ/3MF import + XY-centering/min-Z=0 normalization), `PATCH /api/models/{model_id}` (atomic sidecar `display_name` rename), and `DELETE /api/models/{model_id}` (removing user models while refusing bundled presets with `403`), plus `models_writable` on `GET /api/health` and `GET /api/presets` (`CARVER_READ_ONLY=1` / `VERCEL` read-only safety).
+  - Keep the Studio `Model Source` sidebar uncluttered with a grouped `#preset-select` (`Bundled Presets`, `Face Scans`, `Imported Models`), grouped `#menu-presets`, and `File -> Model Manager...` / `Manage Models...` links; move full Model Library CRUD (Import, Rename, Delete, Refresh, and `Carve` deep links) into `/viewer.html` renamed **Model Manager** (`static/viewer_manager.js`).
   - Renew the 2 s `generating` heartbeat with chained `setTimeout` during generation + precheck so the 10 s server lease never expires mid-generation.
 
 ## Capabilities
@@ -34,13 +34,13 @@ Capturing a face on CarverScan and carving it in 4-DOF Wax Carver Studio previou
 - `model-library-crud`: Three-way separation of Bundled Presets, Face Scans, and Imported Models with watertight upload/import, sidecar rename, delete, and read-only bundled/hosted protection.
 
 ### Modified Capabilities
-- `xp-studio-ui`: Adds the `#autoCarve` Simulation panel toggle, `#menu-auto-carve` checkable menu option, `.viewport-toolbar` `#auto-carve-badge` pill, and the **Your Models** Face Scans / Imported Models library with inline CRUD controls while preserving strictly 5 footer status cells and zero emojis.
+- `xp-studio-ui`: Adds the `#autoCarve` Simulation panel toggle, `#menu-auto-carve` checkable menu option, `.viewport-toolbar` `#auto-carve-badge` pill, grouped `#preset-select` / `#menu-presets` categories, and the `Model Manager...` File-menu / `Manage Models...` sidebar link while preserving strictly 5 footer status cells and zero emojis.
 - `volumetric-wax-viewer`: Adds the headless `precheck` worker command (`precheck` / `precheck_progress` / `precheck_done`) and `VolumetricWaxGrid.precheck()` promise API.
-- `model-viewer-page`: Groups `#viewer-select` options into `<optgroup>` sections (`Bundled Presets`, `Face Scans`, `Imported Models`) when multiple categories exist.
+- `model-viewer-page`: Renames `/viewer.html` to **Model Manager**, adds the split-pane `#manager-pane` library separating **Bundled Presets**, **Face Scans**, and **Imported Models** with Import, Rename, Delete, Refresh, and Studio deep-link actions, and groups `#viewer-select` into `<optgroup>` sections when multiple categories exist.
 
 ## Impact
 
-- **Backend:** New `server_support/auto_carve.py`, `server_support/model_library.py`, and `toolpath/sdf_audit.py`; edits to `server.py` (684/700 lines), `server_support/models.py`, `server_support/scan_upload.py`, `toolpath/pipeline.py`, `.gitignore`.
-- **Web Studio & Viewer:** New `static/studio/auto_carve.js`; edits to `static/app.js`, `static/index.html`, `static/xp.css`, `static/viewer.js`, `static/wax_worker.js`, `static/wax_sdf.js`, `static/studio/{api,context,model_panel,shell,simulation,transport}.js`.
+- **Backend:** New `server_support/auto_carve.py`, `server_support/model_library.py`, and `toolpath/sdf_audit.py`; edits to `server.py` (688/700 lines), `server_support/models.py`, `server_support/scan_upload.py`, `toolpath/pipeline.py`, `.gitignore`.
+- **Web Studio & Model Manager:** New `static/studio/auto_carve.js` and `static/viewer_manager.js`; edits to `static/app.js`, `static/index.html`, `static/xp.css`, `static/viewer.html`, `static/viewer.js`, `static/wax_worker.js`, `static/wax_sdf.js`, `static/studio/{api,context,model_panel,shell,simulation,transport}.js`.
 - **iOS:** New `ios/CarverScanKit/Sources/CarverScanKit/AutoSendPolicy.swift`; edits to `Settings.swift`, `ScanResponse.swift`, `AppModel.swift`, `CaptureScreen.swift`, `SettingsView.swift`, `ResultSheet.swift`.
 - **Tests:** New `tests/test_auto_carve_api.py`, `tests/test_model_library.py`, `tests/test_sdf_audit.py`, `tests/test_auto_carve.mjs`, `ios/CarverScanKit/Tests/CarverScanKitTests/AutoSendPolicyTests.swift`; updates to `tests/test_studio_modules.mjs`, `tests/test_wax_worker.mjs`, `package.json`, `ScanResponseTests.swift`.

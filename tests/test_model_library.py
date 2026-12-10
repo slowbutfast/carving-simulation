@@ -203,6 +203,8 @@ class ModelLibraryApiTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CARVER_READ_ONLY": "1"}):
             health = self.client.get("/api/health").json()
             self.assertFalse(health["models_writable"])
+            presets_payload = self.client.get("/api/presets").json()
+            self.assertFalse(presets_payload["models_writable"])
             res = self.client.post(
                 "/api/models",
                 content=_box_stl_bytes(),

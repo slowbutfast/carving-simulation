@@ -183,7 +183,8 @@ test('new scan arrival imports preset, generates, auto-plays, and releases on CO
   assert.ok(simOptions, 'sculptAndSimulate must run on new scan');
   assert.equal(clearedPreview, true);
   assert.equal(switchedTab, 'sim');
-  assert.equal(context.state.selectedLibraryModelId, 'scan_new');
+  assert.equal(elements.get('preset-select').value, 'scan_new');
+  assert.equal(api.activeModelId(), 'scan_new');
   assert.equal(context.state.autoCarvePhase, 'carving');
   assert.equal(elements.get('auto-carve-badge-text').textContent, 'AUTO-CARVE: CARVING Scan New');
 
@@ -267,7 +268,7 @@ test('manual intervention during generation suppresses auto-play', async () => {
   await autoCarve.setAutoCarveEnabled(false);
 });
 
-test('applyPresetsList separates bundled presets from face scans and imported models', () => {
+test('applyPresetsList separates bundled presets from face scans and imported models in preset-select', () => {
   api.applyPresetsList([
     { id: 'demo_head', label: 'Demo Head', category: 'preset', mutable: false, default: true },
     { id: 'head_2', label: 'Head 2', category: 'preset', mutable: false, default: false },
@@ -275,27 +276,20 @@ test('applyPresetsList separates bundled presets from face scans and imported mo
     { id: 'import_1', label: 'Custom Bust', category: 'imported', mutable: true, default: false },
   ]);
 
+  const select = elements.get('preset-select');
   assert.deepEqual(
-    elements.get('preset-select').children.map((opt) => opt.value),
-    ['demo_head', 'head_2'],
-    'preset-select holds bundled presets only'
+    select.children.map((group) => group.label),
+    ['Bundled Presets', 'Face Scans', 'Imported Models'],
+    'preset-select groups bundled presets, face scans, and imported models'
   );
-  assert.equal(elements.get('preset-select').value, 'demo_head');
-  assert.equal(context.state.selectedLibraryModelId, '');
-
-  const lib = elements.get('model-library');
-  const groupLabels = lib.children
-    .filter((node) => node.className === 'model-group-label')
-    .map((node) => node.textContent);
-  assert.deepEqual(groupLabels, ['Face Scans', 'Imported Models']);
+  assert.equal(select.value, 'demo_head');
 
   api.selectPreset('import_1');
-  assert.equal(context.state.selectedLibraryModelId, 'import_1');
+  assert.equal(select.value, 'import_1');
   assert.equal(api.activeModelId(), 'import_1');
   assert.equal(elements.get('model-note').textContent, 'Imported: Custom Bust');
 
   api.selectPreset('head_2');
-  assert.equal(context.state.selectedLibraryModelId, '');
-  assert.equal(elements.get('preset-select').value, 'head_2');
+  assert.equal(select.value, 'head_2');
   assert.equal(api.activeModelId(), 'head_2');
 });

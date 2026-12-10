@@ -452,4 +452,174 @@ viewerSuite('the model viewer page handles failures, layout and the studio link'
       }
     );
   });
+
+  await t.test('Model Manager separates categories and supports import, rename, delete and read-only mode', async () => {
+    const stl = fs.readFileSync(path.join(ROOT, 'presets', `${presets[0].id}.stl`));
+    let models = [
+      ...presets,
+      {
+        id: 'scan_20261210T120000Z_abc123',
+        slug: 'scan_20261210T120000Z_abc123',
+        label: 'Greg Scan',
+        path: '/presets/scan_20261210T120000Z_abc123.stl',
+        default: false,
+        category: 'scan',
+        mutable: true,
+      },
+      {
+        id: 'import_20261210T120500Z_bust_def456',
+        slug: 'import_20261210T120500Z_bust_def456',
+        label: 'Custom Bust',
+        path: '/presets/import_20261210T120500Z_bust_def456.stl',
+        default: false,
+        category: 'imported',
+        mutable: true,
+      },
+    ];
+    let writable = true;
+    const calls = [];
+
+    await withViewer(
+      browser,
+      base,
+      {
+        route: async (page) => {
+          await page.route('**/api/presets', (route) =>
+            route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ presets: models, models_writable: writable }),
+            })
+          );
+          await page.route('**/presets/scan_*.stl', (route) =>
+            route.fulfill({ status: 200, contentType: 'model/stl', body: stl })
+          );
+          await page.route('**/presets/import_*.stl', (route) =>
+            route.fulfill({ status: 200, contentType: 'model/stl', body: stl })
+          );
+          await page.route('**/api/models', (route) => {
+            if (route.request().method() !== 'POST') return route.continue();
+            const filename = route.request().headers()['x-filename'] || 'upload.stl';
+            calls.push({ method: 'POST', filename });
+            const created = {
+              id: 'import_20261210T121000Z_new_999999',
+              slug: 'import_20261210T121000Z_new_999999',
+              label: filename.replace(/\.[^.]+$/, ''),
+              path: '/presets/import_20261210T121000Z_new_999999.stl',
+              default: false,
+              category: 'imported',
+              mutable: true,
+            };
+            models = [...models, created];
+            return route.fulfill({
+              status: 201,
+              contentType: 'application/json',
+              body: JSON.stringify(created),
+            });
+          });
+          await page.route('**/api/models/*', (route) => {
+            const method = route.request().method();
+            const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop());
+            if (method === 'PATCH') {
+              const payload = JSON.parse(route.request().postData() || '{}');
+              calls.push({ method: 'PATCH', id, label: payload.label });
+              models = models.map((item) =>
+                item.id === id ? { ...item, label: payload.label } : item
+              );
+              const updated = models.find((item) => item.id === id);
+              return route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify(updated),
+              });
+            }
+            if (method === 'DELETE') {
+              calls.push({ method: 'DELETE', id });
+              models = models.filter((item) => item.id !== id);
+              return route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ deleted: id }),
+              });
+            }
+            return route.continue();
+          });
+        },
+      },
+      async ({ page, errors }) => {
+        await waitForReady(page);
+        assert.equal(await page.title(), 'Model Manager');
+
+        const groups = await page.$$eval('#manager-list .manager-group-label', (nodes) =>
+          nodes.map((node) => node.textContent)
+        );
+        assert.deepEqual(groups, ['Bundled Presets', 'Face Scans', 'Imported Models']);
+
+        // Bundled presets have no rename or delete buttons.
+        assert.equal(
+          await page.locator(`[data-manager-rename="${presets[0].id}"]`).count(),
+          0,
+          'bundled presets must not offer Rename'
+        );
+        assert.equal(
+          await page.locator(`[data-manager-delete="${presets[0].id}"]`).count(),
+          0,
+          'bundled presets must not offer Delete'
+        );
+
+        // Selecting a user model in the manager previews it in the 3D stage.
+        await page.click('[data-manager-select="import_20261210T120500Z_bust_def456"]');
+        await waitForModel(page, models.length - 1, 'Custom Bust');
+
+        // Inline rename updates the model and does not trigger viewer light/reset shortcuts.
+        const lightBefore = (await readState(page)).light;
+        await page.click('[data-manager-rename="import_20261210T120500Z_bust_def456"]');
+        assert.equal(await page.isVisible('#manager-rename-row'), true);
+        await page.fill('#manager-rename-input', 'Royal Bust');
+        await page.click('#manager-rename-save');
+        await waitForModel(page, models.length - 1, 'Royal Bust');
+        assert.equal((await readState(page)).light, lightBefore, 'typing r/l in rename never steps light');
+
+        // Import uploads via POST /api/models and selects the created model.
+        const importedIndex = models.length;
+        await page.setInputFiles('#manager-file-input', {
+          name: 'studio_hero.stl',
+          mimeType: 'model/stl',
+          buffer: stl,
+        });
+        await waitForModel(page, importedIndex, 'studio_hero');
+
+        // Delete confirms, removes the entry, and selects another model cleanly.
+        page.once('dialog', (dialog) => dialog.accept());
+        await page.click('[data-manager-delete="import_20261210T121000Z_new_999999"]');
+        await waitForReady(page);
+        await page.waitForFunction(
+          () => !document.querySelector('[data-model-id="import_20261210T121000Z_new_999999"]'),
+          null,
+          { timeout: 10_000 }
+        );
+
+        assert.deepEqual(
+          calls.map((c) => c.method),
+          ['PATCH', 'POST', 'DELETE']
+        );
+
+        // Read-only mode disables Import, Rename and Delete and shows the notice.
+        writable = false;
+        await page.click('#manager-refresh-btn');
+        await waitForReady(page);
+        assert.equal(await page.isDisabled('#manager-import-btn'), true);
+        assert.equal(
+          await page.isDisabled('[data-manager-rename="scan_20261210T120000Z_abc123"]'),
+          true
+        );
+        assert.equal(
+          await page.isDisabled('[data-manager-delete="scan_20261210T120000Z_abc123"]'),
+          true
+        );
+        assert.match(await page.textContent('#manager-message'), /read-only/i);
+        assertNoErrors(errors);
+      }
+    );
+  });
 });

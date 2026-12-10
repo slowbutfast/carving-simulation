@@ -301,7 +301,7 @@ const importMapOf = (html, relative) => {
   return JSON.parse(match[1]).imports;
 };
 
-test('index.html offers 3D Model Viewer in the static File menu', () => {
+test('index.html offers Model Manager in the static File menu', () => {
   const html = read('static/index.html');
   const fileAt = html.indexOf('id="menu-file"');
   const presetsAt = html.indexOf('id="menu-presets"');
@@ -320,7 +320,7 @@ test('index.html offers 3D Model Viewer in the static File menu', () => {
   assert.match(anchor, /target="_blank"/);
   assert.match(anchor, /rel="noopener"/);
   assert.match(anchor, /role="menuitem"/);
-  assert.ok(html.includes('3D Model Viewer...'), 'the File menu label must read 3D Model Viewer...');
+  assert.ok(html.includes('Model Manager...'), 'the File menu label must read Model Manager...');
 
   const separatorAt = html.lastIndexOf('menu-separator', viewerAt);
   const sculptAt = html.indexOf('id="menu-sculpt"');
@@ -330,7 +330,7 @@ test('index.html offers 3D Model Viewer in the static File menu', () => {
   );
 });
 
-test('viewer.html is a standalone XP window with the shared import map', () => {
+test('viewer.html is a standalone Model Manager XP window with the shared import map', () => {
   const html = read('static/viewer.html');
   const indexHtml = read('static/index.html');
   assert.deepEqual(
@@ -339,6 +339,7 @@ test('viewer.html is a standalone XP window with the shared import map', () => {
     'the viewer must declare the same import map as the studio'
   );
   assert.ok(html.includes('href="/xp.css"'), 'the viewer must load the shared XP stylesheet');
+  assert.ok(html.includes('<title>Model Manager</title>'), 'viewer.html title must be Model Manager');
 
   const stage = elementTag(html, 'viewer-stage');
   assert.ok(stage, 'viewer.html must contain id="viewer-stage"');
@@ -358,6 +359,11 @@ test('viewer.html is a standalone XP window with the shared import map', () => {
   assert.ok(elementTag(html, 'viewer-prev'), 'viewer.html must contain id="viewer-prev"');
   assert.ok(elementTag(html, 'viewer-next'), 'viewer.html must contain id="viewer-next"');
 
+  assert.ok(elementTag(html, 'manager-pane'), 'viewer.html must contain id="manager-pane"');
+  assert.ok(elementTag(html, 'manager-list'), 'viewer.html must contain id="manager-list"');
+  assert.ok(elementTag(html, 'manager-import-btn'), 'viewer.html must contain id="manager-import-btn"');
+  assert.match(elementTag(html, 'manager-rename-row'), /\bhidden\b/, '#manager-rename-row starts hidden');
+
   const studio = elementTag(html, 'viewer-studio');
   assert.ok(studio, 'viewer.html must contain the back link');
   assert.match(studio, /href="\/"/);
@@ -366,7 +372,7 @@ test('viewer.html is a standalone XP window with the shared import map', () => {
 });
 
 test('the viewer sources stay inside the 700-line budget and never bind arrow keys', () => {
-  for (const relative of ['static/viewer.js', 'static/viewer_core.js']) {
+  for (const relative of ['static/viewer.js', 'static/viewer_core.js', 'static/viewer_manager.js']) {
     const lines = read(relative).split(/\r?\n/).length;
     assert.ok(lines <= 700, `${relative} is ${lines} lines (budget 700)`);
   }
