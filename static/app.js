@@ -21,7 +21,14 @@ import {
   updateUnassignedNote,
 } from './studio/scene.js';
 import { frameAt } from './studio/decode.js';
-import { loadLimits, loadPresets, selectPreset } from './studio/api.js';
+import {
+  deleteModel,
+  loadLimits,
+  loadPresets,
+  renameModel,
+  selectPreset,
+  uploadModel,
+} from './studio/api.js';
 import { clearPreview, handleCustomFile } from './studio/model_panel.js';
 import { wakeActiveJob } from './studio/jobs.js';
 import { sculptAndSimulate } from './studio/simulation.js';
@@ -50,14 +57,17 @@ Object.assign(hooks, {
   applyMachineDetail,
   carveToEnd,
   clearPreview,
+  deleteModel,
   frameAt,
   handleCustomFile,
+  loadPresets,
   markManualIntervention,
   onAutoCarveVisibility,
   onPlaybackStateChange,
   pause,
   play,
   refreshAutoCarveUi,
+  renameModel,
   resize,
   scrubTo,
   sculptAndSimulate,
@@ -70,6 +80,7 @@ Object.assign(hooks, {
   updateRigAt,
   updateStatusCells,
   updateUnassignedNote,
+  uploadModel,
   wakeActiveJob,
 });
 

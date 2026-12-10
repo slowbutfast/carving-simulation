@@ -48,10 +48,10 @@ import kinematics
 import stock_geometry
 import target_placement
 import toolpath_sim
-from server_support import ROOT, SERVICE_NAME, VERSION, auto_carve, scan_upload
+from server_support import ROOT, SERVICE_NAME, VERSION, auto_carve, model_library, scan_upload
 from server_support.collision_report import _collision_report, _write_collision_log
 from server_support.encoding import _encode_mesh, _encode_trajectory
-from server_support.models import AutoCarveStateRequest, SimulationRequest
+from server_support.models import AutoCarveStateRequest, ModelRenameRequest, SimulationRequest
 from server_support.vendor import mount_three
 
 STATIC_DIR = ROOT / "static"
@@ -155,38 +155,21 @@ def health() -> dict[str, Any]:
         "max_upload_bytes": MAX_UPLOAD_BYTES,
         "accepted_formats": list(ACCEPTED_FORMATS),
         "scan_upload_enabled": scan_upload.is_configured(),
+        "models_writable": model_library.is_writable(),
     }
+
+
+def _default_preset_slug() -> str | None:
+    target = kinematics.load_config().get("target_mesh")
+    return Path(str(target["path"])).stem if target and target.get("path") else None
 
 
 @app.get("/api/presets")
 def presets() -> dict[str, Any]:
-    """Bundled presets from ``presets/*.stl``; the static entry survives a trimmed deployment."""
-
-    target = kinematics.load_config().get("target_mesh")
-    default_slug = Path(str(target["path"])).stem if target and target.get("path") else None
-    entries: list[dict[str, Any]] = []
-    if PRESETS_DIR.exists():
-        for path in sorted(p for p in PRESETS_DIR.glob("*.stl") if p.stem not in HIDDEN_PRESETS):
-            slug = path.stem
-            entries.append(
-                {
-                    "id": slug,
-                    "slug": slug,
-                    "label": PRESET_LABELS.get(slug, slug.replace("_", " ").title()),
-                    "path": f"/presets/{path.name}",
-                    "default": slug == default_slug,
-                }
-            )
-    if not entries:
-        entries.append(
-            {
-                "id": "demo_head",
-                "slug": "demo_head",
-                "label": PRESET_LABELS["demo_head"],
-                "path": "/presets/demo_head.stl",
-                "default": default_slug == "demo_head",
-            }
-        )
+    entries = model_library.list_models(
+        PRESETS_DIR, default_slug=_default_preset_slug(),
+        preset_labels=PRESET_LABELS, hidden_presets=HIDDEN_PRESETS,
+    )
     return {"presets": entries, "latest_scan": auto_carve.latest_scan()}
 
 
@@ -341,34 +324,18 @@ def _run_sculpt_and_sim(
 #: 12 GiB container. Acquired non-blocking, so a busy server answers ``429``
 #: instead of parking a FastAPI threadpool worker.
 _GEN_SEMAPHORE = threading.Semaphore(1)
-
-
 _JOBS_LOCK = threading.Lock()
-
-
 #: ``job_id -> job record``; per-process, hence ``--workers 1``.
 _JOBS: dict[str, dict[str, Any]] = {}
-
-
 #: Finished jobs kept for result retries; the oldest by ``completed_at`` goes.
 _MAX_RETAINED_JOBS = 4
-
-
 #: A finished job disappears this long after it completed.
 _JOB_TTL_S = 120.0
-
-
 #: A job nobody polls for this long is abandoned at its next callback.
 _SILENCE_S = 90.0
-
-
 #: Progress writes closer together than this are dropped before taking a lock.
 _PROGRESS_MIN_INTERVAL_S = 0.1
-
-
 _ACTIVE_STATUSES = ("running", "cancelling")
-
-
 _FINISHED_STATUSES = ("done", "error", "cancelled")
 
 
@@ -682,6 +649,27 @@ async def upload_scan(request: Request) -> Response:
 @app.post("/api/auto-carve")
 def auto_carve_state(request: AutoCarveStateRequest) -> dict[str, Any]:
     return auto_carve.update_session(request.client_id, request.state, request.scan_id)
+
+
+@app.post("/api/models", status_code=201)
+async def upload_model(request: Request) -> Response:
+    return await model_library.handle_upload(
+        request, PRESET_DIR, max_bytes=MAX_UPLOAD_BYTES,
+        default_slug=_default_preset_slug(), preset_labels=PRESET_LABELS, hidden_presets=HIDDEN_PRESETS,
+    )
+
+
+@app.patch("/api/models/{model_id}")
+def rename_model(model_id: str, request: ModelRenameRequest) -> Response:
+    return model_library.handle_rename(
+        model_id, request.label, PRESET_DIR,
+        default_slug=_default_preset_slug(), preset_labels=PRESET_LABELS, hidden_presets=HIDDEN_PRESETS,
+    )
+
+
+@app.delete("/api/models/{model_id}")
+def delete_model(model_id: str) -> Response:
+    return model_library.handle_delete(model_id, PRESET_DIR, hidden_presets=HIDDEN_PRESETS)
 
 
 mount_three(app, THREE_DIR, ROOT / "package.json")

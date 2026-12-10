@@ -33,9 +33,9 @@ node_modules/
 .tmp-*
 .sweep/
 
-# Face-scan presets: personal biometric data, never committed (see
-# openspec/changes/add-face-scan-relief-pipeline, scan-upload-endpoint D13)
+# Face-scan and web-imported user models: local data, never committed
 presets/scan_*
+presets/import_*
 
 # CAD: the STEP is the source of truth; STL exports are derived, nameless triangle soups
 assets/*.stl

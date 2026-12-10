@@ -75,15 +75,28 @@
 
           <section class="panel mobile-panel-active" data-tab-panel="model">
             <h2 class="panel-title">Model Source</h2>
-            <label class="field-label" for="preset-select">Bundled preset</label>
+            <label class="field-label" for="preset-select">Bundled presets</label>
             <select class="xp-select" id="preset-select" aria-label="Bundled preset model">
               <option value="" selected>Configured default</option>
             </select>
             <div class="field-note" id="sliderNote" hidden>This target mesh has no landmark sidecar; facial sliders are ignored.</div>
 
+            <div class="model-library-header">
+              <span class="field-label">Your Models</span>
+              <button class="model-mini-btn" id="model-refresh-btn" type="button">Refresh</button>
+            </div>
+            <div class="model-library" id="model-library" role="region" aria-label="Face scans and imported models">
+              <div class="field-note">No face scans or imported models yet.</div>
+            </div>
+            <div class="model-rename-row" id="model-rename-row" hidden>
+              <input class="xp-input" id="model-rename-input" type="text" maxlength="80" aria-label="New model name" />
+              <button class="model-mini-btn" id="model-rename-save" type="button">Save</button>
+              <button class="model-mini-btn" id="model-rename-cancel" type="button">Cancel</button>
+            </div>
+
             <div class="upload-zone" id="upload-zone" tabindex="0" role="button" aria-label="Upload a custom STL, OBJ or 3MF">
               <div class="upload-icon" aria-hidden="true"></div>
-              <div class="upload-title">Drop a custom model</div>
+              <div class="upload-title">Import a custom model</div>
               <div class="upload-subtitle" id="upload-subtitle">.stl, .obj or .3mf · watertight only</div>
               <input type="file" id="file-input" accept=".stl,.obj,.3mf" hidden />
             </div>

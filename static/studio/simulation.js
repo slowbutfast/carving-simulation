@@ -144,11 +144,9 @@ export async function sculptAndSimulate(options = {}) {
     // presets load or when the API fails; that omits `mesh_path` so the server's
     // configured default target applies.
     const selectedPreset =
-      typeof opts.presetId === 'string' && opts.presetId
-        ? opts.presetId
-        : dom['preset-select']
-          ? dom['preset-select'].value
-          : '';
+      (typeof opts.presetId === 'string' && opts.presetId) ||
+      state.selectedLibraryModelId ||
+      (dom['preset-select'] ? dom['preset-select'].value : '');
     const jobBody = {
       sliders,
       preset: stockPresetValue(),

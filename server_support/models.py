@@ -53,3 +53,11 @@ class AutoCarveStateRequest(BaseModel):
     client_id: str = Field(min_length=1, max_length=64)
     state: Literal["off", "listening", "generating", "carving"]
     scan_id: str | None = Field(default=None, max_length=128)
+
+
+class ModelRenameRequest(BaseModel):
+    """Rename display label for a user-owned face scan or imported model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=80)

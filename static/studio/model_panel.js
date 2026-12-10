@@ -7,7 +7,7 @@ import * as fflate from 'three/addons/libs/fflate.module.js';
 import { read3mf } from '../threemf.js';
 import { checkUploadAllowed } from '../upload.js';
 
-import { state, dom, view } from './context.js';
+import { state, dom, view, hooks } from './context.js';
 import { setStatusText } from './status.js';
 
 export const previewMaterial = new THREE.MeshStandardMaterial({
@@ -101,6 +101,17 @@ export async function handleCustomFile(file) {
       framePreview();
     }
     setStatusText(`Preview ready: ${file.name}`);
+    if (state.modelsWritable !== false && typeof hooks.uploadModel === 'function') {
+      setStatusText(`Importing ${file.name}...`);
+      try {
+        await hooks.uploadModel(file);
+        if (dom['file-input']) dom['file-input'].value = '';
+      } catch (uploadError) {
+        console.error(`[carver] could not import model ${file.name}`, uploadError);
+        if (dom['model-note']) dom['model-note'].textContent = uploadError.message;
+        setStatusText(uploadError.message);
+      }
+    }
   } catch (error) {
     console.error(`[carver] could not read local model ${file.name}`, error);
     setStatusText(`Could not read ${file.name}: ${error.message}`);

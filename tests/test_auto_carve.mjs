@@ -12,14 +12,21 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function makeElement(id) {
   const attrs = new Map();
   const classes = new Set();
-  return {
+  let html = '';
+  const el = {
     id,
     value: '',
     checked: false,
     hidden: false,
     disabled: false,
     textContent: '',
-    innerHTML: '',
+    get innerHTML() {
+      return html;
+    },
+    set innerHTML(val) {
+      html = String(val);
+      if (html === '') this.children = [];
+    },
     dataset: {},
     children: [],
     classList: {
@@ -39,6 +46,7 @@ function makeElement(id) {
     },
     addEventListener: () => {},
   };
+  return el;
 }
 
 function setupBrowserStubs() {
@@ -75,6 +83,9 @@ const context = await import(
 );
 const autoCarve = await import(
   pathToFileURL(path.join(ROOT, 'static', 'studio', 'auto_carve.js')).href
+);
+const api = await import(
+  pathToFileURL(path.join(ROOT, 'static', 'studio', 'api.js')).href
 );
 
 function jsonResponse(body, status = 200) {
@@ -172,7 +183,7 @@ test('new scan arrival imports preset, generates, auto-plays, and releases on CO
   assert.ok(simOptions, 'sculptAndSimulate must run on new scan');
   assert.equal(clearedPreview, true);
   assert.equal(switchedTab, 'sim');
-  assert.equal(elements.get('preset-select').value, 'scan_new');
+  assert.equal(context.state.selectedLibraryModelId, 'scan_new');
   assert.equal(context.state.autoCarvePhase, 'carving');
   assert.equal(elements.get('auto-carve-badge-text').textContent, 'AUTO-CARVE: CARVING Scan New');
 
@@ -254,4 +265,37 @@ test('manual intervention during generation suppresses auto-play', async () => {
   assert.equal(context.state.autoCarvePhase, 'listening');
 
   await autoCarve.setAutoCarveEnabled(false);
+});
+
+test('applyPresetsList separates bundled presets from face scans and imported models', () => {
+  api.applyPresetsList([
+    { id: 'demo_head', label: 'Demo Head', category: 'preset', mutable: false, default: true },
+    { id: 'head_2', label: 'Head 2', category: 'preset', mutable: false, default: false },
+    { id: 'scan_1', label: 'Greg Scan', category: 'scan', mutable: true, default: false },
+    { id: 'import_1', label: 'Custom Bust', category: 'imported', mutable: true, default: false },
+  ]);
+
+  assert.deepEqual(
+    elements.get('preset-select').children.map((opt) => opt.value),
+    ['demo_head', 'head_2'],
+    'preset-select holds bundled presets only'
+  );
+  assert.equal(elements.get('preset-select').value, 'demo_head');
+  assert.equal(context.state.selectedLibraryModelId, '');
+
+  const lib = elements.get('model-library');
+  const groupLabels = lib.children
+    .filter((node) => node.className === 'model-group-label')
+    .map((node) => node.textContent);
+  assert.deepEqual(groupLabels, ['Face Scans', 'Imported Models']);
+
+  api.selectPreset('import_1');
+  assert.equal(context.state.selectedLibraryModelId, 'import_1');
+  assert.equal(api.activeModelId(), 'import_1');
+  assert.equal(elements.get('model-note').textContent, 'Imported: Custom Bust');
+
+  api.selectPreset('head_2');
+  assert.equal(context.state.selectedLibraryModelId, '');
+  assert.equal(elements.get('preset-select').value, 'head_2');
+  assert.equal(api.activeModelId(), 'head_2');
 });

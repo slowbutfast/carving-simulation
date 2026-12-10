@@ -129,6 +129,79 @@ export function wireEvents() {
     hooks.selectPreset(dom['preset-select'].value);
   });
 
+  let pendingRenameId = null;
+  const closeRenameRow = () => {
+    pendingRenameId = null;
+    if (dom['model-rename-row']) dom['model-rename-row'].hidden = true;
+    if (dom['model-rename-input']) dom['model-rename-input'].value = '';
+  };
+  const commitRename = async () => {
+    const id = pendingRenameId;
+    const label = dom['model-rename-input']?.value.trim() || '';
+    if (!id || !label) return;
+    closeRenameRow();
+    try {
+      await hooks.renameModel?.(id, label);
+    } catch (error) {
+      if (dom['model-note']) dom['model-note'].textContent = error.message;
+    }
+  };
+
+  dom['model-refresh-btn']?.addEventListener('click', () => {
+    closeRenameRow();
+    void hooks.loadPresets?.();
+  });
+
+  dom['model-library']?.addEventListener('click', async (event) => {
+    const selectBtn = event.target.closest?.('[data-model-select]');
+    if (selectBtn) {
+      closeRenameRow();
+      hooks.markManualIntervention?.();
+      hooks.selectPreset(selectBtn.dataset.modelSelect);
+      return;
+    }
+    const renameBtn = event.target.closest?.('[data-model-rename]');
+    if (renameBtn && !renameBtn.disabled) {
+      const id = renameBtn.dataset.modelRename;
+      const item = state.presets.find((entry) => entry.id === id);
+      pendingRenameId = id;
+      if (dom['model-rename-row']) dom['model-rename-row'].hidden = false;
+      if (dom['model-rename-input']) {
+        dom['model-rename-input'].value = item?.label || id;
+        dom['model-rename-input'].focus();
+        dom['model-rename-input'].select();
+      }
+      return;
+    }
+    const deleteBtn = event.target.closest?.('[data-model-delete]');
+    if (deleteBtn && !deleteBtn.disabled) {
+      const id = deleteBtn.dataset.modelDelete;
+      const item = state.presets.find((entry) => entry.id === id);
+      const name = item?.label || id;
+      if (!window.confirm(`Delete "${name}"? This cannot be undone.`)) return;
+      closeRenameRow();
+      try {
+        await hooks.deleteModel?.(id);
+      } catch (error) {
+        if (dom['model-note']) dom['model-note'].textContent = error.message;
+      }
+    }
+  });
+
+  dom['model-rename-save']?.addEventListener('click', () => {
+    void commitRename();
+  });
+  dom['model-rename-cancel']?.addEventListener('click', closeRenameRow);
+  dom['model-rename-input']?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commitRename();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeRenameRow();
+    }
+  });
+
   dom.autoCarve?.addEventListener('change', () => {
     hooks.setAutoCarveEnabled?.(dom.autoCarve.checked);
   });

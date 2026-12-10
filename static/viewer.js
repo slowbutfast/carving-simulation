@@ -401,13 +401,43 @@ window.addEventListener('keydown', (event) => {
 // Preset list and controls
 // ---------------------------------------------------------------------------
 
+function categoryOf(preset) {
+  if (preset && (preset.category === 'scan' || preset.category === 'imported' || preset.category === 'preset')) {
+    return preset.category;
+  }
+  const id = String(preset?.id || '');
+  if (id.startsWith('scan_')) return 'scan';
+  if (id.startsWith('import_')) return 'imported';
+  return 'preset';
+}
+
 function fillSelect() {
   selectEl.innerHTML = '';
-  for (const preset of presets) {
-    const option = document.createElement('option');
-    option.value = preset.id;
-    option.textContent = labelOf(preset);
-    selectEl.append(option);
+  const groups = [
+    ['Bundled Presets', presets.filter((p) => categoryOf(p) === 'preset')],
+    ['Face Scans', presets.filter((p) => categoryOf(p) === 'scan')],
+    ['Imported Models', presets.filter((p) => categoryOf(p) === 'imported')],
+  ].filter(([, items]) => items.length > 0);
+
+  if (groups.length <= 1) {
+    for (const preset of presets) {
+      const option = document.createElement('option');
+      option.value = preset.id;
+      option.textContent = labelOf(preset);
+      selectEl.append(option);
+    }
+    return;
+  }
+  for (const [title, items] of groups) {
+    const optgroup = document.createElement('optgroup');
+    optgroup.label = title;
+    for (const preset of items) {
+      const option = document.createElement('option');
+      option.value = preset.id;
+      option.textContent = labelOf(preset);
+      optgroup.append(option);
+    }
+    selectEl.append(optgroup);
   }
 }
 

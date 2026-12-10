@@ -183,15 +183,39 @@ async function handleIncomingScan(scan) {
 
   hooks.clearPreview?.();
   selectPreset(scan.id);
-  if (dom['preset-select']) dom['preset-select'].value = scan.id;
   hooks.switchMobileTab?.('sim');
 
-  const outcome = await hooks.sculptAndSimulate?.({
-    autoPlay: true,
-    precheck: true,
-    presetId: scan.id,
-    shouldAutoPlay: () => state.autoCarve && runToken === myToken,
-  });
+  // Keep renewing the 10 s server busy lease while generation + precheck run
+  // using chained setTimeout (never overlapping slow requests).
+  let genHeartbeatTimer = null;
+  let genHeartbeatActive = true;
+  const scheduleGenHeartbeat = () => {
+    if (!genHeartbeatActive) return;
+    genHeartbeatTimer = globalThis.setTimeout(async () => {
+      genHeartbeatTimer = null;
+      if (!genHeartbeatActive) return;
+      if (state.autoCarve && state.autoCarvePhase === 'generating') {
+        await postState('generating', scan.id);
+      }
+      scheduleGenHeartbeat();
+    }, AUTO_CARVE_POLL_MS);
+  };
+  scheduleGenHeartbeat();
+  let outcome = 'error';
+  try {
+    outcome = await hooks.sculptAndSimulate?.({
+      autoPlay: true,
+      precheck: true,
+      presetId: scan.id,
+      shouldAutoPlay: () => state.autoCarve && runToken === myToken,
+    });
+  } finally {
+    genHeartbeatActive = false;
+    if (genHeartbeatTimer !== null) {
+      globalThis.clearTimeout(genHeartbeatTimer);
+      genHeartbeatTimer = null;
+    }
+  }
 
   if (!state.autoCarve) return;
 
