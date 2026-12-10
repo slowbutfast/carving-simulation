@@ -24,12 +24,15 @@ import {
   jobRequest,
   pollJob,
   reportJobFailure,
+  setProgressLabel,
   showProcessingOverlay,
+  updateProgress,
 } from './jobs.js';
 import { updateProvenance, updateUnassignedNote } from './scene.js';
 import {
   appendDiagnostic,
   applySlidersEnabled,
+  handleCollision,
   renderCollisionLog,
   renderDiagnostics,
   setStatusState,
@@ -196,6 +199,25 @@ export async function sculptAndSimulate(options = {}) {
       throw new ClientLoadError('The viewer could not load the toolpath', { cause: error });
     }
     acknowledgeJob(job.id);
+    if (
+      !state.faultCode &&
+      opts.precheck &&
+      view.wax &&
+      typeof view.wax.precheck === 'function'
+    ) {
+      setProgressLabel('Checking collisions');
+      setStatusText('Checking collisions before playback...');
+      updateProgress({ phase: 'precheck', progress: 0 });
+      const check = await view.wax.precheck({
+        onProgress: ({ index, frames }) => {
+          const frac = frames > 1 ? index / (frames - 1) : 1;
+          updateProgress({ phase: 'precheck', progress: frac });
+        },
+      });
+      if (!check.aborted && !check.clean && check.collision) {
+        handleCollision(check.collision);
+      }
+    }
     if (state.faultCode) {
       outcome = 'fault';
     } else if (

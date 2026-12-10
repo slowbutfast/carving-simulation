@@ -86,6 +86,7 @@ export const JOB_PHASE_LABELS = new Map([
   ['trajectory', 'Trajectory'],
   ['gouges', 'Gouge check'],
   ['feed_class', 'Feed check'],
+  ['precheck', 'Checking collisions'],
   ['encode', 'Encoding'],
   ['encoding', 'Encoding'],
 ]);

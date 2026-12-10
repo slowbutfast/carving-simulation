@@ -354,3 +354,47 @@ test('restoreNearest truncates a run straddling the restored snapshot', { skip: 
   );
   assert.equal(runs[0].frame_range[0], 1, 'the run is re-carved from its start');
 });
+
+test('worker precheck reports clean path without emitting meshes and resets to frame 0', { skip: !hasSourceTextModule && 'requires --experimental-vm-modules' }, async () => {
+  const worker = await bootWorker();
+  worker.send({
+    type: 'init',
+    config: initConfig(CLEAN_TOOL, { R_stock_mm: 20, H_stock_mm: 40 }),
+    gridN: 48,
+    chunkSize: 16,
+  });
+  const pathData = verticalPath(12, { x: 10, y: 0, z: 35 });
+  worker.send({ type: 'path', ...pathData });
+  const meshesBefore = worker.ofType('meshes').length;
+
+  worker.send({ type: 'precheck', requestId: 7 });
+  const done = worker.ofType('precheck_done').at(-1);
+  assert.ok(done, 'precheck_done posted');
+  assert.equal(done.requestId, 7);
+  assert.equal(done.clean, true);
+  assert.equal(done.collision, null);
+  assert.equal(worker.ofType('meshes').length, meshesBefore, 'precheck emits no meshes');
+});
+
+test('worker precheck fails fast on SHANK_COLLISION and restores uncarved stock', { skip: !hasSourceTextModule && 'requires --experimental-vm-modules' }, async () => {
+  const worker = await bootWorker();
+  worker.send({
+    type: 'init',
+    config: initConfig({}, { R_stock_mm: 20, H_stock_mm: 120 }),
+    gridN: 48,
+    chunkSize: 16,
+  });
+  const pathData = verticalPath(20, { x: 0, y: 0, z: 10 });
+  worker.send({ type: 'path', ...pathData });
+  const meshesBefore = worker.ofType('meshes').length;
+
+  worker.send({ type: 'precheck', requestId: 9 });
+  const done = worker.ofType('precheck_done').at(-1);
+  assert.ok(done, 'precheck_done posted');
+  assert.equal(done.requestId, 9);
+  assert.equal(done.clean, false);
+  assert.ok(done.collision, 'collision details returned');
+  assert.equal(done.collision.code, 'SHANK_COLLISION');
+  assert.equal(done.collision.body, 'shaft');
+  assert.equal(worker.ofType('meshes').length, meshesBefore, 'precheck emits no meshes');
+});

@@ -155,6 +155,7 @@ test('new scan arrival imports preset, generates, auto-plays, and releases on CO
   context.hooks.sculptAndSimulate = async (opts) => {
     simOptions = opts;
     assert.equal(opts.autoPlay, true);
+    assert.equal(opts.precheck, true);
     assert.equal(opts.presetId, 'scan_new');
     assert.equal(opts.shouldAutoPlay(), true);
     return 'playing';

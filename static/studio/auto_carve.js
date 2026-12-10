@@ -188,6 +188,7 @@ async function handleIncomingScan(scan) {
 
   const outcome = await hooks.sculptAndSimulate?.({
     autoPlay: true,
+    precheck: true,
     presetId: scan.id,
     shouldAutoPlay: () => state.autoCarve && runToken === myToken,
   });
