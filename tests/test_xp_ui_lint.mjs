@@ -165,6 +165,9 @@ test('UI sources are free of Unicode emoji', () => {
     ['static/index.html', read('static/index.html')],
     ['static/xp.css', read('static/xp.css')],
     ...studioSources(),
+    ['static/viewer.html', read('static/viewer.html')],
+    ['static/viewer.js', read('static/viewer.js')],
+    ['static/viewer_core.js', read('static/viewer_core.js')],
   ];
   for (const [relative, source] of sources) {
     const match = source.match(EMOJI);
@@ -277,9 +280,109 @@ test('the studio polls the async toolpath job API and cleans up on unload', () =
 
 test('package.json runs this lint suite through safe-test --node', () => {
   const pkg = JSON.parse(read('package.json'));
+  const script = String(pkg.scripts?.['test:node'] || '');
   assert.ok(
-    String(pkg.scripts?.['test:node'] || '').includes('tests/test_xp_ui_lint.mjs'),
+    script.includes('tests/test_xp_ui_lint.mjs'),
     'npm run test:node must include tests/test_xp_ui_lint.mjs'
+  );
+  for (const file of ['tests/test_viewer_core.mjs', 'tests/test_viewer_page.mjs']) {
+    assert.ok(script.includes(file), `npm run test:node must include ${file}; unlisted files never run`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Model viewer (add-model-viewer)
+// ---------------------------------------------------------------------------
+
+/** The imports map of an HTML file's inline import map. */
+const importMapOf = (html, relative) => {
+  const match = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
+  assert.ok(match, `${relative} must contain an inline import map`);
+  return JSON.parse(match[1]).imports;
+};
+
+test('index.html offers 3D Model Viewer in the static File menu', () => {
+  const html = read('static/index.html');
+  const fileAt = html.indexOf('id="menu-file"');
+  const presetsAt = html.indexOf('id="menu-presets"');
+  const viewerAt = html.indexOf('id="menu-viewer"');
+  assert.ok(fileAt >= 0 && presetsAt > fileAt, 'the File and Presets menus must exist in order');
+  assert.ok(
+    viewerAt > fileAt && viewerAt < presetsAt,
+    '#menu-viewer must sit inside #menu-file and never inside #menu-presets'
+  );
+
+  const anchor = elementTag(html, 'menu-viewer');
+  assert.ok(anchor, 'index.html must contain id="menu-viewer"');
+  assert.ok(anchor.startsWith('<a'), `#menu-viewer must be an anchor, got ${anchor}`);
+  assert.ok(hasClass(anchor, 'menu-option'), '#menu-viewer must carry the menu-option class');
+  assert.match(anchor, /href="\/viewer\.html"/);
+  assert.match(anchor, /target="_blank"/);
+  assert.match(anchor, /rel="noopener"/);
+  assert.match(anchor, /role="menuitem"/);
+  assert.ok(html.includes('3D Model Viewer...'), 'the File menu label must read 3D Model Viewer...');
+
+  const separatorAt = html.lastIndexOf('menu-separator', viewerAt);
+  const sculptAt = html.indexOf('id="menu-sculpt"');
+  assert.ok(
+    separatorAt > sculptAt,
+    'a menu separator must follow Sculpt & Simulate before the viewer item'
+  );
+});
+
+test('viewer.html is a standalone XP window with the shared import map', () => {
+  const html = read('static/viewer.html');
+  const indexHtml = read('static/index.html');
+  assert.deepEqual(
+    importMapOf(html, 'static/viewer.html'),
+    importMapOf(indexHtml, 'static/index.html'),
+    'the viewer must declare the same import map as the studio'
+  );
+  assert.ok(html.includes('href="/xp.css"'), 'the viewer must load the shared XP stylesheet');
+
+  const stage = elementTag(html, 'viewer-stage');
+  assert.ok(stage, 'viewer.html must contain id="viewer-stage"');
+  assert.match(stage, /tabindex="0"/, '#viewer-stage must be keyboard focusable');
+  assert.match(stage, /role="img"/, '#viewer-stage must expose an accessible image role');
+
+  const status = elementTag(html, 'viewer-status');
+  assert.ok(status, 'viewer.html must contain id="viewer-status"');
+  assert.match(status, /aria-live="polite"/);
+
+  assert.ok(elementTag(html, 'viewer-note'), 'viewer.html must contain id="viewer-note"');
+
+  const select = elementTag(html, 'viewer-select');
+  assert.ok(select, 'viewer.html must contain id="viewer-select"');
+  assert.match(select, /aria-label="Model"/, 'the dropdown must be named "Model"');
+
+  assert.ok(elementTag(html, 'viewer-prev'), 'viewer.html must contain id="viewer-prev"');
+  assert.ok(elementTag(html, 'viewer-next'), 'viewer.html must contain id="viewer-next"');
+
+  const studio = elementTag(html, 'viewer-studio');
+  assert.ok(studio, 'viewer.html must contain the back link');
+  assert.match(studio, /href="\/"/);
+  assert.ok(html.includes('Open Studio'), 'the back link must read Open Studio');
+  assert.match(html, /touch-action:\s*none/, 'the stage must own the touch gesture');
+});
+
+test('the viewer sources stay inside the 700-line budget and never bind arrow keys', () => {
+  for (const relative of ['static/viewer.js', 'static/viewer_core.js']) {
+    const lines = read(relative).split(/\r?\n/).length;
+    assert.ok(lines <= 700, `${relative} is ${lines} lines (budget 700)`);
+  }
+  const viewer = read('static/viewer.js');
+  assert.ok(
+    !viewer.includes('listenToKeyEvents'),
+    'viewer.js must never call listenToKeyEvents; the arrows cycle models'
+  );
+});
+
+test('xp.css matches the viewer anchor to the menu buttons', () => {
+  const css = read('static/xp.css');
+  assert.match(
+    css,
+    /a\.menu-option\s*\{[^}]*text-decoration:\s*none;[^}]*color:\s*inherit;[^}]*display:\s*flex;/,
+    'xp.css needs the one scoped a.menu-option rule'
   );
 });
 
