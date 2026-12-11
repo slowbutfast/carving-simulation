@@ -36,7 +36,7 @@
             <div class="menu-separator" role="separator"></div>
             <button class="menu-option" id="menu-sculpt" type="button" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>Sculpt &amp; Simulate</span></button>
             <div class="menu-separator" role="separator"></div>
-            <a class="menu-option" id="menu-viewer" href="/viewer.html" target="_blank" rel="noopener" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>3D Model Viewer...</span></a>
+            <a class="menu-option" id="menu-viewer" href="/viewer.html" target="_blank" rel="noopener" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>Model Manager...</span></a>
           </div>
         </div>
         <div class="menu-entry">
@@ -53,6 +53,8 @@
             <button class="menu-option" id="menu-prev" type="button" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>Previous Frame</span></button>
             <button class="menu-option" id="menu-next" type="button" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>Next Frame</span></button>
             <button class="menu-option" id="menu-end" type="button" role="menuitem"><span class="menu-check" aria-hidden="true"></span><span>Carve to End</span></button>
+            <div class="menu-separator" role="separator"></div>
+            <button class="menu-option" id="menu-auto-carve" type="button" role="menuitemcheckbox" aria-checked="false"><span class="menu-check" aria-hidden="true"></span><span>Auto-Carve Incoming Scans</span></button>
           </div>
         </div>
         <div class="menu-entry">
@@ -67,54 +69,27 @@
         <aside class="sidebar">
           <div class="mobile-tabs" id="mobile-tabs" role="tablist" aria-label="Property sheet">
             <button class="mobile-tab active" type="button" role="tab" data-tab="model" aria-selected="true">Model</button>
-            <button class="mobile-tab" type="button" role="tab" data-tab="sculpt" aria-selected="false">Sculpt</button>
+            <button class="mobile-tab" type="button" role="tab" data-tab="sculpt" aria-selected="false">Stock</button>
             <button class="mobile-tab" type="button" role="tab" data-tab="sim" aria-selected="false">Sim</button>
           </div>
 
           <section class="panel mobile-panel-active" data-tab-panel="model">
             <h2 class="panel-title">Model Source</h2>
-            <label class="field-label" for="preset-select">Bundled preset</label>
-            <select class="xp-select" id="preset-select" aria-label="Bundled preset model">
+            <div class="model-source-header">
+              <label class="field-label" for="preset-select">Model</label>
+              <a class="model-manager-link" id="open-model-manager" href="/viewer.html" target="_blank" rel="noopener">Manage Models...</a>
+            </div>
+            <select class="xp-select" id="preset-select" aria-label="Model">
               <option value="" selected>Configured default</option>
             </select>
-            <div class="field-note" id="sliderNote" hidden>This target mesh has no landmark sidecar; facial sliders are ignored.</div>
 
             <div class="upload-zone" id="upload-zone" tabindex="0" role="button" aria-label="Upload a custom STL, OBJ or 3MF">
               <div class="upload-icon" aria-hidden="true"></div>
-              <div class="upload-title">Drop a custom model</div>
+              <div class="upload-title">Import a custom model</div>
               <div class="upload-subtitle" id="upload-subtitle">.stl, .obj or .3mf · watertight only</div>
               <input type="file" id="file-input" accept=".stl,.obj,.3mf" hidden />
             </div>
             <div class="field-note" id="model-note">No custom file selected.</div>
-          </section>
-
-          <section class="panel" data-tab-panel="sculpt">
-            <h2 class="panel-title">Facial Sculpt</h2>
-            <div class="slider-row">
-              <input class="xp-slider" id="nose" type="range" min="-1" max="1" step="0.05" value="0.65" />
-              <output class="slider-value" id="nose-value" for="nose">0.65</output>
-            </div>
-            <div class="field-note">Nose</div>
-            <div class="slider-row">
-              <input class="xp-slider" id="brow" type="range" min="-1" max="1" step="0.05" value="0" />
-              <output class="slider-value" id="brow-value" for="brow">0.00</output>
-            </div>
-            <div class="field-note">Brow</div>
-            <div class="slider-row">
-              <input class="xp-slider" id="cheeks" type="range" min="-1" max="1" step="0.05" value="0" />
-              <output class="slider-value" id="cheeks-value" for="cheeks">0.00</output>
-            </div>
-            <div class="field-note">Cheeks</div>
-            <div class="slider-row">
-              <input class="xp-slider" id="jaw" type="range" min="-1" max="1" step="0.05" value="0" />
-              <output class="slider-value" id="jaw-value" for="jaw">0.00</output>
-            </div>
-            <div class="field-note">Jaw</div>
-            <div class="slider-row">
-              <input class="xp-slider" id="chin" type="range" min="-1" max="1" step="0.05" value="0" />
-              <output class="slider-value" id="chin-value" for="chin">0.00</output>
-            </div>
-            <div class="field-note">Chin</div>
           </section>
 
           <section class="panel" data-tab-panel="sculpt">
@@ -186,6 +161,12 @@
             </label>
             <div class="field-note" id="collisionCount">0 worker runs · 0 backend events</div>
 
+            <label class="radio-option">
+              <input type="checkbox" id="autoCarve" />
+              <span>Auto-carve incoming scans</span>
+            </label>
+            <div class="field-note" id="auto-carve-note">Off: scans wait until you select them and click Sculpt &amp; Simulate.</div>
+
             <div class="panel-title diagnostics-heading">Diagnostics <span id="diag-count">0</span></div>
             <div class="diagnostics" id="diagnostics">
               <div class="diag info"><code>READY</code> Load a preset or upload a model to generate a toolpath.</div>
@@ -196,6 +177,10 @@
         <section class="viewport-shell">
           <div class="viewport-toolbar">
             <span class="viewport-title">3D Inspection</span>
+            <span class="auto-carve-badge" id="auto-carve-badge" hidden aria-live="polite">
+              <span class="auto-carve-dot" aria-hidden="true"></span>
+              <span id="auto-carve-badge-text">AUTO-CARVE: LISTENING</span>
+            </span>
             <span class="viewport-hint">Drag to orbit · Wheel to zoom · Right-drag to pan</span>
           </div>
           <div class="inset-well viewport-well">

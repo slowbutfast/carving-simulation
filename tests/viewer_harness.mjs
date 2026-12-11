@@ -31,7 +31,14 @@ export const PYTHON = path.join(ROOT, '.venv', 'bin', 'python');
 export const INSTALL_CHROMIUM = 'npx playwright-core install chromium-headless-shell';
 export const SKIP = process.env.SKIP_BROWSER_TESTS === '1';
 export const VIEWER_PAGE = '/viewer.html';
-export const ALLOWED_STATIC = new Set(['/viewer.html', '/viewer.js', '/viewer_core.js', '/xp.css', '/api/presets']);
+export const ALLOWED_STATIC = new Set([
+  '/viewer.html',
+  '/viewer.js',
+  '/viewer_core.js',
+  '/viewer_manager.js',
+  '/xp.css',
+  '/api/presets',
+]);
 
 /** Set while a server is alive so an aborted run never leaves it behind. */
 let server = null;

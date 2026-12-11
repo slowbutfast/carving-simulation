@@ -43,7 +43,7 @@ struct ResultSheet: View {
                     }
 
                     if result.isSuccess {
-                        Text("Reload the studio to see the new preset.")
+                        Text("If Auto-carve is on in the studio, carving starts automatically; otherwise reload the studio to see the new preset.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else if result.kind != .retry {

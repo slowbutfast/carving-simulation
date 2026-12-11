@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>3D Model Viewer</title>
+  <title>Model Manager</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="/xp.css" />
   <script type="importmap">
@@ -15,7 +15,7 @@
     }
   </script>
   <style>
-    /* Scoped viewer layout.  Only the shared xp.css tokens and classes are reused. */
+    /* Scoped Model Manager layout.  Only shared xp.css tokens and classes are reused. */
     #viewer-window {
       width: min(1280px, 100%);
       height: min(900px, calc(100vh - 48px));
@@ -56,11 +56,201 @@
       background: var(--surface);
     }
 
+    #viewer-window .viewer-workspace {
+      display: flex;
+      flex: 1 1 auto;
+      min-height: 0;
+      min-width: 0;
+      gap: var(--space-md);
+      margin: 0 var(--space-md);
+    }
+
+    #viewer-window .manager-pane {
+      display: flex;
+      flex-direction: column;
+      flex: 0 0 280px;
+      min-width: 0;
+      min-height: 0;
+      background: var(--surface);
+      border: 2px solid;
+      border-color: var(--border-shadow) var(--border-highlight) var(--border-highlight) var(--border-shadow);
+    }
+
+    #viewer-window .manager-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-sm);
+      padding: var(--space-sm);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border-shadow);
+    }
+
+    #viewer-window .manager-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--on-surface);
+    }
+
+    #viewer-window .manager-toolbar-actions {
+      display: inline-flex;
+      gap: 4px;
+    }
+
+    #viewer-window .manager-btn {
+      padding: 2px 7px;
+      font-size: 11px;
+      color: var(--on-surface);
+      background: var(--surface);
+      border: 1px solid var(--border-shadow);
+      cursor: pointer;
+    }
+
+    #viewer-window .manager-btn:hover:not(:disabled) {
+      background: var(--surface-light);
+    }
+
+    #viewer-window .manager-btn:disabled {
+      color: var(--on-surface-disabled);
+      cursor: not-allowed;
+    }
+
+    #viewer-window .manager-message {
+      padding: 4px var(--space-sm);
+      font-size: 10px;
+      line-height: 1.3;
+      color: var(--on-surface-muted);
+      background: var(--surface-inset);
+      border-bottom: 1px solid var(--border-shadow);
+    }
+
+    #viewer-window .manager-message.is-error {
+      color: #b91c1c;
+    }
+
+    #viewer-window .manager-message[hidden] {
+      display: none;
+    }
+
+    #viewer-window .manager-rename-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px var(--space-sm);
+      background: var(--surface-inset);
+      border-bottom: 1px solid var(--border-shadow);
+    }
+
+    #viewer-window .manager-rename-row[hidden] {
+      display: none;
+    }
+
+    #viewer-window .manager-rename-row .xp-input {
+      flex: 1;
+      min-width: 0;
+    }
+
+    #viewer-window .manager-list {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 4px;
+      background: var(--surface-light);
+    }
+
+    #viewer-window .manager-group-label {
+      padding: 3px 4px;
+      margin-top: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--on-surface-muted);
+      border-bottom: 1px solid var(--border-light);
+    }
+
+    #viewer-window .manager-group-label:first-child {
+      margin-top: 0;
+    }
+
+    #viewer-window .manager-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      padding: 3px;
+    }
+
+    #viewer-window .manager-row.active {
+      background: #dbe8fa;
+    }
+
+    #viewer-window .manager-row-select {
+      flex: 1;
+      min-width: 0;
+      padding: 2px 3px;
+      font-size: 11px;
+      text-align: left;
+      color: var(--on-surface);
+      background: transparent;
+      border: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+    }
+
+    #viewer-window .manager-row-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+
+    #viewer-window .manager-mini-btn {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 5px;
+      font-size: 10px;
+      line-height: 1.4;
+      text-decoration: none;
+      color: var(--on-surface);
+      background: var(--surface);
+      border: 1px solid var(--border-shadow);
+      cursor: pointer;
+    }
+
+    #viewer-window .manager-mini-btn:hover:not(:disabled) {
+      background: var(--surface-light);
+    }
+
+    #viewer-window .manager-mini-btn:disabled {
+      color: var(--on-surface-disabled);
+      cursor: not-allowed;
+    }
+
+    #viewer-window .manager-mini-btn.danger:hover:not(:disabled) {
+      color: #b91c1c;
+    }
+
+    #viewer-window .manager-badge {
+      padding: 1px 4px;
+      font-size: 9px;
+      color: var(--on-surface-muted);
+      background: var(--surface);
+      border: 1px solid var(--border-light);
+    }
+
+    #viewer-window .manager-empty {
+      padding: 6px 4px;
+      font-size: 10px;
+      line-height: 1.35;
+      color: var(--on-surface-muted);
+    }
+
     #viewer-window #viewer-stage {
       position: relative;
       flex: 1 1 auto;
+      min-width: 0;
       min-height: 180px;
-      margin: 0 var(--space-md);
       overflow: hidden;
       background: var(--desktop);
       border: 2px solid;
@@ -108,6 +298,30 @@
         width: 100%;
         height: 100vh;
         height: 100dvh;
+      }
+    }
+
+    @media (max-width: 719px) {
+      #viewer-window .viewer-workspace {
+        flex-direction: column;
+        gap: var(--space-sm);
+        margin: 0;
+      }
+
+      #viewer-window #viewer-stage {
+        order: 0;
+        flex: 1 1 180px;
+        border-left: 0;
+        border-right: 0;
+      }
+
+      #viewer-window .manager-pane {
+        order: 1;
+        width: 100%;
+        flex: 0 1 180px;
+        max-height: 34vh;
+        border-left: 0;
+        border-right: 0;
       }
     }
 
@@ -161,12 +375,6 @@
         padding-inline: var(--space-sm);
       }
 
-      #viewer-window #viewer-stage {
-        margin: 0;
-        border-left: 0;
-        border-right: 0;
-      }
-
       #viewer-window #viewer-note {
         padding-inline: var(--space-sm);
       }
@@ -184,10 +392,10 @@
 </head>
 <body>
   <div class="desktop">
-    <main class="window" id="viewer-window" aria-label="3D Model Viewer">
+    <main class="window" id="viewer-window" aria-label="Model Manager">
       <div class="titlebar">
         <div class="titlebar-icon" aria-hidden="true"></div>
-        <div class="titlebar-text">3D Model Viewer</div>
+        <div class="titlebar-text">Model Manager</div>
       </div>
 
       <div class="viewer-toolbar" role="toolbar" aria-label="Model controls">
@@ -203,13 +411,33 @@
 
       <div class="viewer-hint" id="viewer-hint">Left / Right: previous / next   Drag: orbit   Wheel: zoom   R: reset   L: light</div>
 
-      <div
-        class="viewer-stage"
-        id="viewer-stage"
-        tabindex="0"
-        role="img"
-        aria-label="3D model viewer stage"
-      ></div>
+      <div class="viewer-workspace">
+        <aside class="manager-pane" id="manager-pane" aria-label="Model library">
+          <div class="manager-header">
+            <span class="manager-title">Model Library</span>
+            <div class="manager-toolbar-actions">
+              <button class="manager-btn" id="manager-import-btn" type="button">Import...</button>
+              <button class="manager-btn" id="manager-refresh-btn" type="button">Refresh</button>
+            </div>
+            <input type="file" id="manager-file-input" accept=".stl,.obj,.3mf" hidden />
+          </div>
+          <div class="manager-message" id="manager-message" role="status" hidden></div>
+          <div class="manager-rename-row" id="manager-rename-row" hidden>
+            <input class="xp-input" id="manager-rename-input" type="text" maxlength="80" aria-label="New model name" />
+            <button class="manager-btn" id="manager-rename-save" type="button">Save</button>
+            <button class="manager-btn" id="manager-rename-cancel" type="button">Cancel</button>
+          </div>
+          <div class="manager-list" id="manager-list" role="region" aria-label="Bundled presets, face scans and imported models"></div>
+        </aside>
+
+        <div
+          class="viewer-stage"
+          id="viewer-stage"
+          tabindex="0"
+          role="img"
+          aria-label="3D model preview stage"
+        ></div>
+      </div>
 
       <div class="viewer-note" id="viewer-note">
         This is the raw preset solid. The carve scales and slices it to fit the

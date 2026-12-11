@@ -11,20 +11,26 @@ public struct ScanResult: Equatable {
     public let kind: ScanResultKind
     public let message: String
     public let id: String?
+    public let label: String?
     public let path: String?
+    public let code: String?
     public let metrics: ScanMetrics?
 
     public init(
         kind: ScanResultKind,
         message: String,
         id: String? = nil,
+        label: String? = nil,
         path: String? = nil,
+        code: String? = nil,
         metrics: ScanMetrics? = nil
     ) {
         self.kind = kind
         self.message = message
         self.id = id
+        self.label = label
         self.path = path
+        self.code = code
         self.metrics = metrics
     }
 
@@ -80,8 +86,9 @@ public enum ScanResponse {
             )
             return ScanResult(
                 kind: .success,
-                message: "Sent. Reload the studio to see the new preset.",
+                message: "Sent. If Auto-carve is on in the studio, carving starts automatically; otherwise reload the studio to see the new preset.",
                 id: string(object, "id"),
+                label: string(object, "label"),
                 path: string(object, "path"),
                 metrics: metrics
             )
@@ -111,10 +118,18 @@ public enum ScanResponse {
             )
 
         case 429:
+            if code == "carve_in_progress" {
+                return ScanResult(
+                    kind: .retry,
+                    message: "The studio is still carving the previous scan. Wait until it finishes, then try again.",
+                    code: code
+                )
+            }
             let wait = lowerHeaders["retry-after"] ?? "1"
             return ScanResult(
                 kind: .retry,
-                message: "The Mac is busy; try again in \(wait) seconds."
+                message: "The Mac is busy; try again in \(wait) seconds.",
+                code: code
             )
 
         case 422:

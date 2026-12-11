@@ -21,38 +21,62 @@ import {
   updateUnassignedNote,
 } from './studio/scene.js';
 import { frameAt } from './studio/decode.js';
-import { loadLimits, loadPresets, selectPreset } from './studio/api.js';
-import { handleCustomFile } from './studio/model_panel.js';
+import {
+  loadLimits,
+  loadPresets,
+  selectPreset,
+  uploadModel,
+} from './studio/api.js';
+import { clearPreview, handleCustomFile } from './studio/model_panel.js';
 import { wakeActiveJob } from './studio/jobs.js';
 import { sculptAndSimulate } from './studio/simulation.js';
 import {
   carveToEnd,
   pause,
+  play,
   scrubTo,
   stepBy,
   togglePlay,
   updateRigAt,
   updateStatusCells,
 } from './studio/transport.js';
+import {
+  initAutoCarve,
+  markManualIntervention,
+  onAutoCarveVisibility,
+  onPlaybackStateChange,
+  refreshAutoCarveUi,
+  setAutoCarveEnabled,
+} from './studio/auto_carve.js';
 import { setStatusState, setStatusText, showIdleState } from './studio/status.js';
-import { switchMobileTab, syncSliderOutputs, wireEvents } from './studio/shell.js';
+import { switchMobileTab, wireEvents } from './studio/shell.js';
 
 Object.assign(hooks, {
   applyMachineDetail,
   carveToEnd,
+  clearPreview,
   frameAt,
   handleCustomFile,
+  loadPresets,
+  markManualIntervention,
+  onAutoCarveVisibility,
+  onPlaybackStateChange,
   pause,
+  play,
+  refreshAutoCarveUi,
   resize,
   scrubTo,
   sculptAndSimulate,
   selectPreset,
+  setAutoCarveEnabled,
   setStatusState,
   stepBy,
+  switchMobileTab,
   togglePlay,
   updateRigAt,
   updateStatusCells,
   updateUnassignedNote,
+  uploadModel,
   wakeActiveJob,
 });
 
@@ -63,13 +87,13 @@ Object.assign(hooks, {
 function start() {
   initScene();
   wireEvents();
-  syncSliderOutputs();
   applyMachineDetail();
   switchMobileTab('model');
   updateUnassignedNote();
   updateProvenance();
+  const requestedPreset = new URLSearchParams(window.location.search).get('preset');
   loadLimits();
-  loadPresets();
+  loadPresets({ selectId: requestedPreset }).then(() => initAutoCarve());
   // No generation on load (`generate-on-demand`): the studio opens idle and
   // starts a job only from #simulate-button or the Sculpt & Simulate menu item.
   showIdleState();

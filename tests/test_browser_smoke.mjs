@@ -41,7 +41,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PYTHON = path.join(ROOT, '.venv', 'bin', 'python');
 const INSTALL_CHROMIUM = 'npx playwright-core install chromium-headless-shell';
 const SKIP = process.env.SKIP_BROWSER_TESTS === '1';
-const SLIDER_IDS = ['nose', 'brow', 'cheeks', 'jaw', 'chin'];
 const TRANSPORT_IDS = ['sim-scrubber', 'playBtn', 'nextBtn', 'prevBtn', 'endBtn'];
 const JOB_URL = /\/api\/sculpt-and-sim\/jobs(?:\/.*)?$/;
 /** Every generation endpoint: the sync POST and the async job API. */
@@ -206,7 +205,7 @@ async function auditPayload(payload, gridN = 128) {
  * Intercept the job endpoints for the replay runs: run 1 already produced the
  * real payload, so a second backend generation would only cost ~11 s more.
  */
-async function routeReplay(page, { payload, slidersEnabled }) {
+async function routeReplay(page, { payload }) {
   let mode = 'ok';
   await page.route(JOB_URL, async (route) => {
     const request = route.request();
@@ -255,7 +254,6 @@ async function routeReplay(page, { payload, slidersEnabled }) {
     }
     if (request.method() === 'GET' && pathname.endsWith('/jobs/replay/result')) {
       const reply = structuredClone(payload);
-      reply.sliders_enabled = slidersEnabled;
       // Drop the baseline warnings so the replay exercises the Ready copy; the
       // real run already asserted the warning path.
       reply.diagnostics = [];
@@ -499,23 +497,6 @@ test('the default toolpath loads in a headless browser', { timeout: 600_000 }, a
       '#simulate-button must be enabled again after the load'
     );
 
-    const sliders = await page.evaluate(
-      (ids) => ids.map((id) => ({ id, disabled: document.getElementById(id).disabled })),
-      SLIDER_IDS
-    );
-    for (const slider of sliders) {
-      assert.equal(
-        slider.disabled,
-        !payload.sliders_enabled,
-        `#${slider.id} disabled state follows sliders_enabled=${payload.sliders_enabled}`
-      );
-    }
-    assert.equal(
-      await page.evaluate(() => document.getElementById('sliderNote').hidden),
-      payload.sliders_enabled,
-      '#sliderNote.hidden must be the inverse of sliders_enabled'
-    );
-
     assert.deepEqual(
       pageErrors.map((error) => error.message),
       [],
@@ -523,9 +504,8 @@ test('the default toolpath loads in a headless browser', { timeout: 600_000 }, a
     );
     assert.deepEqual(consoleErrors, [], 'no console.error during the real run');
 
-    // ---- Replay: the same real payload with sliders_enabled inverted --------
-    const inverted = !payload.sliders_enabled;
-    const setReplayMode = await routeReplay(page, { payload, slidersEnabled: inverted });
+    // ---- Replay: the same real payload with clean diagnostics ---------------
+    const setReplayMode = await routeReplay(page, { payload });
     const replayConsole = consoleErrors.length;
     const replayResult = page.waitForResponse(
       (reply) => /\/jobs\/replay\/result$/.test(new URL(reply.url()).pathname),
@@ -534,24 +514,13 @@ test('the default toolpath loads in a headless browser', { timeout: 600_000 }, a
     await page.click('#simulate-button');
     await replayResult;
     await page.waitForFunction(
-      (enabled) => {
+      () => {
         const status = document.querySelector('#status-text');
-        const sliders = ['nose', 'brow', 'cheeks', 'jaw', 'chin'];
-        return (
-          /^Ready · [\d,]+ frames$/.test(status.textContent) &&
-          sliders.every((id) => document.getElementById(id).disabled === !enabled)
-        );
+        return /^Ready · [\d,]+ frames$/.test(status.textContent);
       },
-      inverted,
+      null,
       { timeout: 30_000 }
     );
-    for (const id of SLIDER_IDS) {
-      assert.equal(
-        await page.isDisabled(`#${id}`),
-        !inverted,
-        `replayed #${id} follows the inverted sliders_enabled=${inverted}`
-      );
-    }
     const replayStatus = await page.textContent('#status-text');
     const replayMatch = replayStatus.match(/^Ready · ([\d,]+) frames$/);
     assert.ok(
@@ -562,11 +531,6 @@ test('the default toolpath loads in a headless browser', { timeout: 600_000 }, a
       Number(replayMatch[1].replace(/,/g, '')),
       payload.trajectory.frame_count,
       'the clean replay status frame count equals the payload frame_count'
-    );
-    assert.equal(
-      await page.evaluate(() => document.getElementById('sliderNote').hidden),
-      inverted,
-      'the replayed payload hides #sliderNote when the sliders are enabled'
     );
     assert.equal(
       pageErrors.length,

@@ -6,6 +6,20 @@ import SwiftUI
 import UIKit
 import os
 
+/// Non-blocking status banner shown on the Capture screen after an auto-send.
+struct AutoSendBanner: Equatable {
+    enum Kind: Equatable {
+        case success
+        case rejected
+        case failure
+    }
+
+    let kind: Kind
+    let title: String
+    let message: String
+    let retryItem: CaptureItem?
+}
+
 /// The app's glue: it owns the settings, the session driver, the collector and
 /// the saved captures, and exposes plain values to the SwiftUI views.
 final class AppModel: ObservableObject {
@@ -43,6 +57,9 @@ final class AppModel: ObservableObject {
     @Published var depthMirrored: Bool {
         didSet { settings.depthMirrored = depthMirrored }
     }
+    @Published var autoSend: Bool {
+        didSet { settings.autoSend = autoSend }
+    }
     @Published var token: String
 
     @Published var hostError: String?
@@ -54,6 +71,7 @@ final class AppModel: ObservableObject {
     @Published var alignment: AlignmentState = .noDepth
     @Published var previewImage: Image?
     @Published var result: ScanResult?
+    @Published var banner: AutoSendBanner?
     @Published var sendingURL: URL?
 
     init() {
@@ -66,6 +84,7 @@ final class AppModel: ObservableObject {
         self.expression = settings.expression
         self.consent = settings.consent
         self.depthMirrored = settings.depthMirrored
+        self.autoSend = settings.autoSend
         self.token = tokenStore.load() ?? ""
         self.captureStore = try? CaptureStore()
         self.hostError = Self.validationMessage(for: settings.host)
@@ -89,7 +108,23 @@ final class AppModel: ObservableObject {
     }
 
     var startDisabledReason: String? {
-        isCapturing ? nil : readiness.reason
+        if sendingURL != nil { return "Sending capture to Mac..." }
+        return isCapturing ? nil : readiness.reason
+    }
+
+    var autoSendWarning: String? {
+        guard autoSend else { return nil }
+        switch AutoSendPolicy.evaluate(
+            autoSend: true,
+            host: host,
+            token: token,
+            isSending: false
+        ) {
+        case .send:
+            return nil
+        case .skip(let reason):
+            return reason
+        }
     }
 
     // MARK: - Capture
@@ -122,6 +157,7 @@ final class AppModel: ObservableObject {
         latestFrame = nil
         frameCount = 0
         isCapturing = true
+        banner = nil
         alignment = .noDepth
         diagnostics = nil
         depthTimestamps.removeAll()
@@ -213,10 +249,21 @@ final class AppModel: ObservableObject {
             )
             let data = try writer.data()
             let item = try captureStore.save(data, metadata: metadata)
-            statusText = "Saved \(planned.count) frames as \(item.expression)"
             refreshCaptures()
             logger.info("capture finished")
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            switch AutoSendPolicy.evaluate(
+                autoSend: autoSend,
+                host: host,
+                token: token,
+                isSending: sendingURL != nil
+            ) {
+            case .send:
+                statusText = "Sending to Mac..."
+                send(item, isAutoSend: true)
+            case .skip:
+                statusText = "Saved \(planned.count) frames as \(item.expression)"
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
         } catch {
             statusText = error.localizedDescription
             UINotificationFeedbackGenerator().notificationOccurred(.error)
@@ -276,20 +323,45 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func send(_ item: CaptureItem) {
+    func dismissBanner() {
+        banner = nil
+    }
+
+    func retryBannerSend() {
+        guard let item = banner?.retryItem else { return }
+        banner = nil
+        statusText = "Sending to Mac..."
+        send(item, isAutoSend: true)
+    }
+
+    func send(_ item: CaptureItem, isAutoSend: Bool = false) {
         guard sendingURL == nil else { return }
         guard let hostURL = try? HostURL.parse(host) else {
-            result = ScanResult(
-                kind: .failure,
-                message: hostError ?? "Enter the Mac's address in Settings."
-            )
+            let message = hostError ?? "Enter the Mac's address in Settings."
+            if isAutoSend {
+                banner = AutoSendBanner(
+                    kind: .failure,
+                    title: "Auto-send failed",
+                    message: message,
+                    retryItem: item
+                )
+            } else {
+                result = ScanResult(kind: .failure, message: message)
+            }
             return
         }
         guard !token.isEmpty else {
-            result = ScanResult(
-                kind: .failure,
-                message: "Enter the scan token in Settings."
-            )
+            let message = "Enter the scan token in Settings."
+            if isAutoSend {
+                banner = AutoSendBanner(
+                    kind: .failure,
+                    title: "Auto-send failed",
+                    message: message,
+                    retryItem: item
+                )
+            } else {
+                result = ScanResult(kind: .failure, message: message)
+            }
             return
         }
 
@@ -303,13 +375,44 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.sendingURL = nil
-                if let captureStore = self.captureStore {
-                    _ = try? captureStore.mark(
-                        item, as: outcome.isSuccess ? .sent : .failed
-                    )
+                var updatedItem = item
+                if let captureStore = self.captureStore,
+                   let marked = try? captureStore.mark(
+                       item, as: outcome.isSuccess ? .sent : .failed
+                   ) {
+                    updatedItem = marked
                 }
                 self.refreshCaptures()
-                self.result = outcome
+                if isAutoSend {
+                    if outcome.isSuccess {
+                        let summary = outcome.label ?? outcome.id ?? "New scan preset"
+                        self.statusText = "Ready"
+                        self.banner = AutoSendBanner(
+                            kind: .success,
+                            title: "Sent to studio",
+                            message: "\(summary) sent. Carving starts automatically when Auto-carve is on.",
+                            retryItem: nil
+                        )
+                    } else if outcome.code == "carve_in_progress" {
+                        self.statusText = "Studio busy"
+                        self.banner = AutoSendBanner(
+                            kind: .rejected,
+                            title: "Carve already in progress",
+                            message: outcome.message,
+                            retryItem: updatedItem
+                        )
+                    } else {
+                        self.statusText = "Send failed"
+                        self.banner = AutoSendBanner(
+                            kind: .failure,
+                            title: "Auto-send failed",
+                            message: outcome.message,
+                            retryItem: updatedItem
+                        )
+                    }
+                } else {
+                    self.result = outcome
+                }
                 UINotificationFeedbackGenerator().notificationOccurred(
                     outcome.isSuccess ? .success : .error
                 )

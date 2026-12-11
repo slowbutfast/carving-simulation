@@ -4,7 +4,7 @@ import { limitsFromHealth } from '../upload.js';
 import { listFormats } from '../upload.js';
 import { uploadSubtitle } from '../upload.js';
 
-import { state, dom } from './context.js';
+import { state, dom, hooks } from './context.js';
 import { setStatusText } from './status.js';
 
 // ---------------------------------------------------------------------------
@@ -43,10 +43,14 @@ export async function loadLimits() {
   try {
     const body = await requestJson('Load limits', '/api/health');
     state.limits = limitsFromHealth(body);
+    state.scanUploadEnabled =
+      typeof body?.scan_upload_enabled === 'boolean' ? body.scan_upload_enabled : null;
+    state.modelsWritable = body?.models_writable !== false;
   } catch (error) {
     console.warn('[carver] could not read /api/health; using default upload limits', error);
   }
   applyUploadLimits();
+  hooks.refreshAutoCarveUi?.();
 }
 
 export function applyUploadLimits() {
@@ -59,31 +63,117 @@ export function applyUploadLimits() {
   }
 }
 
-export function populatePresetMenu() {
-  const menu = dom['menu-presets'];
-  if (!menu) return;
-  menu.innerHTML = '<div class="menu-section-label">Bundled Presets</div>';
-  for (const preset of state.presets) {
+export function categoryOf(item) {
+  if (!item) return 'preset';
+  if (item.category === 'scan' || item.category === 'imported' || item.category === 'preset') {
+    return item.category;
+  }
+  const id = String(item.id || '');
+  if (id.startsWith('scan_')) return 'scan';
+  if (id.startsWith('import_')) return 'imported';
+  return 'preset';
+}
+
+export function activeModelId() {
+  return dom['preset-select'] ? dom['preset-select'].value : '';
+}
+
+function modelLabel(item) {
+  return item.label || item.name || item.id;
+}
+
+function appendMenuGroup(menu, title, items, activeId) {
+  if (!items.length) return;
+  const heading = document.createElement('div');
+  heading.className = 'menu-section-label';
+  heading.textContent = title;
+  menu.appendChild(heading);
+  for (const preset of items) {
     const option = document.createElement('button');
     option.type = 'button';
     option.className = 'menu-option';
     option.dataset.preset = preset.id;
     option.setAttribute('role', 'menuitemradio');
-    option.setAttribute('aria-checked', 'false');
+    option.setAttribute('aria-checked', preset.id === activeId ? 'true' : 'false');
 
     const check = document.createElement('span');
     check.className = 'menu-check';
     check.setAttribute('aria-hidden', 'true');
 
     const label = document.createElement('span');
-    label.textContent = preset.label || preset.name || preset.id;
+    label.textContent = modelLabel(preset);
 
     option.append(check, label);
     menu.appendChild(option);
   }
 }
 
-export async function loadPresets() {
+export function populatePresetMenu() {
+  const menu = dom['menu-presets'];
+  if (!menu) return;
+  menu.innerHTML = '';
+  const activeId = activeModelId();
+  const bundled = state.presets.filter((item) => categoryOf(item) === 'preset');
+  const scans = state.presets.filter((item) => categoryOf(item) === 'scan');
+  const imported = state.presets.filter((item) => categoryOf(item) === 'imported');
+  appendMenuGroup(menu, 'Bundled Presets', bundled, activeId);
+  appendMenuGroup(menu, 'Face Scans', scans, activeId);
+  appendMenuGroup(menu, 'Imported Models', imported, activeId);
+}
+
+function setModelNote(item) {
+  if (!dom['model-note'] || !item) return;
+  const cat = categoryOf(item);
+  const prefix = cat === 'scan' ? 'Face Scan' : cat === 'imported' ? 'Imported' : 'Preset';
+  dom['model-note'].textContent = `${prefix}: ${modelLabel(item)}`;
+}
+
+export function applyPresetsList(presets, { selectId = null } = {}) {
+  state.presets = presets || [];
+  const bundled = state.presets.filter((item) => categoryOf(item) === 'preset');
+  const scans = state.presets.filter((item) => categoryOf(item) === 'scan');
+  const imported = state.presets.filter((item) => categoryOf(item) === 'imported');
+  const groups = [
+    ['Bundled Presets', bundled],
+    ['Face Scans', scans],
+    ['Imported Models', imported],
+  ].filter(([, items]) => items.length > 0);
+
+  if (dom['preset-select']) {
+    dom['preset-select'].innerHTML = '';
+    if (groups.length <= 1) {
+      for (const preset of state.presets) {
+        const option = document.createElement('option');
+        option.value = preset.id;
+        option.textContent = modelLabel(preset);
+        dom['preset-select'].appendChild(option);
+      }
+    } else {
+      for (const [title, items] of groups) {
+        const optgroup = document.createElement('optgroup');
+        optgroup.label = title;
+        for (const preset of items) {
+          const option = document.createElement('option');
+          option.value = preset.id;
+          option.textContent = modelLabel(preset);
+          optgroup.appendChild(option);
+        }
+        dom['preset-select'].appendChild(optgroup);
+      }
+    }
+    const chosen =
+      (selectId && state.presets.find((preset) => preset.id === selectId)) ||
+      state.presets.find((preset) => preset.default) ||
+      state.presets[0];
+    if (chosen) {
+      dom['preset-select'].value = chosen.id;
+      if (selectId && chosen.id === selectId) setModelNote(chosen);
+    }
+  }
+  populatePresetMenu();
+}
+
+export async function loadPresets({ selectId = null } = {}) {
   // Every trigger (button, menu, direct call) reads `state.presetsReady`; the
   // action button is also held disabled for the round trip for visible feedback.
   // Clear it before the fetch and raise it in `finally` on both paths.
@@ -92,19 +182,11 @@ export async function loadPresets() {
   state.presetsReady = false;
   try {
     const body = await requestJson('Load presets', '/api/presets');
-    state.presets = (body && body.presets) || [];
-    if (dom['preset-select']) {
-      dom['preset-select'].innerHTML = '';
-      for (const preset of state.presets) {
-        const option = document.createElement('option');
-        option.value = preset.id;
-        option.textContent = preset.label || preset.name || preset.id;
-        dom['preset-select'].appendChild(option);
-      }
-      const selected = state.presets.find((preset) => preset.default) ?? state.presets[0];
-      if (selected) dom['preset-select'].value = selected.id;
+    state.latestScan = body && body.latest_scan ? body.latest_scan : null;
+    if (typeof body?.models_writable === 'boolean') {
+      state.modelsWritable = body.models_writable;
     }
-    populatePresetMenu();
+    applyPresetsList((body && body.presets) || [], { selectId });
   } catch (error) {
     if (dom['preset-select']) {
       dom['preset-select'].innerHTML =
@@ -125,7 +207,22 @@ export function selectPreset(presetId) {
   if (!preset) return;
   state.customFile = null;
   if (dom['preset-select']) dom['preset-select'].value = presetId;
-  if (dom['model-note']) {
-    dom['model-note'].textContent = `Preset: ${preset.label || preset.name || preset.id}`;
-  }
+  setModelNote(preset);
+  populatePresetMenu();
+}
+
+export async function uploadModel(file) {
+  const buffer = await file.arrayBuffer();
+  const created = await requestJson('Import model', '/api/models', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-Filename': file.name,
+    },
+    body: buffer,
+  });
+  await loadPresets({ selectId: created.id });
+  selectPreset(created.id);
+  setStatusText(`Imported ${modelLabel(created)} · ready to carve`);
+  return created;
 }

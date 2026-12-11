@@ -31,6 +31,8 @@ export class VolumetricWaxGrid {
     this.currentIndex = 0;
     this.frameCount = 0;
     this.restockPending = false;
+    this._precheckSeq = 0;
+    this._pendingPrecheck = null;
 
     this.worker = new Worker(new URL('./wax_worker.js', import.meta.url), {
       type: 'module',
@@ -85,9 +87,35 @@ export class VolumetricWaxGrid {
       this.onStatus(message);
       return;
     }
+    if (message.type === 'precheck_progress') {
+      if (this._pendingPrecheck && this._pendingPrecheck.id === message.requestId) {
+        this._pendingPrecheck.onProgress?.(message);
+      }
+      return;
+    }
+    if (message.type === 'precheck_done') {
+      if (this._pendingPrecheck && this._pendingPrecheck.id === message.requestId) {
+        const pending = this._pendingPrecheck;
+        this._pendingPrecheck = null;
+        pending.resolve({
+          clean: Boolean(message.clean),
+          collision: message.collision || null,
+          frames: message.frames ?? this.frameCount,
+          aborted: false,
+        });
+      }
+      return;
+    }
     if (message.type === 'progress') {
       this.onStatus(message);
     }
+  }
+
+  _abortPendingPrecheck() {
+    if (!this._pendingPrecheck) return;
+    const pending = this._pendingPrecheck;
+    this._pendingPrecheck = null;
+    pending.resolve({ clean: false, collision: null, frames: this.frameCount, aborted: true });
   }
 
   _applyMeshes(meshes) {
@@ -144,6 +172,7 @@ export class VolumetricWaxGrid {
       keys.every((key) => Number(next[key]) === Number(current[key]));
     if (sameStock) return false;
     this.config = { ...(this.config || {}), stock: next };
+    this._abortPendingPrecheck();
     this.restockPending = true;
     this.worker.postMessage({
       type: 'init',
@@ -156,6 +185,7 @@ export class VolumetricWaxGrid {
 
   /** Compact backend columns -> transferable pose array for the worker. */
   setPath(columns, frameCount) {
+    this._abortPendingPrecheck();
     const tip = columns.tip_xyz_wax;
     const axis = columns.tool_axis_wax;
     const theta = columns.theta_s;
@@ -196,6 +226,19 @@ export class VolumetricWaxGrid {
     this.worker.postMessage({ type: 'audit', enabled: this.auditAll });
   }
 
+  /**
+   * Headless pre-play collision sweep across all loaded frames (no meshing).
+   * Always resets the worker back to frame 0 before resolving.
+   */
+  precheck({ onProgress } = {}) {
+    this._abortPendingPrecheck();
+    const requestId = ++this._precheckSeq;
+    return new Promise((resolve) => {
+      this._pendingPrecheck = { id: requestId, resolve, onProgress: onProgress || null };
+      this.worker.postMessage({ type: 'precheck', requestId });
+    });
+  }
+
   seek(index, reason = 'seek') {
     this.worker.postMessage({ type: 'seek', index, reason });
   }
@@ -209,6 +252,7 @@ export class VolumetricWaxGrid {
   }
 
   dispose() {
+    this._abortPendingPrecheck();
     this.worker.terminate();
     this._clearChunkMeshes();
     this.material.dispose();

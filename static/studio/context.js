@@ -60,8 +60,6 @@ export const WARNING_CODES = new Set([
   'BACK_WEDGE_UNREACHED',
 ]);
 
-export const SLIDER_IDS = ['nose', 'brow', 'cheeks', 'jaw', 'chin'];
-
 export const MOBILE_TABS = ['model', 'sculpt', 'sim'];
 
 /** Async toolpath job polling: 500 ms ticks, 3 transient failures tolerated. */
@@ -70,6 +68,11 @@ export const JOB_POLL_INTERVAL_MS = 500;
 export const JOB_MAX_TRANSIENT_FAILURES = 3;
 
 export const JOB_STOPPING_MESSAGE = 'Previous generation is stopping — try again in a moment';
+
+/** Autonomous Scan-to-Carve polling / lease heartbeat interval (ms). */
+export const AUTO_CARVE_POLL_MS = 2000;
+
+export const AUTO_CARVE_STORAGE_KEY = 'carver.autoCarve';
 
 /** Backend phase keys -> the label announced once per phase transition. */
 export const JOB_PHASE_LABELS = new Map([
@@ -81,6 +84,7 @@ export const JOB_PHASE_LABELS = new Map([
   ['trajectory', 'Trajectory'],
   ['gouges', 'Gouge check'],
   ['feed_class', 'Feed check'],
+  ['precheck', 'Checking collisions'],
   ['encode', 'Encoding'],
   ['encoding', 'Encoding'],
 ]);
@@ -102,12 +106,17 @@ export const state = {
   generating: false,
   presetsReady: true,
   machineDetail: window.matchMedia('(min-width: 900px)').matches ? 'full' : 'tool',
-  slidersEnabled: true,
   auditAll: false,
   collisionLog: { backend: null, worker: [] },
   limits: { ...DEFAULT_LIMITS, acceptedFormats: [...DEFAULT_LIMITS.acceptedFormats] },
   presets: [],
   customFile: null,
+  modelsWritable: true,
+  autoCarve: false,
+  autoCarvePhase: 'off',
+  autoCarveScanId: null,
+  latestScan: null,
+  scanUploadEnabled: null,
 };
 
 export const dom = {};
@@ -121,9 +130,12 @@ for (const id of [
   'upload-subtitle',
   'file-input',
   'model-note',
-  'sliderNote',
   'auditAll',
   'collisionCount',
+  'autoCarve',
+  'auto-carve-note',
+  'auto-carve-badge',
+  'auto-carve-badge-text',
   'showGhost',
   'showStock',
   'stock-shape',
@@ -168,6 +180,7 @@ for (const id of [
   'menu-prev',
   'menu-next',
   'menu-end',
+  'menu-auto-carve',
   'menu-about',
   'menu-presets',
   'mobile-tabs',

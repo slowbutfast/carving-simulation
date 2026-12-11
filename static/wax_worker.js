@@ -4,10 +4,11 @@
  * Protocol
  *   -> { type: 'init', config, gridN, chunkSize }
  *   -> { type: 'path', poses: Float32Array(7N), rapid: Uint8Array(N), count, stride, auditAll }
+ *   -> { type: 'precheck', requestId }
  *   -> { type: 'seek', index, reason }
  *   -> { type: 'audit', enabled }
  *   -> { type: 'reset' }
- *   <- { type: 'ready' | 'meshes' | 'status' | 'collision' | 'collisions' }
+ *   <- { type: 'ready' | 'meshes' | 'status' | 'collision' | 'collisions' | 'precheck_progress' | 'precheck_done' }
  *
  * The carve itself lives in `carveRange` (`wax_sdf_core.js`) so the headless
  * `scripts/audit_collisions.mjs` audits exactly the loop the viewer runs.
@@ -307,6 +308,53 @@ self.onmessage = (event) => {
       post({ type: 'status', index: carved, frames: count, auditAll });
       postCollisions();
     }
+    return;
+  }
+
+  if (data.type === 'precheck') {
+    const requestId = data.requestId ?? 0;
+    resetCarve();
+    const limit = Math.max(0, count - 1);
+    const chunkFrames = 5000;
+    let cursor = 0;
+    let firstCollision = null;
+    while (cursor < limit) {
+      const next = Math.min(limit, cursor + chunkFrames);
+      const result = carveRange(core, poseCache, rapid, workerTool, {
+        from: cursor,
+        to: next,
+        auditAll: false,
+      });
+      cursor = result.current;
+      if (result.runs.length > 0) {
+        const hit = result.runs[0];
+        firstCollision = {
+          code: hit.code,
+          index: hit.worst_frame,
+          body: hit.body,
+          sdf: hit.worst_sdf_mm,
+          pose: hit.pose,
+          frame_range: hit.frame_range,
+          post_fault: false,
+        };
+        break;
+      }
+      post({
+        type: 'precheck_progress',
+        requestId,
+        index: cursor,
+        frames: count,
+      });
+    }
+    // Always restore an uncarved frame-0 stock so playback starts fresh.
+    resetCarve();
+    post({
+      type: 'precheck_done',
+      requestId,
+      clean: firstCollision === null,
+      collision: firstCollision,
+      frames: count,
+    });
     return;
   }
 

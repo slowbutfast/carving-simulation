@@ -1,6 +1,6 @@
 /** XP shell wiring: menus, tabs, dialogs and event handlers. */
 
-import { SLIDER_IDS, MOBILE_TABS, state, dom, view, hooks } from './context.js';
+import { MOBILE_TABS, state, dom, view, hooks } from './context.js';
 
 export const menuEntries = document.querySelectorAll('.menu-entry');
 
@@ -75,19 +75,6 @@ export function closeHelpDialog() {
   if (dom['help-dialog']) dom['help-dialog'].hidden = true;
 }
 
-export function syncSliderOutputs() {
-  for (const id of SLIDER_IDS) {
-    const input = document.getElementById(id);
-    const output = document.getElementById(`${id}-value`);
-    if (!input || !output) continue;
-    const sync = () => {
-      output.textContent = Number(input.value).toFixed(2);
-    };
-    input.addEventListener('input', sync);
-    sync();
-  }
-}
-
 export function wireEvents() {
   if (dom['simulate-button']) dom['simulate-button'].addEventListener('click', hooks.sculptAndSimulate);
 
@@ -99,7 +86,10 @@ export function wireEvents() {
         dom['file-input'].click();
       }
     });
-    dom['file-input'].addEventListener('change', () => hooks.handleCustomFile(dom['file-input'].files[0]));
+    dom['file-input'].addEventListener('change', () => {
+      hooks.markManualIntervention?.();
+      hooks.handleCustomFile(dom['file-input'].files[0]);
+    });
     for (const eventName of ['dragenter', 'dragover']) {
       dom['upload-zone'].addEventListener(eventName, (event) => {
         event.preventDefault();
@@ -114,11 +104,21 @@ export function wireEvents() {
     }
     dom['upload-zone'].addEventListener('drop', (event) => {
       const file = event.dataTransfer?.files?.[0];
-      if (file) hooks.handleCustomFile(file);
+      if (file) {
+        hooks.markManualIntervention?.();
+        hooks.handleCustomFile(file);
+      }
     });
   }
 
-  dom['preset-select']?.addEventListener('change', () => hooks.selectPreset(dom['preset-select'].value));
+  dom['preset-select']?.addEventListener('change', () => {
+    hooks.markManualIntervention?.();
+    hooks.selectPreset(dom['preset-select'].value);
+  });
+
+  dom.autoCarve?.addEventListener('change', () => {
+    hooks.setAutoCarveEnabled?.(dom.autoCarve.checked);
+  });
 
   dom.playBtn?.addEventListener('click', hooks.togglePlay);
   dom.prevBtn?.addEventListener('click', () => hooks.stepBy(-1));
@@ -182,7 +182,10 @@ export function wireEvents() {
   // A background tab throttles timers and the server abandons silent jobs, so
   // the first thing a returning tab does is poll.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') hooks.wakeActiveJob();
+    if (document.visibilityState === 'visible') {
+      hooks.wakeActiveJob();
+      hooks.onAutoCarveVisibility?.();
+    }
   });
 
   dom['menu-upload']?.addEventListener('click', () => {
@@ -210,10 +213,15 @@ export function wireEvents() {
     closeMenus();
     hooks.carveToEnd();
   });
+  dom['menu-auto-carve']?.addEventListener('click', () => {
+    closeMenus();
+    hooks.setAutoCarveEnabled?.(!state.autoCarve);
+  });
   dom['menu-about']?.addEventListener('click', openHelpDialog);
   dom['menu-presets']?.addEventListener('click', (event) => {
     const option = event.target.closest('[data-preset]');
     if (!option) return;
+    hooks.markManualIntervention?.();
     hooks.selectPreset(option.dataset.preset);
     closeMenus();
   });

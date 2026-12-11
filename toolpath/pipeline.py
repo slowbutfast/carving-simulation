@@ -16,7 +16,7 @@ from .errors import FrameCapExceededError
 from .progress import _PHASE_WEIGHTS, _local_reporter
 from .results import ToolpathResult
 from . import collision_log as collision_log_module
-from . import finishing, gouges, heightmap, resample, roughing, stock_model
+from . import finishing, gouges, heightmap, resample, roughing, sdf_audit, stock_model
 
 
 # ---------------------------------------------------------------------------
@@ -260,8 +260,8 @@ def generate_synthetic_carve_path(
     feed_stride = max(1, feed_total // 20)
 
     for index in range(1, len(frames)):
-        if index % feed_stride == 0:
-            feed(index / feed_total)
+        if index < feed_total and index % feed_stride == 0:
+            feed(0.5 * (index / feed_total))
         current = frames[index]
         if current["is_rapid"] or current["stage"] not in ("roughing", "finishing"):
             close_broadside_run()
@@ -310,6 +310,45 @@ def generate_synthetic_carve_path(
             }
         open_run["_last_frame"] = index
     close_broadside_run()
+    audit_hit = sdf_audit.audit_trajectory(
+        frames,
+        cfg,
+        on_progress=lambda frac, _msg: feed(0.5 + 0.5 * frac),
+    )
+    if audit_hit is not None:
+        pose = audit_hit["pose"]
+        collector.add(
+            audit_hit["code"],
+            "error",
+            (
+                f"Volumetric SDF collision at frame {audit_hit['frame']} "
+                f"({audit_hit['body']}) · {audit_hit['stage']} · "
+                f"r {pose['r']:.2f} θ {pose['theta']:.2f} "
+                f"h {pose['h']:.2f} φ {pose['phi']:.2f} · "
+                f"sdf {audit_hit['sdf_mm']:.2f}"
+            ),
+            value=audit_hit["sdf_mm"],
+            frame=audit_hit["frame"],
+            context={
+                "body": audit_hit["body"],
+                "stage": audit_hit["stage"],
+                "pose": pose,
+            },
+        )
+        log.add_run(
+            audit_hit["code"],
+            {
+                "code": audit_hit["code"],
+                "body": audit_hit["body"],
+                "frame_range": [audit_hit["frame"], audit_hit["frame"]],
+                "frames": 1,
+                "worst_frame": audit_hit["frame"],
+                "worst_sdf_mm": audit_hit["sdf_mm"],
+                "stage": audit_hit["stage"],
+                "pose": pose,
+            },
+            weight=abs(float(audit_hit["sdf_mm"])),
+        )
     feed(1.0)
     if broadside_length > 0.0 and cutting_length > 0.0:
         fraction = broadside_length / cutting_length
