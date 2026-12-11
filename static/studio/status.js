@@ -3,7 +3,6 @@
 import {
   RAD_TO_DEG,
   WARNING_CODES,
-  SLIDER_IDS,
   state,
   dom,
   view,
@@ -55,26 +54,6 @@ export function showFault(code, body = null) {
   view.rig.setFault(code, body);
 }
 
-export function applySlidersEnabled() {
-  const enabled = state.slidersEnabled;
-  for (const id of SLIDER_IDS) {
-    const input = document.getElementById(id);
-    const output = document.getElementById(`${id}-value`);
-    const row = input ? input.closest('.slider-row') : null;
-    if (input) {
-      input.disabled = !enabled;
-      input.title = enabled
-        ? ''
-        : 'This target mesh has no landmark sidecar, so facial sliders are ignored.';
-    }
-    if (output) output.classList.toggle('disabled', !enabled);
-    if (row) row.classList.toggle('disabled', !enabled);
-  }
-  // The note is hidden with the `hidden` attribute (index.html), like every other
-  // note in the shell; there is no `.hidden` class rule in xp.css.
-  if (dom.sliderNote) dom.sliderNote.hidden = enabled;
-}
-
 // ---------------------------------------------------------------------------
 // Collision log (backend `collision_log` + worker SDF runs)
 // ---------------------------------------------------------------------------
@@ -116,7 +95,6 @@ export function collisionReport() {
     service: state.data?.service ?? null,
     preset: state.data?.preset ?? null,
     frames: state.frameCount,
-    sliders_enabled: state.slidersEnabled,
     audit_all: state.auditAll,
     backend: state.collisionLog.backend,
     worker: { audit_all: state.auditAll, runs: state.collisionLog.worker },

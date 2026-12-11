@@ -416,23 +416,10 @@ test('DESIGN.md has YAML front matter and the ordered design sections', () => {
   ]);
 });
 
-// A rename that misses one use ships a ReferenceError: `202c0fb` renamed
-// `sliderIds` to `SLIDER_IDS` but left `applySlidersEnabled` on the old name, so
-// every generation threw inside `loadSimulation` before the trajectory, target
-// mesh or rig configuration loaded.  ESLint's `no-undef` now covers this
-// statically (`eslint.config.js`), so the interim regex test is retired; the
-// targeted `applySlidersEnabled` test below stays.
-test('applySlidersEnabled iterates SLIDER_IDS and drives the note with [hidden]', () => {
-  const [relative, source] = studioSources().find(([, text]) =>
-    text.includes('function applySlidersEnabled()')
-  ) || [];
-  assert.ok(relative, 'applySlidersEnabled must exist in the studio');
-  const start = source.indexOf('function applySlidersEnabled()');
-  const body = source.slice(start, source.indexOf('\n}\n', start));
-  assert.match(body, /for \(const id of SLIDER_IDS\)/);
-  // #sliderNote starts with the `hidden` attribute and xp.css has no `.hidden`
-  // class rule, so toggling a class would never show the note.
-  assert.match(body, /dom\.sliderNote\.hidden = enabled/);
-  assert.doesNotMatch(body, /classList\.toggle\('hidden'/);
-  assert.match(elementTag(read('static/index.html'), 'sliderNote'), /\bhidden\b/);
+test('retired Facial Sculpt sliders and sliderNote are absent from index.html', () => {
+  const html = read('static/index.html');
+  assert.ok(!html.includes('Facial Sculpt'), 'Facial Sculpt panel has been removed');
+  for (const id of ['nose', 'brow', 'cheeks', 'jaw', 'chin', 'sliderNote']) {
+    assert.equal(elementTag(html, id), null, `retired control #${id} must not exist in index.html`);
+  }
 });
