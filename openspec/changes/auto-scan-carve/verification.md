@@ -1,9 +1,9 @@
 ## Executive Summary & Environment
 
 - **Status**: All automated Linux (Python + Node + ESLint + Playwright Chromium) and macOS (`swift test`) specs verified passing; hardware smoke test confirmed auto-send `201` and autonomous loop on iPhone + Mac.
-- **Date**: 2026-12-10
+- **Date**: 2026-12-11
 - **Environment**: Linux sandbox (`.venv` Python 3.11, Node 20+, Playwright Chromium 1255 via `scripts/safe-test.sh`) + Owner macOS (`arm64e-apple-macos14.0`, Swift 5.9+ `swift test`) + Face ID iPhone (`CarverScan`).
-- **Branch / Commits**: `feat/auto-scan-carve` (`bce3012` autonomous scan-to-carve; `b2de47e` backend volumetric SDF audit + worker precheck; `1c440eb` initial OpenSpec record; `48a84a3` model library separation, CRUD API/UI, and generation-heartbeat fix).
+- **Branch / Commits**: `feat/auto-scan-carve` (`bce3012` autonomous scan-to-carve; `b2de47e` backend volumetric SDF audit + worker precheck; `1c440eb` initial OpenSpec record; `48a84a3` model library separation, CRUD API/UI, and generation-heartbeat fix; `a68e3e7` OpenSpec model-library update; `d344ea2` Model Manager page move; `0add283` retired Facial Sculpt sliders removal).
 
 ## Requirement Adherence Audit Matrix
 
@@ -14,7 +14,7 @@
 | `auto-scan-carve` | Web Studio arming baseline, live import → generate → precheck → play → stop on `COMPLETE`, manual override & fault release | `tests/test_auto_carve.mjs` (4/4) | **PASS** |
 | `upfront-collision-audit` | Backend vectorized 128³ volumetric SDF audit (`SHANK_COLLISION`, `RAPID_COLLISION`, carved pocket, `stock_geometry` compliance, `JobCancelled`) | `tests/test_sdf_audit.py` (6/6), `tests/test_stock_geometry.py`, `tests/test_toolpath_pipeline.py` | **PASS** |
 | `upfront-collision-audit` | Headless pre-play worker sweep before autonomous playback | `tests/test_wax_worker.mjs` (2 new `precheck` tests), `tests/test_auto_carve.mjs` (`opts.precheck === true`) | **PASS** |
-| `xp-studio-ui` | `#autoCarve`, `#menu-auto-carve`, `#auto-carve-badge`, strictly 5 footer status cells, zero emojis, acyclic ES module graph | `tests/test_xp_ui_lint.mjs`, `tests/test_studio_modules.mjs`, `tests/test_browser_smoke.mjs` | **PASS** |
+| `xp-studio-ui` | `#autoCarve`, `#menu-auto-carve`, `#auto-carve-badge`, grouped `#preset-select`, `Model Manager...` link, retired Facial Sculpt sliders omitted, strictly 5 footer status cells, zero emojis, acyclic ES module graph | `tests/test_xp_ui_lint.mjs`, `tests/test_studio_modules.mjs`, `tests/test_browser_smoke.mjs` | **PASS** |
 | `volumetric-wax-viewer` | Worker `precheck` emits no meshes and restores frame 0 | `tests/test_wax_worker.mjs` | **PASS** |
 | `model-library-crud` | Three-way classification, STL/OBJ import + normalisation, watertight rejection, sidecar rename, delete, `403` bundled/read-only protection | `tests/test_model_library.py` (7/7), `tests/test_module_structure.py` | **PASS** |
 | `model-viewer-page` | Model Manager (`/viewer.html`, `static/viewer_manager.js`): separated categories, 3D preview, Import, inline Rename, Delete, Refresh, read-only mode, `<optgroup>` dropdown | `tests/test_viewer_core.mjs`, `tests/test_viewer_page.mjs`, `tests/test_viewer_states.mjs`, `tests/test_xp_ui_lint.mjs` | **PASS** |
@@ -67,7 +67,7 @@
 ℹ pass 142
 ℹ fail 0
 ℹ skipped 1
-safe-test: status=0 peak_rss_mb=809 wall_s=451 tier=default
+safe-test: status=0 peak_rss_mb=790 wall_s=430 tier=default
 
 # Full Python default tier (`scripts/safe-test.sh`)
 Ran 621 tests in 431.521s — OK (skipped=27)

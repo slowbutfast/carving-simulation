@@ -27,8 +27,9 @@
 - [x] 5.1 Implement `server_support/model_library.py` (classification, listing, watertight STL/OBJ/3MF import, atomic sidecar rename, delete, read-only gating), `ModelRenameRequest`, `/api/models` routes and `models_writable` on `/api/presets` in `server.py` (688/700 lines), and `presets/import_*` in `.gitignore`
 - [x] 5.2 Move Model Library CRUD (separated Bundled Presets, Face Scans, Imported Models, Import, inline Rename, Delete, Refresh, and Studio `Carve` deep links) into `/viewer.html` renamed **Model Manager** (`static/viewer_manager.js`), keeping Studio `Model Source` uncluttered with grouped `#preset-select`, `#menu-presets`, and `Model Manager...` / `Manage Models...` links
 - [x] 5.3 Fix `auto_carve.js` generation heartbeat renewal using chained `setTimeout` and add tests in `tests/test_model_library.py`, `tests/test_auto_carve.mjs`, `tests/test_xp_ui_lint.mjs`, and `tests/test_viewer_states.mjs`
+- [x] 5.4 Remove the retired `Facial Sculpt` slider panel (`#nose`, `#brow`, `#cheeks`, `#jaw`, `#chin`) and `#sliderNote` from the Studio sidebar, rename the mobile tab to `Stock`, submit `sliders: {}`, and update `tests/test_xp_ui_lint.mjs` and `tests/test_browser_smoke.mjs`
 
 ## 6. Verification & OpenSpec Record
 
-- [x] 6.1 Run full `scripts/safe-test.sh` (621/621), `scripts/safe-test.sh --node` (141/141), and `swift test` (81/81) with zero failures
+- [x] 6.1 Run full `scripts/safe-test.sh` (621/621), `scripts/safe-test.sh --node` (142/142), and `swift test` (81/81) with zero failures
 - [x] 6.2 Record empirical results and requirement adherence matrix in `verification.md` and pass `openspec validate auto-scan-carve --strict`
