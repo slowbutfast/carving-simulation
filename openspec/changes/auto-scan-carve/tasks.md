@@ -33,8 +33,9 @@
 - [x] 6.1 Refactor `CaptureScreen.swift` into stateless `CaptureScreenContent` with bounded `Color.clear.overlay(...).clipped()` preview, `.inline` nav title, floating manual-dismiss `AutoSendBannerView` (`44×44 pt` close button), compacted `ViewThatFits` bottom panel, full-width `50 pt` buttons, and 5 Xcode `#Preview` canvases
 - [x] 6.2 Auto-persist `AppModel.token` to `KeychainTokenStore` on `didSet` with atomic `SecItemUpdate`/`SecItemAdd` in `Settings.swift`, show inline Keychain status in `SettingsView.swift`, and polish `ResultSheet.swift` and `CapturesList.swift`
 - [x] 6.3 Generate full-bleed `1024×1024` opaque RGB `AppIcon.png` in `AppIcon.appiconset`, wire `Contents.json` and `ios/project.yml`, add `test_app_icon_asset_is_present_and_valid` in `tests/test_ios_project_files.py`, and ignore `media/` in `.gitignore`
+- [x] 6.4 Add 5-second `ScanClient.checkHealth` (`GET /api/health`) and cancellable `ScanClient.send` (`URLError.cancelled` mapping) with unit tests in `ScanClientTests.swift`, a **Test connection** button in `SettingsView.swift`, and **Cancel** send buttons in `CaptureScreen.swift` and `CapturesList.swift`
 
 ## 7. Verification & OpenSpec Record
 
-- [x] 7.1 Run full `scripts/safe-test.sh` (621/621), `scripts/safe-test.sh --node` (141/141), `swift test` (81/81), and `xcodebuild -project ios/CarverScan.xcodeproj -scheme CarverScan -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` (`BUILD SUCCEEDED`) with zero failures
+- [x] 7.1 Run full `scripts/safe-test.sh` (621/621), `scripts/safe-test.sh --node` (141/141), `swift test` (86/86), and `xcodebuild -project ios/CarverScan.xcodeproj -scheme CarverScan -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` (`BUILD SUCCEEDED`) with zero failures
 - [x] 7.2 Record empirical results and requirement adherence matrix in `verification.md` and pass `openspec validate auto-scan-carve --strict`

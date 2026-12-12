@@ -10,7 +10,7 @@
 | Capability | Requirement & Scenario | Verification Method / Test File | Status |
 | :--- | :--- | :--- | :--- |
 | `auto-scan-carve` | Opt-in iOS Auto-send after local save (`AutoSendPolicy`, `Settings.autoSend`, `429 carve_in_progress`) | `ios/CarverScanKit/Tests/CarverScanKitTests/AutoSendPolicyTests.swift`, `ScanResponseTests.swift` (`swift test` 81/81); `tests/test_ios_project_files.py` | **PASS** |
-| `auto-scan-carve` | Non-overlapping `CaptureScreen` layout (`Color.clear.overlay(...).clipped()`, floating manual-dismiss `AutoSendBannerView`, full-width buttons), automatic Keychain token persistence (`AppModel.token` `didSet` + atomic `KeychainTokenStore.save`), `ResultSheet`/`CapturesList` polish, and full-bleed `1024×1024` `AppIcon.png` | `xcodebuild` (`generic/platform=iOS`, `BUILD SUCCEEDED`), `swift test` (81/81), `sips` + visual inspection, `py_compile tests/test_ios_project_files.py` (`safe-test.sh` blocked `exit 75` on macOS without `flock`) | **PASS** |
+| `auto-scan-carve` | Non-overlapping `CaptureScreen` layout (`Color.clear.overlay(...).clipped()`, floating manual-dismiss `AutoSendBannerView`, full-width buttons), automatic Keychain token persistence (`AppModel.token` `didSet` + atomic `KeychainTokenStore.save`), 5-second **Test connection** (`GET /api/health`) + **Cancel** active send, `ResultSheet`/`CapturesList` polish, and full-bleed `1024×1024` `AppIcon.png` | `xcodebuild` (`generic/platform=iOS`, `BUILD SUCCEEDED`), `swift test` (86/86 including 5 new `ScanClientTests`), `sips` + visual inspection, `py_compile tests/test_ios_project_files.py` (`safe-test.sh` blocked `exit 75` on macOS without `flock`) | **PASS** |
 | `auto-scan-carve` | Server carve lease, scan cursor, `429 carve_in_progress` rejection before body read, auth precedence, TTL self-healing | `tests/test_auto_carve_api.py` (9/9), `tests/test_scan_upload.py` | **PASS** |
 | `auto-scan-carve` | Web Studio arming baseline, live import → generate → precheck → play → stop on `COMPLETE`, manual override & fault release | `tests/test_auto_carve.mjs` (4/4) | **PASS** |
 | `upfront-collision-audit` | Backend vectorized 128³ volumetric SDF audit (`SHANK_COLLISION`, `RAPID_COLLISION`, carved pocket, `stock_geometry` compliance, `JobCancelled`) | `tests/test_sdf_audit.py` (6/6), `tests/test_stock_geometry.py`, `tests/test_toolpath_pipeline.py` | **PASS** |
@@ -81,7 +81,7 @@ Ran 29 tests in 9.597s — OK
 safe-test: status=0 peak_rss_mb=111 wall_s=10 tier=default
 
 # macOS SwiftPM (`cd ios/CarverScanKit && swift test`)
-Test Suite 'All tests' passed — Executed 81 tests, with 0 failures in 0.040 seconds
+Test Suite 'All tests' passed — Executed 86 tests, with 0 failures in 0.047 seconds
 
 # macOS iOS App & Asset Catalog build (`xcodebuild -project ios/CarverScan.xcodeproj -scheme CarverScan -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`)
 actool compiled AppIcon.png (1024x1024 RGB, no alpha) -> AppIcon60x60@2x.png + Assets.car
@@ -96,7 +96,7 @@ actool compiled AppIcon.png (1024x1024 RGB, no alpha) -> AppIcon60x60@2x.png + A
 | `tests/test_studio_modules.mjs` lines | 897 | 898 | `+1` (within 900-line `TEST_BUDGET`) |
 | Python default tier tests passing | 593 | 621 | `+28` (auto-carve + SDF audit + model library) |
 | Node tests passing | 134 | 142 | `+8` (`5` auto-carve/library + `2` worker precheck + `1` Model Manager CRUD) |
-| Swift `CarverScanKitTests` passing | 76 | 81 | `+5` (`AutoSendPolicyTests` + `429 carve_in_progress`) |
+| Swift `CarverScanKitTests` passing | 76 | 86 | `+10` (`AutoSendPolicyTests`, `429 carve_in_progress`, `checkHealth` & `.cancelled` tests) |
 
 ## Quick Re-Verification (60-Second Audit)
 
