@@ -28,7 +28,13 @@
 - [x] 5.2 Move Model Library CRUD (separated Bundled Presets, Face Scans, Imported Models, Import, inline Rename, Delete, Refresh, and Studio `Carve` deep links) into `/viewer.html` renamed **Model Manager** (`static/viewer_manager.js`), keeping Studio `Model Source` uncluttered with grouped `#preset-select`, `#menu-presets`, and `Model Manager...` / `Manage Models...` links
 - [x] 5.3 Fix `auto_carve.js` generation heartbeat renewal using chained `setTimeout` and add tests in `tests/test_model_library.py`, `tests/test_auto_carve.mjs`, `tests/test_xp_ui_lint.mjs`, and `tests/test_viewer_states.mjs`
 
-## 6. Verification & OpenSpec Record
+## 6. iOS UI Overlap Fixes, Token Persistence & AppIcon
 
-- [x] 6.1 Run full `scripts/safe-test.sh` (621/621), `scripts/safe-test.sh --node` (141/141), and `swift test` (81/81) with zero failures
-- [x] 6.2 Record empirical results and requirement adherence matrix in `verification.md` and pass `openspec validate auto-scan-carve --strict`
+- [x] 6.1 Refactor `CaptureScreen.swift` into stateless `CaptureScreenContent` with bounded `Color.clear.overlay(...).clipped()` preview, `.inline` nav title, floating manual-dismiss `AutoSendBannerView` (`44×44 pt` close button), compacted `ViewThatFits` bottom panel, full-width `50 pt` buttons, and 5 Xcode `#Preview` canvases
+- [x] 6.2 Auto-persist `AppModel.token` to `KeychainTokenStore` on `didSet` with atomic `SecItemUpdate`/`SecItemAdd` in `Settings.swift`, show inline Keychain status in `SettingsView.swift`, and polish `ResultSheet.swift` and `CapturesList.swift`
+- [x] 6.3 Generate full-bleed `1024×1024` opaque RGB `AppIcon.png` in `AppIcon.appiconset`, wire `Contents.json` and `ios/project.yml`, add `test_app_icon_asset_is_present_and_valid` in `tests/test_ios_project_files.py`, and ignore `media/` in `.gitignore`
+
+## 7. Verification & OpenSpec Record
+
+- [x] 7.1 Run full `scripts/safe-test.sh` (621/621), `scripts/safe-test.sh --node` (141/141), `swift test` (81/81), and `xcodebuild -project ios/CarverScan.xcodeproj -scheme CarverScan -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` (`BUILD SUCCEEDED`) with zero failures
+- [x] 7.2 Record empirical results and requirement adherence matrix in `verification.md` and pass `openspec validate auto-scan-carve --strict`

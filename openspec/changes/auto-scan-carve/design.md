@@ -85,13 +85,18 @@ rounded:
   - **Inline Rename (`#manager-rename-row`)**: Toggled with `[hidden]`; displays `.xp-input` + `Save` + `Cancel` (`Enter` commits `PATCH /api/models/{id}`, `Escape` cancels; viewer keyboard shortcuts ignore form controls).
   - **Read-only (`models_writable: false`)**: Disables `Import...`, `Rename`, and `Delete` and displays a read-only notice in `#manager-message`.
 
-### Component: iOS `AutoSendBannerView` & Capture Panel Toggle
-- **Visual Hierarchy & Placement**: Placed at the top of `CaptureScreen`'s bottom `.regularMaterial` panel above status text; compact `Toggle("Auto-send to studio", isOn: $model.autoSend)` sits directly above `captureButton` (mirrored in `SettingsView` `"Mac"` section).
+### Component: iOS `CaptureScreen`, Floating `AutoSendBannerView`, Tab Polish & AppIcon
+- **Visual Hierarchy & Placement**:
+  - `CaptureScreen` uses an `.inline` navigation title and bounds its camera preview with `Color.clear.overlay { ... }.clipped()` inside `VStack(spacing: 0)` (`panel.layoutPriority(1)`) so portrait `.scaledToFill()` camera frames never push `AlignmentChip` above the nav title or push `Auto-send` / `Start` behind the bottom tab bar.
+  - `AutoSendBannerView` floats at `.overlay(alignment: .bottom)` of the camera preview (`.regularMaterial` rounded card with `0.5 pt` `Border` stroke, soft shadow, and `44×44 pt` manual `xmark` dismiss target) directly above the bottom control panel with zero layout shift.
+  - Bottom `panel` has a top `Divider()`, `.background(.regularMaterial, ignoresSafeAreaEdges: .bottom)`, a single `ViewThatFits(in: .horizontal)` row pairing `statusText` and `frameCount`, `ProgressView`, compact `Toggle("Auto-send to studio", isOn: $model.autoSend)`, full-width `50 pt` `Start` / `Cancel` buttons (`.frame(maxWidth: .infinity)` inside `Button` `label:`), and a `ViewThatFits(in: .vertical)` `ScrollView` fallback for extreme Dynamic Type sizes.
+  - `SettingsView` auto-saves the scan token to Keychain with an inline `Saved in the Keychain.` / error status label (no manual save button; `Retry saving token` appears only on error). `ResultSheet` stretches `Done` and `metricsGrid` full width. `CapturesList` hoists `sendDisabledReason` to a single top `Section` and scopes row accessibility combining to the metadata header so `Send` and `ShareLink` remain separate VoiceOver buttons.
+  - `AppIcon.appiconset` ships a full-bleed `1024×1024` opaque RGB `AppIcon.png` (isometric wax-carver artwork on `#FFF9EA` cream with zero pre-rounded corner artifacts).
 - **Component States**:
-  - **Sending**: `Start` button is replaced by a disabled rounded surface with `ProgressView()` + `"Sending..."`.
-  - **Success (`201`)**: Non-blocking banner with green `checkmark.circle.fill` (`Color("StatusSuccess")`), `"Sent to studio"`, scan summary, and dismiss `xmark` (no blocking modal `ResultSheet`).
-  - **Rejected (`429 carve_in_progress`)**: Warning amber `exclamationmark.triangle.fill` (`Color("StatusWarning")`), `"Carve already in progress"`, server message, **Retry Send** button, and dismiss button.
-  - **Failure**: Red `xmark.octagon.fill` (`Color("StatusError")`), `"Auto-send failed"`, error text, **Retry Send** button, and dismiss button.
+  - **Sending**: `Start` button is replaced by a disabled full-width `50 pt` rounded surface with `ProgressView()` + `"Sending..."`.
+  - **Success (`201`)**: Non-blocking floating banner with green `checkmark.circle.fill` (`Color("StatusSuccess")`), `"Sent to studio"`, scan summary, and manual `44×44 pt` dismiss `xmark` (no auto-dismiss timer, no blocking modal `ResultSheet`).
+  - **Rejected (`429 carve_in_progress`)**: Warning amber `exclamationmark.triangle.fill` (`Color("StatusWarning")`), `"Carve already in progress"`, server message, **Retry Send** button, and manual dismiss button.
+  - **Failure**: Red `xmark.octagon.fill` (`Color("StatusError")`), `"Auto-send failed"`, error text, **Retry Send** button, and manual dismiss button.
 
 ---
 

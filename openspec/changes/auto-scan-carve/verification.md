@@ -1,15 +1,16 @@
 ## Executive Summary & Environment
 
-- **Status**: All automated Linux (Python + Node + ESLint + Playwright Chromium) and macOS (`swift test`) specs verified passing; hardware smoke test confirmed auto-send `201` and autonomous loop on iPhone + Mac.
-- **Date**: 2026-12-10
-- **Environment**: Linux sandbox (`.venv` Python 3.11, Node 20+, Playwright Chromium 1255 via `scripts/safe-test.sh`) + Owner macOS (`arm64e-apple-macos14.0`, Swift 5.9+ `swift test`) + Face ID iPhone (`CarverScan`).
-- **Branch / Commits**: `feat/auto-scan-carve` (`bce3012` autonomous scan-to-carve; `b2de47e` backend volumetric SDF audit + worker precheck; `1c440eb` initial OpenSpec record; `48a84a3` model library separation, CRUD API/UI, and generation-heartbeat fix).
+- **Status**: All automated Linux (Python + Node + ESLint + Playwright Chromium) and macOS (`swift test` + `xcodebuild` iOS app/asset build) specs verified passing; hardware smoke test confirmed auto-send `201` and autonomous loop on iPhone + Mac, and device screenshot feedback drove the iOS CaptureScreen layout, floating toast, automatic Keychain token persistence, and full-bleed `AppIcon` polish pass.
+- **Date**: 2026-12-11
+- **Environment**: Linux sandbox (`.venv` Python 3.11, Node 20+, Playwright Chromium 1255 via `scripts/safe-test.sh`) + Owner macOS (`arm64e-apple-macos14.0`, Xcode 27.2 / iOS 27.2 SDK, Swift 5.9+ `swift test` + `xcodebuild`) + Face ID iPhone (`iPhone 16 Pro`, `CarverScan`).
+- **Branch / Commits**: `feat/auto-scan-carve` (`bce3012` autonomous scan-to-carve; `b2de47e` backend volumetric SDF audit + worker precheck; `1c440eb` initial OpenSpec record; `48a84a3` model library separation & CRUD; `a68e3e7` model-library-crud OpenSpec record; `d344ea2` Model Manager page migration; plus iOS UI overlap fixes, automatic Keychain token persistence, and full-bleed `AppIcon`).
 
 ## Requirement Adherence Audit Matrix
 
 | Capability | Requirement & Scenario | Verification Method / Test File | Status |
 | :--- | :--- | :--- | :--- |
 | `auto-scan-carve` | Opt-in iOS Auto-send after local save (`AutoSendPolicy`, `Settings.autoSend`, `429 carve_in_progress`) | `ios/CarverScanKit/Tests/CarverScanKitTests/AutoSendPolicyTests.swift`, `ScanResponseTests.swift` (`swift test` 81/81); `tests/test_ios_project_files.py` | **PASS** |
+| `auto-scan-carve` | Non-overlapping `CaptureScreen` layout (`Color.clear.overlay(...).clipped()`, floating manual-dismiss `AutoSendBannerView`, full-width buttons), automatic Keychain token persistence (`AppModel.token` `didSet` + atomic `KeychainTokenStore.save`), `ResultSheet`/`CapturesList` polish, and full-bleed `1024×1024` `AppIcon.png` | `xcodebuild` (`generic/platform=iOS`, `BUILD SUCCEEDED`), `swift test` (81/81), `sips` + visual inspection, `py_compile tests/test_ios_project_files.py` (`safe-test.sh` blocked `exit 75` on macOS without `flock`) | **PASS** |
 | `auto-scan-carve` | Server carve lease, scan cursor, `429 carve_in_progress` rejection before body read, auth precedence, TTL self-healing | `tests/test_auto_carve_api.py` (9/9), `tests/test_scan_upload.py` | **PASS** |
 | `auto-scan-carve` | Web Studio arming baseline, live import → generate → precheck → play → stop on `COMPLETE`, manual override & fault release | `tests/test_auto_carve.mjs` (4/4) | **PASS** |
 | `upfront-collision-audit` | Backend vectorized 128³ volumetric SDF audit (`SHANK_COLLISION`, `RAPID_COLLISION`, carved pocket, `stock_geometry` compliance, `JobCancelled`) | `tests/test_sdf_audit.py` (6/6), `tests/test_stock_geometry.py`, `tests/test_toolpath_pipeline.py` | **PASS** |
@@ -54,6 +55,8 @@
 | `sdf_audit.py` could read `R_stock_mm`/`X_stock_mm`/`Y_stock_mm` directly | `test_stock_geometry.py::test_only_the_stock_modules_reference_the_dimensions` failed | Delegated stock span & analytic SDF to `stock_geometry.py` | Preserves single stock-shape branching point invariant |
 | Horizontal rapid test hits `blade` first | 2.5 mm shaft radius is wider along X than 1.0 mm blade half-thickness, so shaft contacts wall first | Tested both tip-first rapid plunge (`body == "blade"`) and horizontal side entry (`body == "shaft"`) | Matches real tool geometry |
 | `setInterval` for generation lease renewal | `tests/test_xp_ui_lint.mjs` enforces chained `setTimeout` across studio modules | Replaced with chained `setTimeout` (`scheduleGenHeartbeat`) cleared in `finally` | Avoids overlapping slow requests and passes XP lint guard |
+| Direct `.scaledToFill()` on `previewImage` + inline `AutoSendBannerView` in `CaptureScreen` | Real iPhone 16 Pro screenshot showed `previewImage` reporting ~536–714 pt rigid height in `VStack`, pushing `AlignmentChip` above `"Capture"` and pushing `Auto-send` / narrow `Start` behind/below the floating Liquid Glass tab bar | Wrapped preview in `Color.clear.overlay(...).clipped()`, floated `AutoSendBannerView` over preview bottom, switched to `.inline` nav title, compacted panel with `ViewThatFits`, moved `.frame(maxWidth: .infinity)` inside `Button` labels | Eliminates all vertical overflow and keeps `Start` stationary above the tab bar |
+| Manual *"Save token to the Keychain"* button on `SettingsView` | Users expected `Scan token` to auto-persist like `host` and `subject`, so tokens entered without tapping Save vanished on app reload | Auto-save in `AppModel.token` `didSet` via atomic `SecItemUpdate`/`SecItemAdd` in `KeychainTokenStore.save`, with live inline Keychain status | Matches every other setting while keeping tokens strictly in Keychain |
 
 ## Implementation-Discovered Deferrals
 
@@ -78,7 +81,11 @@ Ran 29 tests in 9.597s — OK
 safe-test: status=0 peak_rss_mb=111 wall_s=10 tier=default
 
 # macOS SwiftPM (`cd ios/CarverScanKit && swift test`)
-Test Suite 'All tests' passed — Executed 81 tests, with 0 failures in 0.042 seconds
+Test Suite 'All tests' passed — Executed 81 tests, with 0 failures in 0.040 seconds
+
+# macOS iOS App & Asset Catalog build (`xcodebuild -project ios/CarverScan.xcodeproj -scheme CarverScan -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`)
+actool compiled AppIcon.png (1024x1024 RGB, no alpha) -> AppIcon60x60@2x.png + Assets.car
+** BUILD SUCCEEDED ** (0 Swift or asset warnings)
 ```
 
 ### Metrics & Data Invariants
