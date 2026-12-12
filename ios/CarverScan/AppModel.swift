@@ -29,10 +29,13 @@ final class AppModel: ObservableObject {
     private let captureStore: CaptureStore?
     private let driver = ARSessionDriver()
     private let previewRenderer = PreviewRenderer()
+    private let urlSession = URLSession(configuration: .default)
     private let logger = Logger(subsystem: "com.example.carverscan", category: "capture")
 
     private var collector: CaptureCollector?
     private var latestFrame: CandidateFrame?
+    private var activeSendTask: URLSessionUploadTask?
+    private var activeHealthTask: URLSessionDataTask?
     /// Capture timestamps of the last 60 *distinct* depth maps, recorded for every
     /// frame (not throttled) so the measured depth rate reflects the sensor.
     private var depthTimestamps: [TimeInterval] = []
@@ -43,6 +46,12 @@ final class AppModel: ObservableObject {
         didSet {
             settings.host = host
             hostError = Self.validationMessage(for: host)
+            if host != oldValue {
+                activeHealthTask?.cancel()
+                activeHealthTask = nil
+                isTestingConnection = false
+                connectionStatus = nil
+            }
         }
     }
     @Published var subject: String {
@@ -68,6 +77,8 @@ final class AppModel: ObservableObject {
     }
 
     @Published var hostError: String?
+    @Published var isTestingConnection = false
+    @Published var connectionStatus: HealthCheckResult?
     @Published var tokenFeedback: String?
     @Published var tokenFeedbackIsError = false
     @Published var statusText = "Ready"
@@ -343,6 +354,44 @@ final class AppModel: ObservableObject {
         send(item, isAutoSend: true)
     }
 
+    func cancelSend() {
+        guard sendingURL != nil else { return }
+        activeSendTask?.cancel()
+        activeSendTask = nil
+        sendingURL = nil
+        statusText = "Send cancelled"
+    }
+
+    func testConnection() {
+        activeHealthTask?.cancel()
+        activeHealthTask = nil
+        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let hostURL = try? HostURL.parse(trimmed) else {
+            isTestingConnection = false
+            connectionStatus = HealthCheckResult(
+                kind: .unreachable,
+                message: hostError ?? "Enter the Mac's address first."
+            )
+            return
+        }
+
+        isTestingConnection = true
+        connectionStatus = nil
+        let client = ScanClient(host: hostURL, token: "", session: urlSession)
+        var taskRef: URLSessionDataTask?
+        taskRef = client.checkHealth { [weak self] outcome in
+            DispatchQueue.main.async {
+                guard let self, let task = taskRef, self.activeHealthTask === task else {
+                    return
+                }
+                self.activeHealthTask = nil
+                self.isTestingConnection = false
+                self.connectionStatus = outcome
+            }
+        }
+        activeHealthTask = taskRef
+    }
+
     func send(_ item: CaptureItem, isAutoSend: Bool = false) {
         guard sendingURL == nil else { return }
         guard let hostURL = try? HostURL.parse(host) else {
@@ -378,11 +427,15 @@ final class AppModel: ObservableObject {
         let client = ScanClient(
             host: hostURL,
             token: token,
-            session: URLSession(configuration: .default)
+            session: urlSession
         )
-        client.send(fileURL: item.url) { [weak self] outcome in
+        var taskRef: URLSessionUploadTask?
+        taskRef = client.send(fileURL: item.url) { [weak self] outcome in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, let task = taskRef, self.activeSendTask === task else {
+                    return
+                }
+                self.activeSendTask = nil
                 self.sendingURL = nil
                 var updatedItem = item
                 if let captureStore = self.captureStore,
@@ -427,6 +480,7 @@ final class AppModel: ObservableObject {
                 )
             }
         }
+        activeSendTask = taskRef
     }
 
     func delete(_ item: CaptureItem) {

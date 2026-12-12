@@ -21,6 +21,7 @@ struct CaptureScreen: View {
             startDisabledReason: model.startDisabledReason,
             onStart: { model.startCapture() },
             onCancel: { model.cancelCapture() },
+            onCancelSend: { model.cancelSend() },
             onRetryBanner: { model.retryBannerSend() },
             onDismissBanner: { model.dismissBanner() }
         )
@@ -42,6 +43,7 @@ struct CaptureScreenContent: View {
     let startDisabledReason: String?
     let onStart: () -> Void
     let onCancel: () -> Void
+    let onCancelSend: () -> Void
     let onRetryBanner: () -> Void
     let onDismissBanner: () -> Void
 
@@ -198,13 +200,25 @@ struct CaptureScreenContent: View {
             .accessibilityHint("Stops the current capture")
         } else if isSending {
             HStack(spacing: 10) {
-                ProgressView()
-                Text("Sending...")
-                    .font(.headline)
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Sending...")
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityLabel("Sending capture to Mac")
+
+                Button(action: onCancelSend) {
+                    Text("Cancel")
+                        .font(.headline)
+                        .frame(minHeight: 28)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.roundedRectangle(radius: 12))
+                .controlSize(.large)
+                .accessibilityHint("Cancels the active upload")
             }
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-            .accessibilityLabel("Sending capture to Mac")
         } else {
             Button(action: onStart) {
                 Text("Start")
@@ -383,6 +397,7 @@ private enum CaptureScreenPreviewFixtures {
             startDisabledReason: nil,
             onStart: {},
             onCancel: {},
+            onCancelSend: {},
             onRetryBanner: {},
             onDismissBanner: {}
         )
@@ -407,6 +422,7 @@ private enum CaptureScreenPreviewFixtures {
             startDisabledReason: nil,
             onStart: {},
             onCancel: {},
+            onCancelSend: {},
             onRetryBanner: {},
             onDismissBanner: {}
         )
@@ -436,6 +452,7 @@ private enum CaptureScreenPreviewFixtures {
             startDisabledReason: nil,
             onStart: {},
             onCancel: {},
+            onCancelSend: {},
             onRetryBanner: {},
             onDismissBanner: {}
         )
@@ -465,6 +482,7 @@ private enum CaptureScreenPreviewFixtures {
             startDisabledReason: nil,
             onStart: {},
             onCancel: {},
+            onCancelSend: {},
             onRetryBanner: {},
             onDismissBanner: {}
         )
@@ -489,6 +507,7 @@ private enum CaptureScreenPreviewFixtures {
             startDisabledReason: "Turn on consent in Settings before capturing.",
             onStart: {},
             onCancel: {},
+            onCancelSend: {},
             onRetryBanner: {},
             onDismissBanner: {}
         )

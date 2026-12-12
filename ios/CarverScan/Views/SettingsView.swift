@@ -20,6 +20,31 @@ struct SettingsView: View {
                             .foregroundStyle(.red)
                     }
 
+                    Button {
+                        model.testConnection()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if model.isTestingConnection {
+                                ProgressView()
+                                Text("Testing connection...")
+                            } else {
+                                Label("Test connection", systemImage: "network")
+                            }
+                        }
+                    }
+                    .disabled(
+                        model.isTestingConnection
+                            || model.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || model.hostError != nil
+                    )
+
+                    if let status = model.connectionStatus {
+                        Label(status.message, systemImage: connectionSymbol(for: status.kind))
+                            .font(.footnote)
+                            .foregroundStyle(connectionTint(for: status.kind))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
                     if showToken {
                         TextField("Scan token", text: $model.token)
                             .textInputAutocapitalization(.never)
@@ -91,6 +116,22 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+        }
+    }
+
+    private func connectionSymbol(for kind: HealthCheckResult.Kind) -> String {
+        switch kind {
+        case .ready: return "checkmark.circle.fill"
+        case .uploadDisabled: return "exclamationmark.triangle.fill"
+        case .unreachable: return "xmark.octagon.fill"
+        }
+    }
+
+    private func connectionTint(for kind: HealthCheckResult.Kind) -> Color {
+        switch kind {
+        case .ready: return Color("StatusSuccess")
+        case .uploadDisabled: return Color("StatusWarning")
+        case .unreachable: return Color("StatusError")
         }
     }
 }
