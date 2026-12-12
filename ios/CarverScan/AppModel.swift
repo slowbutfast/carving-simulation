@@ -60,9 +60,16 @@ final class AppModel: ObservableObject {
     @Published var autoSend: Bool {
         didSet { settings.autoSend = autoSend }
     }
-    @Published var token: String
+    @Published var token: String {
+        didSet {
+            guard token != oldValue else { return }
+            saveToken()
+        }
+    }
 
     @Published var hostError: String?
+    @Published var tokenFeedback: String?
+    @Published var tokenFeedbackIsError = false
     @Published var statusText = "Ready"
     @Published var frameCount = 0
     @Published var isCapturing = false
@@ -85,7 +92,9 @@ final class AppModel: ObservableObject {
         self.consent = settings.consent
         self.depthMirrored = settings.depthMirrored
         self.autoSend = settings.autoSend
-        self.token = tokenStore.load() ?? ""
+        let loadedToken = tokenStore.load() ?? ""
+        self.token = loadedToken
+        self.tokenFeedback = loadedToken.isEmpty ? nil : "Saved in the Keychain."
         self.captureStore = try? CaptureStore()
         self.hostError = Self.validationMessage(for: settings.host)
 
@@ -431,10 +440,17 @@ final class AppModel: ObservableObject {
 
     func saveToken() {
         do {
-            try tokenStore.save(token)
-            statusText = "Token saved to the Keychain."
+            if token.isEmpty {
+                try tokenStore.delete()
+                tokenFeedback = nil
+            } else {
+                try tokenStore.save(token)
+                tokenFeedback = "Saved in the Keychain."
+            }
+            tokenFeedbackIsError = false
         } catch {
-            statusText = error.localizedDescription
+            tokenFeedback = error.localizedDescription
+            tokenFeedbackIsError = true
         }
     }
 

@@ -27,10 +27,28 @@ struct SettingsView: View {
                             .font(.callout.monospaced())
                     } else {
                         SecureField("Scan token", text: $model.token)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
                             .font(.callout.monospaced())
                     }
                     Toggle("Show token", isOn: $showToken)
-                    Button("Save token to the Keychain") { model.saveToken() }
+                    if let feedback = model.tokenFeedback {
+                        Label(
+                            feedback,
+                            systemImage: model.tokenFeedbackIsError
+                                ? "exclamationmark.triangle.fill"
+                                : "checkmark.circle.fill"
+                        )
+                        .font(.footnote)
+                        .foregroundStyle(
+                            model.tokenFeedbackIsError
+                                ? Color("StatusError")
+                                : Color("StatusSuccess")
+                        )
+                    }
+                    if model.tokenFeedbackIsError {
+                        Button("Retry saving token") { model.saveToken() }
+                    }
                     Toggle("Auto-send after capture", isOn: $model.autoSend)
                     Text("When on, finished captures save locally first and then upload immediately. Sends are rejected if the studio is still carving a previous scan.")
                         .font(.footnote)

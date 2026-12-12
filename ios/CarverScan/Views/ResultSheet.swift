@@ -55,9 +55,16 @@ struct ResultSheet: View {
                         .buttonStyle(.bordered)
                     }
 
-                    Button("Done") { dismiss() }
-                        .buttonStyle(.borderedProminent)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text("Done")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.roundedRectangle(radius: 12))
+                    .controlSize(.large)
                 }
                 .padding(20)
             }
@@ -74,6 +81,7 @@ struct ResultSheet: View {
             metricRow("Faces", metrics.faces.map { $0.formatted() })
             metricRow("Hausdorff", metrics.hausdorffMaxMM.map { String(format: "%.2f mm", $0) })
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
     }
@@ -88,3 +96,32 @@ struct ResultSheet: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Success") {
+    ResultSheet(
+        result: ScanResult(
+            kind: .success,
+            message: "Saved scan preset.",
+            id: "scan_20261211_155513_a6180e",
+            label: "neutral",
+            metrics: ScanMetrics(
+                coverage: 0.94,
+                reliefMM: 18.4,
+                frames: 30,
+                faces: 48200,
+                hausdorffMaxMM: 0.42
+            )
+        )
+    )
+}
+
+#Preview("Failure") {
+    ResultSheet(
+        result: ScanResult(
+            kind: .failure,
+            message: "The scan token was rejected by the Mac server. Check the token in Settings."
+        )
+    )
+}
+#endif

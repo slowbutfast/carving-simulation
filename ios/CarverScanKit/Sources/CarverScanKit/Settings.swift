@@ -75,7 +75,7 @@ public enum TokenStoreError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .keychain(let status):
-            return "The token could not be read from the Keychain (status \(status))."
+            return "The token could not be saved or read in the Keychain (status \(status))."
         }
     }
 }
@@ -121,14 +121,30 @@ public struct KeychainTokenStore: TokenStore {
     }
 
     public func save(_ token: String) throws {
-        try delete()
+        guard !token.isEmpty else {
+            try delete()
+            return
+        }
+        let data = Data(token.utf8)
+        let update: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String:
+                kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        let updateStatus = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return
+        }
+        if updateStatus != errSecItemNotFound {
+            try delete()
+        }
         var attributes = query
-        attributes[kSecValueData as String] = Data(token.utf8)
+        attributes[kSecValueData as String] = data
         attributes[kSecAttrAccessible as String] =
             kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        let status = SecItemAdd(attributes as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw TokenStoreError.keychain(status)
+        let addStatus = SecItemAdd(attributes as CFDictionary, nil)
+        guard addStatus == errSecSuccess else {
+            throw TokenStoreError.keychain(addStatus)
         }
     }
 
