@@ -97,25 +97,30 @@ class BenchClient:
         self.transport = transport
         self.timeout = float(timeout)
 
-    def _readline(self) -> str:
-        raw = self.transport.readline(timeout=self.timeout)
+    def _readline(self, timeout: float | None = None) -> str:
+        raw = self.transport.readline(
+            timeout=self.timeout if timeout is None else timeout
+        )
         if not raw:
             return ""
         return raw.decode("ascii", "replace").strip()
 
-    def wait_for_banner(self, max_lines: int = 50) -> str:
+    def wait_for_banner(self, max_lines: int = 10) -> str:
         banner = ""
         for _ in range(max_lines):
-            line = self._readline()
+            line = self._readline(timeout=0.35)
             if not line:
-                continue
+                break
             if "CarverBench" in line:
                 banner = line
             elif line == "ok" and banner:
                 return banner
         if banner:
             return banner
-        raise BenchError("no CarverBench banner received from Uno R4 WiFi")
+        # Uno R4 WiFi doesn't always auto-reset on serial open: probe with PING.
+        if self.ping():
+            return "CarverBench (already running)"
+        raise BenchError("no CarverBench banner or PONG received from Uno R4 WiFi")
 
     def command(self, line: str, max_lines: int = 200) -> list[str]:
         self.transport.write((line.strip() + "\n").encode("ascii"))

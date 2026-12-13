@@ -528,6 +528,7 @@ class FakeBenchArduino:
         self.inverted = {"X": False, "Y": False, "Z": False}
         self.max_speed = 1200.0
         self.accel = 1200.0
+        self.theta_rms_ma = 600
         self.servo_us = 1500
         self.lines: list[str] = []
         self._line = bytearray()
@@ -589,6 +590,11 @@ class FakeBenchArduino:
             delta = int(round(float(parts[2])))
             self.positions[axis] += delta
             self._emit(f"DONE {axis} {self.positions[axis]}\r\nok\r\n")
+        elif cmd == "JOG" and len(parts) == 3 and parts[1].upper() in self.positions:
+            axis = parts[1].upper()
+            delta = int(round(float(parts[2])))
+            self.positions[axis] += delta
+            self._emit("ok\r\n")
         elif cmd == "REV" and len(parts) == 3 and parts[1].upper() in self.positions:
             axis = parts[1].upper()
             delta = int(round(float(parts[2]) * 1600.0))
@@ -607,7 +613,13 @@ class FakeBenchArduino:
             self._emit(f"SERVOUS {self.servo_us}\r\nok\r\n")
         elif cmd == "SG":
             ver = 0x21 if self.uart_ok else 0x00
-            self._emit(f"SG={self.sg_value} VER=0x{ver:02X}\r\nok\r\n")
+            self._emit(f"SG={self.sg_value} VER=0x{ver:02X} RMS={self.theta_rms_ma}\r\nok\r\n")
+        elif cmd == "CURR" and len(parts) == 2:
+            if not self.uart_ok:
+                self._emit("err:uart_unavailable\r\n")
+            else:
+                self.theta_rms_ma = max(150, min(1200, int(round(float(parts[1])))))
+                self._emit(f"CURR {self.theta_rms_ma}\r\nok\r\n")
         elif cmd == "STALLTEST" and len(parts) >= 4:
             if not self.uart_ok:
                 self._emit("err:uart_unavailable\r\n")

@@ -41,8 +41,9 @@ Servo toolServo;
 
 bool driversEnabled = true;
 bool dirInverted[3] = {false, false, false};
-float maxSpeed = 1200.0f;
-float accel = 1200.0f;
+float maxSpeed = 2400.0f;
+float accel = 6000.0f;
+uint16_t thetaRmsMa = 600;
 int currentServoUs = 1500;
 bool uartHealthy = false;
 String rxLine;
@@ -136,7 +137,7 @@ void runStallTest(float speed, uint16_t thresh, long maxSteps, uint16_t rmsMa) {
     }
   }
   stepperY.setSpeed(0);
-  driverY.rms_current(600);
+  driverY.rms_current(thetaRmsMa);
 
   long moved = labs(stepperY.currentPosition() - startPos);
   Serial.print("STALL ");
@@ -165,7 +166,7 @@ void processCommand(String line) {
     Serial.println("PONG");
     Serial.println("ok");
   } else if (cmd == "HELP") {
-    Serial.println("CMDS: PING STATUS EN DIR STEP REV SPEED SERVOUS SERVO SWEEP SG STALLTEST LIMITS STOP");
+    Serial.println("CMDS: PING STATUS EN DIR STEP JOG REV SPEED SERVOUS SERVO SWEEP SG CURR STALLTEST LIMITS STOP");
     Serial.println("ok");
   } else if (cmd == "STATUS") {
     int invMask = (dirInverted[0] ? 1 : 0) | (dirInverted[1] ? 2 : 0) | (dirInverted[2] ? 4 : 0);
@@ -201,6 +202,16 @@ void processCommand(String line) {
     if (st == nullptr) { Serial.println("err:bad_axis"); return; }
     long delta = rest.substring(sp + 1).toInt();
     runBlockingMove(st, delta, ax);
+  } else if (cmd == "JOG") {
+    // Non-blocking incremental move: extends active target immediately while loop() steps!
+    int sp = rest.indexOf(' ');
+    if (sp < 0) { Serial.println("err:bad_args"); return; }
+    char ax = rest[0];
+    AccelStepper* st = axisStepper(ax);
+    if (st == nullptr) { Serial.println("err:bad_axis"); return; }
+    long delta = rest.substring(sp + 1).toInt();
+    st->moveTo(st->targetPosition() + delta);
+    Serial.println("ok");
   } else if (cmd == "REV") {
     int sp = rest.indexOf(' ');
     if (sp < 0) { Serial.println("err:bad_args"); return; }
@@ -215,8 +226,8 @@ void processCommand(String line) {
     if (sp < 0) { Serial.println("err:bad_args"); return; }
     float spd = rest.substring(0, sp).toFloat();
     float acc = rest.substring(sp + 1).toFloat();
-    maxSpeed = constrain(spd, 50.0f, 10000.0f);
-    accel = constrain(acc, 50.0f, 10000.0f);
+    maxSpeed = constrain(spd, 50.0f, 20000.0f);
+    accel = constrain(acc, 50.0f, 20000.0f);
     applySpeedConfig();
     Serial.println("ok");
   } else if (cmd == "SERVOUS") {
@@ -258,7 +269,19 @@ void processCommand(String line) {
     Serial.print("SG="); Serial.print(sg);
     Serial.print(" VER=0x");
     if (ver < 0x10) Serial.print('0');
-    Serial.println(ver, HEX);
+    Serial.print(ver, HEX);
+    Serial.print(" RMS="); Serial.println(thetaRmsMa);
+    Serial.println("ok");
+  } else if (cmd == "CURR") {
+    if (!uartHealthy) {
+      Serial.println("err:uart_unavailable");
+      return;
+    }
+    int ma = constrain((int)rest.toInt(), 150, 1200);
+    thetaRmsMa = (uint16_t)ma;
+    driverY.rms_current(thetaRmsMa);
+    Serial.print("CURR ");
+    Serial.println(thetaRmsMa);
     Serial.println("ok");
   } else if (cmd == "STALLTEST") {
     float spd = 1200.0f;
@@ -273,9 +296,9 @@ void processCommand(String line) {
     Serial.print(" Z="); Serial.println(digitalRead(Z_LIMIT_PIN));
     Serial.println("ok");
   } else if (cmd == "STOP") {
-    stepperX.stop();
-    stepperY.stop();
-    stepperZ.stop();
+    stepperX.setCurrentPosition(stepperX.currentPosition());
+    stepperY.setCurrentPosition(stepperY.currentPosition());
+    stepperZ.setCurrentPosition(stepperZ.currentPosition());
     Serial.println("ok");
   } else {
     Serial.print("err:unknown_cmd:");
@@ -313,12 +336,17 @@ void setup() {
 }
 
 void loop() {
+  // Continuously step all three axes non-blockingly for responsive JOG moves!
+  stepperX.run();
+  stepperY.run();
+  stepperZ.run();
+
   while (Serial.available()) {
     char c = (char)Serial.read();
     if (c == 0x18) {
-      stepperX.stop();
-      stepperY.stop();
-      stepperZ.stop();
+      stepperX.setCurrentPosition(stepperX.currentPosition());
+      stepperY.setCurrentPosition(stepperY.currentPosition());
+      stepperZ.setCurrentPosition(stepperZ.currentPosition());
       rxLine = "";
       Serial.println("STOPPED");
       Serial.println("ok");
