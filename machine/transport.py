@@ -23,7 +23,7 @@ from __future__ import annotations
 from collections import deque
 from typing import Protocol, runtime_checkable
 
-__all__ = ["Transport", "SerialTransport", "FakeGrbl", "FakeTmc2209"]
+__all__ = ["Transport", "SerialTransport", "FakeGrbl", "FakeTmc2209", "FakeBenchArduino"]
 
 
 @runtime_checkable
@@ -111,9 +111,9 @@ DEFAULT_GRBL_SETTINGS: dict[int, float] = {
     26: 250.0,
     27: 1.0,
     32: 0.0,
-    100: 80.0,
-    101: 237.33333333333334,
-    102: 200.0,
+    100: 40.0,
+    101: 118.66666666666667,
+    102: 400.0,
     110: 3600.0,
     111: 3437.746770784939,
     112: 900.0,
@@ -496,3 +496,129 @@ class FakeTmc2209:
             reply += bytes([_crc8(reply)])
             self._out.extend(reply)
         return True
+
+
+# ---------------------------------------------------------------------------
+# Bench-calibration Arduino fake (matches bench_calibrate.ino)
+# ---------------------------------------------------------------------------
+
+
+class FakeBenchArduino:
+    """Line-protocol emulator of ``bench_calibrate.ino`` on Arduino Uno R4 WiFi."""
+
+    BANNER = b"CarverBench 1.0 [UnoR4 TMC2209 1/8, SERVO D13, UART Serial1]\r\n"
+
+    def __init__(
+        self,
+        *,
+        uart_ok: bool = True,
+        sg_value: int = 260,
+        stall_steps: int = 1200,
+        stall_sg: int = 12,
+        limit_states: dict[str, int] | None = None,
+    ) -> None:
+        self.uart_ok = uart_ok
+        self.sg_value = int(sg_value)
+        self.stall_steps = int(stall_steps)
+        self.stall_sg = int(stall_sg)
+        self.limit_states = {"X": 1, "Y": 1, "Z": 1, **(limit_states or {})}
+
+        self.enabled = True
+        self.positions = {"X": 0, "Y": 0, "Z": 0}
+        self.inverted = {"X": False, "Y": False, "Z": False}
+        self.max_speed = 1200.0
+        self.accel = 1200.0
+        self.servo_us = 1500
+        self.lines: list[str] = []
+        self._line = bytearray()
+        self._out: deque[bytes] = deque([self.BANNER, b"ok\r\n"])
+
+    def write(self, data: bytes) -> None:
+        for byte in bytes(data):
+            if byte == 0x18:
+                self._out.append(b"STOPPED\r\nok\r\n")
+            elif byte == 0x0A:
+                line = self._line.decode("ascii", "replace").strip()
+                self._line.clear()
+                self.lines.append(line)
+                self._handle(line)
+            elif byte != 0x0D:
+                self._line.append(byte)
+
+    def readline(self, timeout: float | None = None) -> bytes:
+        if not self._out:
+            return b""
+        chunk = self._out.popleft()
+        nl = chunk.find(b"\n")
+        if nl >= 0 and nl + 1 < len(chunk):
+            self._out.appendleft(chunk[nl + 1 :])
+            return chunk[: nl + 1]
+        return chunk
+
+    def close(self) -> None:
+        return None
+
+    def _emit(self, text: str) -> None:
+        self._out.append(text.encode("ascii"))
+
+    def _handle(self, line: str) -> None:
+        if not line:
+            self._emit("ok\r\n")
+            return
+        parts = line.split()
+        cmd = parts[0].upper()
+        if cmd == "PING":
+            self._emit("PONG\r\nok\r\n")
+        elif cmd == "STATUS":
+            mask = (int(self.inverted["X"]) | (int(self.inverted["Y"]) << 1)
+                    | (int(self.inverted["Z"]) << 2))
+            self._emit(
+                f"EN={int(self.enabled)} POS={self.positions['X']},"
+                f"{self.positions['Y']},{self.positions['Z']} INV={mask} "
+                f"SPEED={self.max_speed:.1f} ACCEL={self.accel:.1f} "
+                f"SERVOUS={self.servo_us} UART={int(self.uart_ok)}\r\nok\r\n"
+            )
+        elif cmd == "EN" and len(parts) == 2:
+            self.enabled = parts[1] != "0"
+            self._emit("ok\r\n")
+        elif cmd == "DIR" and len(parts) == 3 and parts[1].upper() in self.inverted:
+            self.inverted[parts[1].upper()] = parts[2] != "0"
+            self._emit("ok\r\n")
+        elif cmd == "STEP" and len(parts) == 3 and parts[1].upper() in self.positions:
+            axis = parts[1].upper()
+            delta = int(round(float(parts[2])))
+            self.positions[axis] += delta
+            self._emit(f"DONE {axis} {self.positions[axis]}\r\nok\r\n")
+        elif cmd == "REV" and len(parts) == 3 and parts[1].upper() in self.positions:
+            axis = parts[1].upper()
+            delta = int(round(float(parts[2]) * 1600.0))
+            self.positions[axis] += delta
+            self._emit(f"DONE {axis} {self.positions[axis]}\r\nok\r\n")
+        elif cmd == "SPEED" and len(parts) == 3:
+            self.max_speed = float(parts[1])
+            self.accel = float(parts[2])
+            self._emit("ok\r\n")
+        elif cmd == "SERVOUS" and len(parts) == 2:
+            self.servo_us = max(500, min(2500, int(round(float(parts[1])))))
+            self._emit(f"SERVOUS {self.servo_us}\r\nok\r\n")
+        elif cmd == "SERVO" and len(parts) == 2:
+            deg = max(0.0, min(270.0, float(parts[1])))
+            self.servo_us = int(round(500.0 + (deg / 270.0) * 2000.0))
+            self._emit(f"SERVOUS {self.servo_us}\r\nok\r\n")
+        elif cmd == "SG":
+            ver = 0x21 if self.uart_ok else 0x00
+            self._emit(f"SG={self.sg_value} VER=0x{ver:02X}\r\nok\r\n")
+        elif cmd == "STALLTEST" and len(parts) >= 4:
+            if not self.uart_ok:
+                self._emit("err:uart_unavailable\r\n")
+            else:
+                stalled = 1 if self.stall_steps <= int(parts[3]) else 0
+                steps = min(self.stall_steps, int(parts[3]))
+                self._emit(f"STALL {stalled} STEPS={steps} SG={self.stall_sg}\r\nok\r\n")
+        elif cmd == "LIMITS":
+            ls = self.limit_states
+            self._emit(f"LIMITS X={ls['X']} Y={ls['Y']} Z={ls['Z']}\r\nok\r\n")
+        elif cmd in ("STOP", "HELP", "SWEEP"):
+            self._emit("ok\r\n")
+        else:
+            self._emit(f"err:unknown_cmd:{cmd}\r\n")

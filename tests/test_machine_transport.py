@@ -8,6 +8,7 @@ import machine_config
 from machine import grbl_settings
 from machine.transport import (
     DEFAULT_GRBL_SETTINGS,
+    FakeBenchArduino,
     FakeGrbl,
     FakeTmc2209,
     Transport,
@@ -191,6 +192,34 @@ class DefaultGrblSettingsTest(unittest.TestCase):
             for setting in grbl_settings.generate(machine_config.load_config())
         }
         self.assertEqual(DEFAULT_GRBL_SETTINGS, generated)
+
+
+class FakeBenchArduinoTest(unittest.TestCase):
+    def test_protocol_round_trip(self):
+        fake = FakeBenchArduino(sg_value=275, limit_states={"X": 0, "Y": 1, "Z": 1})
+        self.assertIsInstance(fake, Transport)
+        self.assertIn(b"CarverBench", fake.readline(timeout=0))
+        self.assertEqual(fake.readline(timeout=0), b"ok\r\n")
+
+        fake.write(b"PING\n")
+        self.assertEqual(fake.readline(timeout=0), b"PONG\r\n")
+        self.assertEqual(fake.readline(timeout=0), b"ok\r\n")
+
+        fake.write(b"REV X 1\n")
+        self.assertEqual(fake.readline(timeout=0), b"DONE X 1600\r\n")
+        self.assertEqual(fake.readline(timeout=0), b"ok\r\n")
+
+        fake.write(b"SERVOUS 1700\n")
+        self.assertEqual(fake.readline(timeout=0), b"SERVOUS 1700\r\n")
+        self.assertEqual(fake.readline(timeout=0), b"ok\r\n")
+
+        fake.write(b"SG\n")
+        self.assertEqual(fake.readline(timeout=0), b"SG=275 VER=0x21\r\n")
+        self.assertEqual(fake.readline(timeout=0), b"ok\r\n")
+
+        fake.write(b"LIMITS\n")
+        self.assertEqual(fake.readline(timeout=0), b"LIMITS X=0 Y=1 Z=1\r\n")
+        self.assertEqual(fake.readline(timeout=0), b"ok\r\n")
 
 
 if __name__ == "__main__":

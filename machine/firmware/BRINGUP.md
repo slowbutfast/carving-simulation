@@ -1,166 +1,140 @@
-# Hardware bring-up
+# Hardware bring-up (Uno R4 WiFi)
 
-How to take the controller from a bare Uno to a first cut on scrap wax. Work through the steps in order. Each step catches a mistake that would hurt the next one: a pin swap found in step 3 is harmless, but the same pin swap found during homing is a crash.
+How to take the electronics from a bare bench setup (no limit switches wired yet) through calibration, homing, air cut, and a first cut on scrap wax. Work through **Phase A** on the desk first, then **Phase B** once physical X and Z limit switches are mounted.
 
-None of this is covered by the test suite. Every `machine` test runs against the emulators in `machine/transport.py` (`FakeGrbl`, `FakeTmc2209`).
+None of this is run by the automated test suite; every `machine` test runs against emulators in `machine/transport.py` (`FakeGrbl`, `FakeTmc2209`, `FakeBenchArduino`).
 
 Related documents:
+- [`README.md`](README.md): sketch layout, `arduino-cli` / Arduino IDE build & flash, `carver_r4` settings.
+- [`WIRING.md`](WIRING.md): Uno R4 WiFi + CNC Shield v3.0 pinout, 3× TMC2209 @ 1/8 (no jumpers), `Serial1` pure-UART wiring, D13 servo, `Vref`.
 
-- `README.md` (this directory): the firmware fork, the `config.h` edits, build and flash.
-- `WIRING.md`: limit inputs, the TMC2209 UART and DIAG wiring, the servo, the microstepping jumpers.
-- `openspec/changes/archive/*-machine-control-grbl/tests.md`, "Manual Verification": the acceptance checks these steps satisfy. Until the change is archived it lives at `openspec/changes/machine-control-grbl/tests.md`.
+Port names below are examples: on macOS the Uno R4 WiFi is typically `/dev/cu.usbmodemXXXX`; on Linux `/dev/ttyACM0`.
 
-Port names below are examples. The Uno is usually `/dev/ttyACM0`; a USB-to-serial adapter for the TMC2209 UART is usually `/dev/ttyUSB0`.
+---
 
-## 0. Software only (no hardware)
+## Phase 0 — Software only (no hardware)
 
 ```bash
 pip install -r requirements-machine.txt                      # pyserial
-python -m machine.grbl_settings -o grbl_settings.txt         # read it: every line names its source
+python -m machine.grbl_settings -o grbl_settings.txt         # inspect generated $ settings
 python scripts/export_frames.py -o frames.json               # default demo (demo_head_box), float64
-echo '{"servo_neutral_s": 700.0}' > /tmp/cal.json            # placeholder until step 7
+echo '{"servo_neutral_s": 500.0}' > /tmp/cal.json            # placeholder until Phase A4
 python -m machine.postprocess frames.json --calibration /tmp/cal.json -o demo.nc
 python -m machine.sender --dry-run --yes-heater-ready --allow-unverified \
     --calibration /tmp/cal.json demo.nc
 ```
 
-**Expect:**
-- 87,810 frames become an 87,815-line program, with about 3,769 s of planned time.
-- The dry run streams every line and exits 0.
-
 **Warnings:**
-- `postprocess` refuses without a servo neutral; that's why the placeholder overlay exists. **Never send a program built with the placeholder to the machine.**
-- Don't post-process the server's `/result` download. Its `t` column is float32, too coarse for inverse-time feed, and `postprocess` refuses it. Always use `scripts/export_frames.py`.
+- **Never send a `.nc` program built with the placeholder calibration to the machine.**
+- Never post-process the server's `/result` download (its `t` is float32). Always use `scripts/export_frames.py`.
 
-## 1. Flash (Uno on USB only)
+---
 
-Motor power off; leave the CNC Shield off if you can.
+## Phase A — Switchless Electronics Bench Bring-Up (No Limit Switches Needed)
 
-1. Build and flash the fork as described in `README.md`, "Build and flash". You need `VARIABLE_SPINDLE`, plus three separate homing cycles: h, then r, then θ.
-2. Open a serial terminal at 115200 baud, with line endings set to newline.
+### A1. Mechanical & electrical sanity (motor power OFF first)
 
-**Expect:** the `Grbl 1.1…` banner. `$I` reports the build.
+1. Confirm **zero MS1/MS2/MS3 jumpers** are installed under all three TMC2209 drivers (`1/8` microstepping = `1,600` microsteps/rev).
+2. Confirm TMC2209 orientation (`EN` matches `EN` on the CNC Shield v3.0) and trim `Vref` to ~**0.70–0.80 V** (`~500–600 mA RMS`) per [`WIRING.md`](WIRING.md).
+3. Confirm `Y` TMC2209 pure-UART wiring: Uno `D0` direct to `PDN_UART`, Uno `D1` via **1 kΩ** resistor to `PDN_UART`, **`DIAG` unplugged**.
+4. Confirm MG90D-270 servo signal is on **D13 (`SpnDir`)** with external 5 V power + common GND.
 
-## 2. Apply the settings
+### A2. Smoke test (`bench_smoke.ino`)
 
-```bash
-python -m machine.grbl_settings --apply --port /dev/ttyACM0
-```
-
-Each `$n` is echoed with its source and needs your confirmation. Afterwards, send `$$` and check it against `grbl_settings.txt`. The sender compares the two before every run and refuses on any difference. Two settings to check by eye:
-
-- `$32=0`: spindle mode, so the servo holds its position through `G0` moves and dwells.
-- `$20=1` and `$21=1`: soft and hard limits on.
-
-## 3. Wiring check (motor power off)
-
-1. **Limit switches.** Press each switch by hand, send `?`, and read the `Pn:` field:
-   - r switches → `X`
-   - h switches → `Z`
-   - θ DIAG (or its fallback switch) → `Y`
-
-   This is the most likely wiring mistake. With `VARIABLE_SPINDLE` on, the **Z-limit input moves to D12 and the servo PWM to D11**, so the CNC Shield's silkscreen is wrong for both pins.
-2. **Microstepping jumpers**, against `WIRING.md`:
-   - r: 1/16, with MS1, MS2 and MS3 installed
-   - θ: 1/16, with MS1 and MS2 installed on the TMC2209 (set on the pins; the UART does not set microstepping)
-   - h: 1/4, with MS2 only
-
-   A wrong jumper shows up later as travel off by ×2, ×4 or ×16, and calibration (step 7) refuses it. It's cheaper to catch here.
-
-## 4. Servo hold (servo powered; motors and heater off)
-
-```
-M3 S<mid value>
-G0 X1
-G4 P2
-```
-
-**Expect:** the servo moves to the commanded position and holds it through the `G0` and the dwell.
-
-**If it goes limp on the `G0`:** laser mode is on. Set `$32=0`.
-
-## 5. Jog directions, before homing for the first time (motors on, heater off)
-
-```
-$X
-$J=G91 X1 F100
-$J=G91 Z1 F100
-$J=G91 Y1 F100
-```
-
-Keep these jogs small, and keep a hand on reset (`Ctrl-X` in most terminals, or the Uno's reset button).
+Flash [`sketches/bench_smoke/bench_smoke.ino`](sketches/bench_smoke/bench_smoke.ino) (board: **Arduino UNO R4 WiFi**), then turn on motor power.
 
 **Expect:**
+- All three NEMA 17 motors turn smoothly back and forth (X/Z 1 rev, Y 3 revs) in quiet StealthChop with no buzzing or missed steps.
+- The servo sweeps continuously without resetting the Uno R4 WiFi.
 
-| Jog | Correct motion |
-| :--- | :--- |
-| `+X` | r moves **outward** (toward the r home switch) |
-| `+Z` | h moves **up** (toward the top `Z_Home_Switch`) |
-| `+Y` | θ turns **away from** the stop block |
+### A3. Pure-UART Theta stall threshold tuning (`bench_stall_uart.ino`)
 
-**If an axis runs backwards**, homing would drive it away from its switch. For θ, which homes by stall rather than a switch, that means driving into the block.
-
-**To fix a backwards axis:**
-- Set the direction-invert mask `$3`: bit 0 for X, bit 1 for Y, bit 2 for Z.
-- Don't rewire the motor to fix it.
-- Note the value. `$3` is not generated by `machine.grbl_settings` and the sender doesn't compare it, so it isn't in `machine_config.json` yet. It needs a small follow-up change.
-
-## 6. Home
-
-Send `$H`.
+Flash [`sketches/bench_stall_uart/bench_stall_uart.ino`](sketches/bench_stall_uart/bench_stall_uart.ino) and open Serial Monitor at `115200` baud (newline).
 
 **Expect:**
-- h rises to its top switch first.
-- r goes to its outer switch.
-- θ turns to the stop block and stops by stall, with no grinding and no audible skipped steps.
-- `?` then reports `Idle`.
+- Prints `UART OK (0x21) - Pure UART stall-reverse active (no DIAG wire).`
+- Prints live `SG=...` (~250–300 free-spinning; drops to ~2–30 when pinched/stalled).
+- Type `c 400` to test at lower homing current (`400 mA`), then type a midpoint threshold (e.g. `110`) so gentle resistance reverses cleanly without false triggers. Note your chosen threshold (`$140`) and homing current (`$141`).
 
-**If θ grinds or stops early:** the StallGuard threshold `machine.tmc2209.sgthrs` in `machine_config.json` is wrong. Calibration (step 7) has a stall-threshold step. The switch fallback is `homing.theta.method: "switch"` with the CAD `Orbit_Limit_Switches` wired.
+### A4. Switchless bench calibration (`bench_calibrate.ino` + `machine.bench`)
 
-## 7. Calibrate
-
-```bash
-python -m machine.calibrate --port /dev/ttyACM0 --tmc-port /dev/ttyUSB0
-```
-
-It runs these steps in order:
-1. **r and h travel.** It jogs each axis to the far switch and records the span. A far-end hard-limit alarm is expected; it recovers with a soft reset, then `$H`.
-2. **θ ratio.** It commands a 180° move from the stop. You measure the real angle between two marks and enter it.
-3. **Servo neutral.** It steps the servo until you confirm neutral.
-
-It writes `machine_calibration.json` only if every step succeeds. Each value gets `verified: true`, the date and the method.
-
-**If it refuses with a travel ratio outside 0.9–1.1:** look for a microstepping jumper or step-angle error (step 3) rather than retrying.
-
-**Afterwards:**
-- Regenerate and re-apply the settings (step 2) so `$100–$102` and `$130–$132` use the measured values.
-- From then on, the sender runs without `--allow-unverified`.
-- `postprocess` picks up the measured servo neutral automatically.
-
-## 8. Air cut, then scrap wax
+Flash [`sketches/bench_calibrate/bench_calibrate.ino`](sketches/bench_calibrate/bench_calibrate.ino), then run:
 
 ```bash
-python -m machine.postprocess frames.json -o demo.nc          # real calibration now
-python -m machine.sender --port /dev/ttyACM0 --tmc-port /dev/ttyUSB0 --yes-heater-ready demo.nc
+python -m machine.bench calibrate --port /dev/cu.usbmodemXXXX
 ```
 
-**Air cut first:** no stock on the turntable, heater off, hand on reset. A few minutes covers roughing, rapids and a vertical link, so you don't need the whole ~63-minute program. Watch that:
-- the sender reads `$$`, then homes, then sets work coordinates (`G10 L20 P1 …`), and only then asks about the heater
-- links lift straight up, clear of the stock height, before traversing
-- θ never reaches the stop block during the program
+It guides you through:
+1. **1-rev microstep check (`REV X/Y/Z 1`):** Put a piece of tape on each motor shaft and confirm `1,600` microsteps equals an exact `360°` turn (catches 0.9° motors or stray jumpers immediately).
+2. **Axis direction polarity (`$3`):** Confirms `+X` moves outward, `+Y` turns away from the stop block, `+Z` moves upward—recording GRBL's `$3` bitmask automatically without rewiring any motor.
+3. **Ruler/protractor steps-per-unit:** Commands `50 mm` (`r`), `40 mm` (`h`), and `90°` (`theta`), asks for measured travel, enforces the `0.9–1.1` discrete-mismatch guard on `r`/`h`, and writes verified `steps_per_unit`.
+4. **Servo neutral (`SERVOUS`):** Steps the D13 servo in microseconds (`500–2500 µs`) until the cutter is vertical and converts directly to GRBL `servo.neutral_s = (neutral_us - 500) / 2`.
+5. **Writes `machine_calibration.json`** (all steps/unit, `$3` `direction_invert_mask`, and `servo.neutral_s` verified).
 
-Then **scrap wax**, with the heater on. Record the actual against the planned time; the planned time is printed by the dry run and is about 3,769 s for the default demo.
+For ad-hoc bench commands or testing switches later, you also have:
+```bash
+python -m machine.bench shell  --port /dev/cu.usbmodemXXXX
+python -m machine.bench stall  --port /dev/cu.usbmodemXXXX --threshold 110 --rms-ma 400
+python -m machine.bench limits --port /dev/cu.usbmodemXXXX
+```
 
-**On any alarm:** the sender sends feed hold, then soft reset. It reports the G-code line and its source frame. Keep that output; frame indices line up with `frames.json` and the studio's scrubber.
+### A5. Flash production `carver_r4` & verify switchless GRBL mode
 
-## What to report back
+No wires need to change! Flash [`sketches/carver_r4/carver_r4.ino`](sketches/carver_r4/carver_r4.ino), open `115200` baud to verify the `Grbl 1.1f ['$' for help]` banner, then apply **bench-safe** settings (`$20=0, $21=0, $22=0`, plus your calibrated `$3` and `$100–$102`):
 
-Fill in the "PENDING OWNER" rows in the change's `verification.md`:
-- the `Pn:` results
-- whether the servo held
-- the homing behaviour
-- the calibration file
-- any `$3` you set
-- actual vs planned time
+```bash
+python -m machine.grbl_settings --bench --apply --port /dev/cu.usbmodemXXXX
+```
 
-A failure at any step is worth a patch before the next step.
+Verify on the desk (Serial Monitor or `python -m machine.calibrate --bench --port /dev/cu.usbmodemXXXX`):
+1. Send `$SG` → confirm `[TMC:VER=0x21 SG=... THR=110]`. (Set `$140=<your thresh>` and `$141=400` if tuned in A3.)
+2. **Servo hold check:** send `M3 S<neutral>`, `G0 X1`, `G4 P2` → confirm the D13 servo moves to neutral and **stays stiff** through `G0` and `G4` (confirms `$32=0`).
+3. **Small bench jogs:** `$J=G91 X5 F600`, `$J=G91 Z5 F300`, `$J=G91 Y10 F600` → confirm smooth direction and exact distance.
+
+---
+
+## Phase B — Full Machine Switches, Homing & Scrap Wax
+
+Once the mechanical frame and X (`D9`) + Z (`D11`) limit switches are wired:
+
+### B1. Wiring check (motor power off)
+
+Press each switch by hand, send `?`, and read the `Pn:` field:
+- `r` switches (`Switch_SS-5GL:1/:2` on D9) → `Pn:X`
+- `h` switches (`Z_Home_Switch`, `Switch_SS-5GL:3` on D11) → `Pn:Z`
+- `theta` uses pure-UART `Serial1` (`$SG` shows `VER=0x21`); if using the optional D10 switch fallback, set `$144=1` and check `Pn:Y`.
+
+### B2. Apply production settings (limits & homing ON)
+
+```bash
+python -m machine.grbl_settings --apply --port /dev/cu.usbmodemXXXX
+```
+
+Confirm `$$` shows `$20=1`, `$21=1`, `$22=1`, `$32=0`, and your calibrated `$3`, `$100–$102`.
+
+### B3. Home (`$H`)
+
+Keep a hand on reset (`Ctrl-X` or Uno reset button) and send `$H`:
+- **Cycle 0:** `h` (`Z`) rises to the top `Z_Home_Switch` (D11) first.
+- **Cycle 1:** `r` (`X`) seeks the outer rail switch (D9).
+- **Cycle 2:** `theta` (`Y`) turns alone toward the stop block at reduced current (`$141`), stops cleanly via pure-UART `SG_RESULT < $140`, pulls off `$27`, and restores `$142` run current.
+- `?` reports `Idle`.
+
+### B4. Full travel calibration
+
+```bash
+python -m machine.calibrate --port /dev/cu.usbmodemXXXX
+```
+
+Measures `r`/`h`/`theta` travel spans (with `0.9–1.1` guard), refines `theta` 180° ratio, confirms live `M3 S<n>` servo neutral, and updates `machine_calibration.json`. Then re-apply `python -m machine.grbl_settings --apply --port /dev/cu.usbmodemXXXX` so `$130–$132` match measured travel.
+
+### B5. Air cut, then scrap wax
+
+```bash
+python -m machine.postprocess frames.json -o demo.nc
+python -m machine.sender --port /dev/cu.usbmodemXXXX --yes-heater-ready demo.nc
+```
+
+*(No `--tmc-port` flag is needed—`carver_r4` manages the `Y` TMC2209 directly over `Serial1`.)*
+
+Run an **air cut first** (no stock, heater off, hand on reset) to verify links clear the stock height and `theta` never approaches the stop block, then run **scrap wax** with the heater on and compare actual vs. planned duration.

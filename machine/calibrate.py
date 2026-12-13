@@ -236,7 +236,13 @@ def _theta_ratio(
     return current_steps_per_deg * 180.0 / measured
 
 
-def _servo_neutral(config: Mapping[str, Any], operator: Any) -> float:
+def _servo_neutral(
+    grbl: Any,
+    config: Mapping[str, Any],
+    operator: Any,
+    *,
+    timeout: float = 5.0,
+) -> float:
     servo = config["machine"]["servo"]
     s_max = int(round(float(servo["s_max"])))
     start = servo.get("neutral_s")
@@ -254,6 +260,11 @@ def _servo_neutral(config: Mapping[str, Any], operator: Any) -> float:
         candidates.append(value)
 
     for candidate in candidates:
+        response = _send(grbl, f"M3 S{candidate}", timeout)
+        if _is_alarm(response) or response.startswith("error:"):
+            raise CalibrationError(
+                f"controller rejected M3 S{candidate} during servo calibration: {response}"
+            )
         if operator.confirm_neutral(float(candidate)):
             return float(candidate)
     raise CalibrationError("operator never confirmed a vertical cutter")
@@ -262,50 +273,61 @@ def _servo_neutral(config: Mapping[str, Any], operator: Any) -> float:
 def _write_calibration(
     out_path: Path,
     config: Mapping[str, Any],
-    travel: Mapping[str, float],
+    travel: Mapping[str, float] | None,
     theta_steps_per_deg: float,
     neutral_s: float,
     stall: Mapping[str, Any] | None,
+    *,
+    r_steps_per_mm: float | None = None,
+    h_steps_per_mm: float | None = None,
+    direction_invert_mask: int | None = None,
+    method: str = "far-end jog",
 ) -> None:
     steps = drivetrain.steps_per_unit(config, calibration={})
     today = date.today().isoformat()
 
-    theta: dict[str, Any] = {
-        "steps_per_unit": theta_steps_per_deg,
-        "travel_deg": travel["theta"],
+    r_entry: dict[str, Any] = {
+        "steps_per_unit": float(r_steps_per_mm) if r_steps_per_mm is not None else steps["r"].steps_per_unit,
         "verified": True,
-        "method": "180-degree ratio",
+        "method": method,
         "date": today,
     }
+    h_entry: dict[str, Any] = {
+        "steps_per_unit": float(h_steps_per_mm) if h_steps_per_mm is not None else steps["h"].steps_per_unit,
+        "verified": True,
+        "method": method,
+        "date": today,
+    }
+    theta: dict[str, Any] = {
+        "steps_per_unit": theta_steps_per_deg,
+        "verified": True,
+        "method": "180-degree ratio" if method == "far-end jog" else method,
+        "date": today,
+    }
+    if travel is not None:
+        r_entry["travel_mm"] = travel["r"]
+        h_entry["travel_mm"] = travel["h"]
+        theta["travel_deg"] = travel["theta"]
     if stall is not None:
         theta["sgthrs"] = stall.get("sgthrs")
         theta["sg_samples"] = list(stall.get("samples", []))
 
-    data = {
+    data: dict[str, Any] = {
         "date": today,
-        "r": {
-            "steps_per_unit": steps["r"].steps_per_unit,
-            "travel_mm": travel["r"],
-            "verified": True,
-            "method": "far-end jog",
-            "date": today,
-        },
-        "h": {
-            "steps_per_unit": steps["h"].steps_per_unit,
-            "travel_mm": travel["h"],
-            "verified": True,
-            "method": "far-end jog",
-            "date": today,
-        },
+        "r": r_entry,
+        "h": h_entry,
         "theta": theta,
-        "travel": {
-            "r_mm": travel["r"],
-            "h_mm": travel["h"],
-            "theta_deg": travel["theta"],
-        },
         "servo": {"neutral_s": neutral_s},
         "servo_neutral_s": neutral_s,
     }
+    if travel is not None:
+        data["travel"] = {
+            "r_mm": travel["r"],
+            "h_mm": travel["h"],
+            "theta_deg": travel["theta"],
+        }
+    if direction_invert_mask is not None:
+        data["direction_invert_mask"] = int(direction_invert_mask)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
@@ -402,7 +424,7 @@ def run(
             timeout=timeout,
         )
 
-        neutral = _servo_neutral(config, operator)
+        neutral = _servo_neutral(grbl, config, operator, timeout=timeout)
 
         destination = (
             Path(out_path) if out_path is not None else drivetrain.CALIBRATION_PATH
@@ -427,8 +449,103 @@ def run(
             grbl.close()
 
 
+def run_bench(
+    config: Mapping[str, Any],
+    *,
+    grbl: Any = None,
+    operator: Any = None,
+    out_path: str | Path | None = None,
+    timeout: float = 5.0,
+    port: str | None = None,
+    baud: int | None = None,
+    r_test_mm: float = 50.0,
+    h_test_mm: float = 40.0,
+    theta_test_deg: float = 90.0,
+) -> CalibrationResult:
+    """Switchless GRBL bench calibration (no limit switches or ``$H`` required)."""
+
+    owns_grbl = False
+    if grbl is None:
+        if port is None:
+            return CalibrationResult(False, "no GRBL transport and no port given")
+        from machine.transport import SerialTransport
+
+        grbl = SerialTransport(
+            port, baud=int(baud or config["machine"]["controller"]["baud"])
+        )
+        owns_grbl = True
+
+    try:
+        if not _wait_for_banner(grbl, timeout):
+            return CalibrationResult(False, "no Grbl banner on the controller port")
+        unlock = _send(grbl, "$X", timeout)
+        if _is_alarm(unlock) or unlock.startswith("error:"):
+            return CalibrationResult(False, f"unlocking controller ($X) failed: {unlock}")
+
+        feed = float(config["machine"]["homing"]["seek_rate"])
+        steps = drivetrain.steps_per_unit(config, calibration={})
+        measured_steps: dict[str, float] = {}
+
+        for axis, cmd in (("r", r_test_mm), ("h", h_test_mm)):
+            letter = _AXIS_LETTER[axis]
+            resp = _send(grbl, f"$J=G91 {letter}{cmd:.3f} F{feed:.1f}", timeout)
+            if _is_alarm(resp) or resp.startswith("error:"):
+                raise CalibrationError(f"unexpected {resp} during bench {axis} move")
+            measured = float(operator.measure_distance_mm(axis, cmd))
+            if not math.isfinite(measured) or measured <= 0.0:
+                raise CalibrationError(f"operator measured invalid {axis} distance {measured!r}")
+            ratio = measured / cmd
+            if abs(ratio - 1.0) > RATIO_TOLERANCE:
+                return CalibrationResult(False, _ratio_message(axis, measured, cmd, ratio))
+            measured_steps[axis] = steps[axis].steps_per_unit * cmd / measured
+
+        resp = _send(grbl, f"$J=G91 Y{theta_test_deg:.3f} F{feed:.1f}", timeout)
+        if _is_alarm(resp) or resp.startswith("error:"):
+            raise CalibrationError(f"unexpected {resp} during bench theta move")
+        measured_deg = float(operator.measure_angle_deg())
+        if not math.isfinite(measured_deg) or measured_deg <= 0.0:
+            raise CalibrationError(f"operator measured invalid angle {measured_deg!r}")
+        theta_steps = steps["theta"].steps_per_unit * theta_test_deg / measured_deg
+
+        neutral = _servo_neutral(grbl, config, operator, timeout=timeout)
+        destination = (
+            Path(out_path) if out_path is not None else drivetrain.CALIBRATION_PATH
+        )
+        _write_calibration(
+            destination,
+            config,
+            None,
+            theta_steps,
+            neutral,
+            None,
+            r_steps_per_mm=measured_steps["r"],
+            h_steps_per_mm=measured_steps["h"],
+            method="bench-grbl",
+        )
+        return CalibrationResult(
+            True,
+            (
+                f"bench calibrated r {measured_steps['r']:.3f} steps/mm, "
+                f"h {measured_steps['h']:.3f} steps/mm, "
+                f"theta {theta_steps:.3f} steps/deg, servo neutral S{neutral:.0f}; "
+                f"wrote {destination}"
+            ),
+            str(destination),
+        )
+    except CalibrationError as exc:
+        return CalibrationResult(False, str(exc))
+    finally:
+        if owns_grbl:
+            grbl.close()
+
+
 class CliOperator:
     """The interactive operator surface used by the CLI."""
+
+    def measure_distance_mm(self, axis: str, commanded_mm: float) -> float:
+        return float(
+            input(f"Measured {axis} travel for commanded {commanded_mm:.1f} mm (mm): ")
+        )
 
     def measure_angle_deg(self) -> float:
         return float(input("Measured angle between the two marks (deg): "))
@@ -445,6 +562,11 @@ def _cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", default=None)
     parser.add_argument("--baud", type=int, default=None)
     parser.add_argument("--tmc-port", default=None)
+    parser.add_argument(
+        "--bench",
+        action="store_true",
+        help="switchless bench calibration (skips $H and far-end limit jogs)",
+    )
     args = parser.parse_args(argv)
 
     import machine_config
@@ -454,14 +576,23 @@ def _cli(argv: list[str] | None = None) -> int:
         if args.config
         else machine_config.load_config()
     )
-    result = run(
-        config,
-        operator=CliOperator(),
-        out_path=args.out,
-        port=args.port,
-        tmc_port=args.tmc_port,
-        baud=args.baud,
-    )
+    if args.bench:
+        result = run_bench(
+            config,
+            operator=CliOperator(),
+            out_path=args.out,
+            port=args.port,
+            baud=args.baud,
+        )
+    else:
+        result = run(
+            config,
+            operator=CliOperator(),
+            out_path=args.out,
+            port=args.port,
+            tmc_port=args.tmc_port,
+            baud=args.baud,
+        )
     if not result.ok:
         print(f"machine.calibrate: {result.message}", file=sys.stderr)
         return 2

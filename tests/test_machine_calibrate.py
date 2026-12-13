@@ -28,9 +28,18 @@ def _config() -> dict:
 
 
 class _Operator:
-    def __init__(self, measured_deg: float = 182.0, neutral_ok: bool = True) -> None:
+    def __init__(
+        self,
+        measured_deg: float = 182.0,
+        neutral_ok: bool = True,
+        measured_mm: dict[str, float] | None = None,
+    ) -> None:
         self.measured_deg = measured_deg
         self.neutral_ok = neutral_ok
+        self.measured_mm = measured_mm or {"r": 50.0, "h": 40.0}
+
+    def measure_distance_mm(self, axis: str, commanded_mm: float) -> float:
+        return self.measured_mm.get(axis, commanded_mm)
 
     def measure_angle_deg(self) -> float:
         return self.measured_deg
@@ -123,7 +132,7 @@ class MeasuredCalibrationTest(unittest.TestCase):
             result = _run(config, fake, operator=operator, out_path=out)
             self.assertTrue(result.ok, result.message)
             data = json.loads(out.read_text(encoding="utf-8"))
-            current = 200 * 16 * (534 / 20) / 360
+            current = 200 * 8 * (534 / 20) / 360
             self.assertAlmostEqual(
                 data["theta"]["steps_per_unit"], current * 180.0 / 182.0, places=3
             )
@@ -159,6 +168,37 @@ class MeasuredCalibrationTest(unittest.TestCase):
                 span = abs(float(spans[axis][1]) - float(spans[axis][0]))
                 self.assertLessEqual(abs(float(match.group(1))), span + 5.0)
 
+    def test_servo_neutral_commands_m3_before_confirming(self):
+        config = _config()
+        fake = self._fake()
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "cal.json"
+            result = _run(config, fake, out_path=out)
+            self.assertTrue(result.ok, result.message)
+        self.assertTrue(
+            any(line.startswith("M3 S") for line in fake.lines),
+            f"expected live M3 S command during servo calibration, got {fake.lines}",
+        )
+
+    def test_bench_calibration_runs_without_homing_and_writes_verified_steps(self):
+        config = _config()
+        fake = FakeGrbl()
+        operator = _Operator(measured_deg=91.0, measured_mm={"r": 50.5, "h": 40.0})
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "machine_calibration.json"
+            result = calibrate.run_bench(
+                config, grbl=fake, operator=operator, out_path=out
+            )
+            self.assertTrue(result.ok, result.message)
+            self.assertNotIn("$H", fake.lines)
+            self.assertIn("$X", fake.lines)
+            self.assertTrue(any(line.startswith("M3 S") for line in fake.lines))
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertAlmostEqual(data["r"]["steps_per_unit"], 40.0 * 50.0 / 50.5, places=3)
+            self.assertAlmostEqual(data["h"]["steps_per_unit"], 400.0, places=3)
+            self.assertEqual(data["r"]["method"], "bench-grbl")
+            self.assertNotIn("travel", data)
+
 
 class FirmwareRecordTest(unittest.TestCase):
     def test_wiring_covers_every_switch_and_driver_signal(self):
@@ -168,22 +208,32 @@ class FirmwareRecordTest(unittest.TestCase):
             "Switch_SS-5GL:2",
             "Switch_SS-5GL:3",
             "Z_Home_Switch",
-            "DIAG",
+            "Serial1",
             "PDN_UART",
             "1 kΩ",
-            "spindle PWM",
+            "SG_RESULT",
+            "D13",
+            "1/8",
         ):
             self.assertIn(token, wiring)
         for axis in ("r", "theta", "h"):
             self.assertIn(axis, wiring)
 
-    def test_firmware_readme_pins_the_fork_and_homing_cycles(self):
+    def test_firmware_readme_and_sketches_are_present(self):
         readme = (FIRMWARE / "README.md").read_text(encoding="utf-8")
-        self.assertRegex(readme, r"https?://")
-        self.assertIn("HOMING_CYCLE_0", readme)
-        self.assertIn("HOMING_CYCLE_1", readme)
-        self.assertIn("HOMING_CYCLE_2", readme)
+        self.assertIn("arduino:renesas_uno:unor4wifi", readme)
         self.assertIn("$32=0", readme)
+        self.assertIn("SG_RESULT", readme)
+        for rel in (
+            "sketches/bench_smoke/bench_smoke.ino",
+            "sketches/bench_stall_uart/bench_stall_uart.ino",
+            "sketches/bench_calibrate/bench_calibrate.ino",
+            "sketches/carver_r4/carver_r4.ino",
+            "sketches/carver_r4/motion.h",
+            "sketches/carver_r4/homing.h",
+            "sketches/carver_r4/tmc_uart.h",
+        ):
+            self.assertTrue((FIRMWARE / rel).is_file(), f"missing {rel}")
 
 
 if __name__ == "__main__":

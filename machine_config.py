@@ -404,6 +404,12 @@ def _validate_machine(config: Mapping[str, Any]) -> None:
         _leaf_number("config.machine.tmc2209.run_irun", tmc.get("run_irun"), minimum=0, maximum=31, integer=True)
         _leaf_number("config.machine.tmc2209.sgthrs", tmc.get("sgthrs"), minimum=0, maximum=255, integer=True)
         _leaf_number("config.machine.tmc2209.tcoolthrs", tmc.get("tcoolthrs"), minimum=0, maximum=1048575, integer=True)
+        if "sg_trip_threshold" in tmc:
+            _leaf_number("config.machine.tmc2209.sg_trip_threshold", tmc.get("sg_trip_threshold"), minimum=0, maximum=510, integer=True)
+        if "homing_rms_ma" in tmc:
+            _leaf_number("config.machine.tmc2209.homing_rms_ma", tmc.get("homing_rms_ma"), minimum=100, maximum=2000, integer=True)
+        if "run_rms_ma" in tmc:
+            _leaf_number("config.machine.tmc2209.run_rms_ma", tmc.get("run_rms_ma"), minimum=100, maximum=2000, integer=True)
 
     servo = machine.get("servo")
     if not isinstance(servo, Mapping):
