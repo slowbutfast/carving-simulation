@@ -14,8 +14,8 @@ class ServoController {
 public:
   void begin() {
     attached = false;
-    lastUs = 1500;
-    lastS = 500.0f;
+    lastUs = SERVO_VERTICAL_US;
+    lastS = 530.0f;
   }
 
   void setS(float s) {
@@ -24,7 +24,7 @@ public:
       SERVO_PULSE_MIN_US +
       (clamped / SERVO_S_MAX) * (SERVO_PULSE_MAX_US - SERVO_PULSE_MIN_US)
     );
-    us = constrain(us, (int)SERVO_PULSE_MIN_US, (int)SERVO_PULSE_MAX_US);
+    us = constrain(us, SERVO_SAFE_MIN_US, SERVO_SAFE_MAX_US);
     if (!attached) {
       servo.attach(SERVO_PIN);
       attached = true;

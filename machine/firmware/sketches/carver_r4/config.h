@@ -32,6 +32,11 @@ constexpr uint8_t SERVO_PIN = 13;
 constexpr float SERVO_PULSE_MIN_US = 500.0f;
 constexpr float SERVO_PULSE_MAX_US = 2500.0f;
 constexpr float SERVO_S_MAX        = 1000.0f;
+// Measured mechanical servo limits (2026-12-14):
+//   820 us (S160.0) = flat outward, 1560 us (S530.0) = vertical down, 2240 us (S870.0) = flat inward
+constexpr int   SERVO_SAFE_MIN_US  = 820;
+constexpr int   SERVO_VERTICAL_US  = 1560;
+constexpr int   SERVO_SAFE_MAX_US  = 2240;
 
 // TMC2209 pure-UART on Uno R4 WiFi hardware Serial1
 constexpr uint8_t TMC_Y_ADDR   = 0b00;

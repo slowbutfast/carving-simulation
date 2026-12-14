@@ -42,7 +42,7 @@ class StallTunerState:
     window_ms: int = 250
     sg_min: int | None = None
     sg_max: int | None = None
-    threshold: int = 180
+    threshold: int = 140
     rms_ma: int = 600
     speed: float = 2600.0
     stalls: int = 0

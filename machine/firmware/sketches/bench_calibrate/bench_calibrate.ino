@@ -49,11 +49,14 @@ int8_t yLastMoveDir = 0;
 unsigned long yMoveStartMs = 0;
 unsigned long yLastSgPollMs = 0;
 uint8_t yStallStreak = 0;
-uint16_t sgTripThreshold = 180;               // Bench-verified Theta UART stall threshold @ 2600 steps/s
+uint16_t sgTripThreshold = 140;               // Bench-verified Theta UART stall threshold @ 2600 steps/s
 float maxSpeed = 2600.0f;
 float accel = 6000.0f;
 uint16_t thetaRmsMa = 600;
-int currentServoUs = 1500;
+constexpr int SERVO_SAFE_MIN_US = 820;  // Measured flat outward (S160.0)
+constexpr int SERVO_VERTICAL_US = 1560; // Measured straight down (S530.0)
+constexpr int SERVO_SAFE_MAX_US = 2240; // Measured flat inward  (S870.0)
+int currentServoUs = SERVO_VERTICAL_US;
 bool uartHealthy = false;
 String rxLine;
 
@@ -377,7 +380,7 @@ void processCommand(String line) {
     applySpeedConfig();
     Serial.println("ok");
   } else if (cmd == "SERVOUS") {
-    int us = constrain((int)rest.toInt(), 500, 2500);
+    int us = constrain((int)rest.toInt(), SERVO_SAFE_MIN_US, SERVO_SAFE_MAX_US);
     currentServoUs = us;
     toolServo.writeMicroseconds(currentServoUs);
     Serial.print("SERVOUS ");
@@ -385,7 +388,8 @@ void processCommand(String line) {
     Serial.println("ok");
   } else if (cmd == "SERVO") {
     float deg = constrain(rest.toFloat(), 0.0f, 270.0f);
-    currentServoUs = (int)lroundf(500.0f + (deg / 270.0f) * 2000.0f);
+    int us = (int)lroundf(500.0f + (deg / 270.0f) * 2000.0f);
+    currentServoUs = constrain(us, SERVO_SAFE_MIN_US, SERVO_SAFE_MAX_US);
     toolServo.writeMicroseconds(currentServoUs);
     Serial.print("SERVOUS ");
     Serial.println(currentServoUs);
@@ -393,8 +397,8 @@ void processCommand(String line) {
   } else if (cmd == "SWEEP") {
     int sp1 = rest.indexOf(' ');
     int sp2 = (sp1 >= 0) ? rest.indexOf(' ', sp1 + 1) : -1;
-    int minUs = (sp1 >= 0) ? constrain((int)rest.substring(0, sp1).toInt(), 500, 2500) : 700;
-    int maxUs = (sp2 >= 0) ? constrain((int)rest.substring(sp1 + 1, sp2).toInt(), 500, 2500) : 2300;
+    int minUs = (sp1 >= 0) ? constrain((int)rest.substring(0, sp1).toInt(), SERVO_SAFE_MIN_US, SERVO_SAFE_MAX_US) : SERVO_SAFE_MIN_US;
+    int maxUs = (sp2 >= 0) ? constrain((int)rest.substring(sp1 + 1, sp2).toInt(), SERVO_SAFE_MIN_US, SERVO_SAFE_MAX_US) : SERVO_SAFE_MAX_US;
     int stepMs = (sp2 >= 0) ? max(2, (int)rest.substring(sp2 + 1).toInt()) : 10;
     for (int us = minUs; us <= maxUs; us += 20) {
       if (checkAbort()) break;

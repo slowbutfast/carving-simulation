@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-from machine import drivetrain
+from machine import drivetrain, safety
 from machine.bench import BenchClient, BenchError, servo_us_to_s
 
 STEP_PRESETS: tuple[tuple[float, float, int], ...] = (
@@ -43,10 +43,13 @@ class JogState:
     pos_x: float = 0.0
     pos_y: float = 0.0
     pos_z: float = 0.0
-    servo_us: int = 1500
+    servo_us: int = safety.DEFAULT_ENVELOPE.servo_vertical_us
     motors_enabled: bool = True
+    soft_bounds_enabled: bool = False
+    x_anchored: bool = False
+    z_anchored: bool = False
     theta_rms_ma: int = 600
-    sg_threshold: int = 180
+    sg_threshold: int = 140
     sg_watch: bool = True
     y_moving: bool = False
     last_sg: int | None = None
@@ -88,8 +91,14 @@ class JogController:
         self.timeout = float(timeout)
         self.steps = drivetrain.steps_per_unit(config, calibration=calibration)
         self.servo_cfg = config["machine"]["servo"]
-        self.min_us = int(round(float(self.servo_cfg["pulse_min_us"])))
-        self.max_us = int(round(float(self.servo_cfg["pulse_max_us"])))
+        cal_dict = (
+            calibration
+            if isinstance(calibration, Mapping)
+            else drivetrain.load_calibration(calibration)
+        )
+        self.envelope = safety.load_envelope(cal_dict)
+        self.min_us = self.envelope.servo_outward_us
+        self.max_us = self.envelope.servo_inward_us
 
         mode, banner = self._detect_firmware()
         self.mode = mode
@@ -188,6 +197,21 @@ class JogController:
             raise JogError(f"unknown axis {axis!r}")
         letter = {"r": "X", "theta": "Y", "h": "Z"}[key]
 
+        if self.state.soft_bounds_enabled:
+            next_x = self.state.pos_x + (delta if key == "r" else 0.0)
+            next_z = self.state.pos_z + (delta if key == "h" else 0.0)
+            err = safety.check_relative_pose(
+                next_x,
+                next_z,
+                self.state.servo_us,
+                self.envelope,
+                check_x=(key == "r" and self.state.x_anchored),
+                check_z=(key == "h" and self.state.z_anchored),
+            )
+            if err is not None:
+                self.state.last_info = f"SOFT LIMIT BLOCKED: {err}"
+                return self.state.last_info
+
         if self.mode == "bench":
             assert self.bench is not None
             microsteps = int(round(delta * self.steps[key].steps_per_unit))
@@ -225,7 +249,19 @@ class JogController:
         return self.state.last_info
 
     def set_servo_us(self, us: int) -> str:
-        clamped = max(self.min_us, min(self.max_us, int(us)))
+        clamped = self.envelope.clamp_servo_us(int(us))
+        if self.state.soft_bounds_enabled and self.state.x_anchored:
+            err = safety.check_relative_pose(
+                self.state.pos_x,
+                self.state.pos_z,
+                clamped,
+                self.envelope,
+                check_x=True,
+                check_z=False,
+            )
+            if err is not None:
+                self.state.last_info = f"SERVO BLOCKED: {err}"
+                return self.state.last_info
         s_val = servo_us_to_s(clamped, self.servo_cfg)
         if self.mode == "bench":
             assert self.bench is not None
@@ -378,7 +414,15 @@ class JogController:
         elif key in ("e", "E"):
             self.nudge_servo(self.state.servo_step_us)
         elif key in ("c", "C"):
-            self.set_servo_us((self.min_us + self.max_us) // 2)
+            self.set_servo_us(self.envelope.servo_vertical_us)
+        elif key in ("b", "B"):
+            self.state.soft_bounds_enabled = not self.state.soft_bounds_enabled
+            state_txt = "ON" if self.state.soft_bounds_enabled else "OFF"
+            self.state.last_info = (
+                f"Soft safety limits {state_txt} "
+                f"(Z>={self.envelope.safe_z_min_mm:.0f}mm, "
+                f"X<=r_max({self.envelope.safe_r_max_mm(self.state.servo_us):.0f}mm))"
+            )
         elif key in ("m", "M"):
             self.toggle_motors()
         elif key in ("p", "P"):
@@ -444,9 +488,30 @@ class JogController:
             return self.run_stall_probe(threshold=thr, max_steps=max_st, speed=spd)
         if cmd == "zero":
             self.state.pos_x = self.state.pos_y = self.state.pos_z = 0.0
+            self.state.x_anchored = True
+            self.state.z_anchored = True
+            self.state.soft_bounds_enabled = True
             if self.mode == "grbl":
                 self._grbl_cmd("G10 L20 P1 X0 Y0 Z0")
-            self.state.last_info = "Zeroed display position (0, 0, 0)"
+            self.state.last_info = (
+                "Zeroed at X-/Z+ switches (0,0,0) — soft limits ARMED "
+                f"(Z>={self.envelope.safe_z_min_mm:.0f}mm, "
+                f"X<={self.envelope.safe_r_max_mm(self.state.servo_us):.0f}mm)"
+            )
+            return self.state.last_info
+        if cmd == "zerox":
+            self.state.pos_x = 0.0
+            self.state.x_anchored = True
+            self.state.soft_bounds_enabled = True
+            self.state.last_info = "Anchored X=0 at X- switch (X soft limit ARMED)"
+            return self.state.last_info
+        if cmd == "zeroz":
+            self.state.pos_z = 0.0
+            self.state.z_anchored = True
+            self.state.soft_bounds_enabled = True
+            self.state.last_info = (
+                f"Anchored Z=0 at Z+ top switch (Z floor >= {self.envelope.safe_z_min_mm:.0f} mm ARMED)"
+            )
             return self.state.last_info
         if cmd == "home" and self.mode == "grbl":
             self._grbl_cmd("$H")
@@ -466,9 +531,17 @@ class JogController:
 def render_hud(ctrl: JogController, *, clear_screen: bool = False) -> str:
     st = ctrl.state
     s_val = servo_us_to_s(st.servo_us, ctrl.servo_cfg)
-    deg = (st.servo_us - ctrl.min_us) / (ctrl.max_us - ctrl.min_us) * float(ctrl.servo_cfg["range_deg"])
+    p_min = float(ctrl.servo_cfg["pulse_min_us"])
+    p_max = float(ctrl.servo_cfg["pulse_max_us"])
+    deg = (st.servo_us - p_min) / (p_max - p_min) * float(ctrl.servo_cfg["range_deg"])
     unit_spd = "steps/s" if st.mode == "bench" else "units/min"
     motor_str = "ON" if st.motors_enabled else "OFF"
+    r_max_now = ctrl.envelope.safe_r_max_mm(st.servo_us)
+    bounds_str = (
+        f"ARMED (X<=+{r_max_now:.0f}mm, Z>={ctrl.envelope.safe_z_min_mm:.0f}mm)"
+        if st.soft_bounds_enabled
+        else "off (run :zero at X-/Z+ or press B)"
+    )
     prefix = "\033[2J\033[H" if clear_screen else "\033[H"
     sg_str = f"{st.last_sg:3d}" if st.last_sg is not None else "---"
     min_str = f"{st.min_sg:3d}" if st.min_sg is not None else "---"
@@ -485,6 +558,7 @@ def render_hud(ctrl: JogController, *, clear_screen: bool = False) -> str:
         f"  CARVER MANUAL JOG   [{st.mode} | {st.port_label}]",
         "====================================================================",
         f"  Pos:    X(r)={st.pos_x:+8.2f} mm   Y(th)={st.pos_y:+8.2f} deg   Z(h)={st.pos_z:+8.2f} mm",
+        f"  Bounds: {bounds_str}",
         f"  Servo:  {st.servo_us:4d} us   (S={s_val:5.1f} / {deg:5.1f} deg)   Motors: {motor_str}",
         f"  Theta:  SG={sg_str} (min={min_str}, thr={st.sg_threshold}) [{watch_str}] UART={ver_str}  {st.theta_rms_ma:4d} mA{sg_flag}",
         f"  Step:   [{st.preset_index + 1}] X/Z={st.linear_step_mm:g} mm | Y={st.theta_step_deg:g} deg | Servo={st.servo_step_us} us",
@@ -494,9 +568,9 @@ def render_hud(ctrl: JogController, *, clear_screen: bool = False) -> str:
         "  J / L        : Y (th) - / +  |  [ / ]   : Speed slower / faster",
         "  W/S or Up/Dn : Z (h)  + / -  |  - / +   : Theta torque (mA +/-100)",
         "  Q / E        : Servo  - / +  |  , / .   : SG threshold -/+10",
-        "  C / M        : Center / Mot  |  G / T   : Live SG Watch / StallTest",
-        "  SPACE        : E-STOP (0x18) |  :       : Cmd (thr 160, curr 800)",
-        "  P            : Poll all      |  K / Esc : Quit",
+        "  C / M        : Down(1560)/Mot|  G / T   : Live SG Watch / StallTest",
+        "  B / P        : Bounds / Poll |  :       : Cmd (zero, zerox, zeroz)",
+        "  SPACE        : E-STOP (0x18) |  K / Esc : Quit",
         "--------------------------------------------------------------------",
         f"  Status: {st.last_info}",
     ]

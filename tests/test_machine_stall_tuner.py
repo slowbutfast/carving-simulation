@@ -49,18 +49,18 @@ class StallTunerTest(unittest.TestCase):
     def test_keypress_and_exact_commands_emit_sketch_protocol(self):
         fake = _FakeStallSerial()
         tuner = stall_tuner.StallTuner(fake, port_label="fake-port")
-        tuner.handle_key("+")  # 180 -> 190
-        tuner.handle_key("{")  # 190 -> 189
+        tuner.handle_key("+")  # 140 -> 150
+        tuner.handle_key("{")  # 150 -> 149
         tuner.handle_key("]")  # 2600 -> 2700
         tuner.handle_key("v")  # 600 -> 550
         tuner.handle_key(" ")  # pause
         tuner.execute_command("f 2500")
         tuner.execute_command("c 400")
         tuner.execute_command("w 300")
-        tuner.execute_command("165")
+        tuner.execute_command("140")
         self.assertEqual(
             fake.sent,
-            ["190\n", "189\n", "f 2700\n", "c 550\n", "s\n", "f 2500\n", "c 400\n", "w 300\n", "165\n"],
+            ["150\n", "149\n", "f 2700\n", "c 550\n", "s\n", "f 2500\n", "c 400\n", "w 300\n", "140\n"],
         )
         self.assertFalse(tuner.handle_key("q"))
 

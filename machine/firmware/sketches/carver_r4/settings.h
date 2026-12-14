@@ -8,7 +8,7 @@
 #include "config.h"
 
 constexpr uint32_t SETTINGS_MAGIC   = 0x43525634UL; // "CRV4"
-constexpr uint16_t SETTINGS_VERSION = 4;
+constexpr uint16_t SETTINGS_VERSION = 5;
 
 struct CarverSettings {
   uint32_t magic;
@@ -29,7 +29,7 @@ struct CarverSettings {
   float    accel[NUM_AXES];        // $120, $121, $122 (units/s^2)
   float    maxTravel[NUM_AXES];    // $130, $131, $132 (mm, deg, mm)
   // Uno R4 pure-UART TMC2209 Theta homing settings ($140..$145)
-  uint16_t sgTripThreshold;    // $140 0..510 (bench-verified: 180 @ 2600 steps/s)
+  uint16_t sgTripThreshold;    // $140 0..510 (bench-verified: 140 @ 2600 steps/s)
   uint16_t homingRmsMa;        // $141 mA during Y homing (default 400)
   uint16_t runRmsMa;           // $142 mA during run (default 600)
   uint16_t stallGraceMs;       // $143 startup grace window ms (default 300)
@@ -85,7 +85,7 @@ public:
     data.maxTravel[AXIS_Y] = 340.0f;
     data.maxTravel[AXIS_Z] = 160.491f;
 
-    data.sgTripThreshold = 180;
+    data.sgTripThreshold = 140;
     data.homingRmsMa = 400;
     data.runRmsMa = 600;
     data.stallGraceMs = 300;

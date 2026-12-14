@@ -34,14 +34,26 @@ All four physical endstop parts wire onto the two switch inputs (`Switch_SS-5GL:
 
 - Connect Uno R4 WiFi **`D0` (`Serial1` RX)** directly to the `Y` TMC2209's **`PDN_UART`** pin.
 - Connect Uno R4 WiFi **`D1` (`Serial1` TX)** to the same **`PDN_UART`** pin through a **1 kΩ** series resistor (single-wire half-duplex UART).
-- **Leave `DIAG` unplugged:** `carver_r4` homes `theta` (`Y`) alone (while `X` and `Z` are stationary) and polls **`SG_RESULT`** over `Serial1` every `15 ms` (bench-verified defaults: threshold `$140 = 180`, homing speed `$145 = 2600 steps/s`, homing current `$141 = 400 mA`, run current `$142 = 600 mA`). Dropping the `DIAG` wire avoids clone solder-pad quirks and floating-pin noise, and eliminates any external USB-to-serial adapter.
+- **Leave `DIAG` unplugged:** `carver_r4` homes `theta` (`Y`) alone (while `X` and `Z` are stationary) and polls **`SG_RESULT`** over `Serial1` every `15 ms` (bench-verified defaults: threshold `$140 = 140`, homing speed `$145 = 2600 steps/s`, homing current `$141 = 400 mA`, run current `$142 = 600 mA`). Dropping the `DIAG` wire avoids clone solder-pad quirks and floating-pin noise, and eliminates any external USB-to-serial adapter.
 - Address jumpers: no MS1/MS2 jumpers gives UART address `0b00` (`0`), matching `machine.tmc2209.address`.
 
 ## Servo (MG90D-270)
 
 - Wire the MG90D-270 signal lead to **Pin D13 (`SpnDir` on CNC Shield v3.0)**—this stays on D13 for **both** the bench sketches and `carver_r4`, leaving D11 (`Z+`) free for the Z limit switch.
-- Bench-measured flat-inward (`0°` neutral) reference: **`2240 µs` (`S870.0`)** on the `500–2500 µs` (`0–270°`) scale.
 - Power the servo from a **dedicated 5 V supply** (capable of ≥1.5 A peak) with **GND tied to the Uno / CNC Shield GND** so servo current spikes never brown out the Uno R4 WiFi.
+
+## Measured mechanical limits & safety envelope (2026-12-14)
+
+Enforced in `machine/safety.py`, `machine/jog.py`, `bench_calibrate.ino`, and `carver_r4` (with **4.0 mm headroom** on linear axes):
+
+| Constraint | Raw measured (0 mm clearance) | Enforced safe limit (4 mm headroom) | Notes |
+| :--- | :--- | :--- | :--- |
+| Servo flat outward | `820 µs` (`S160.0` / `43.2°`) | `>= 820 µs` | Hard-clamped in firmware & host |
+| Servo vertical down | `1560 µs` (`S530.0` / `143.1°`) | `1560 µs` neutral | Startup & `C` center pose |
+| Servo flat inward | `2240 µs` (`S870.0` / `234.9°`) | `<= 2240 µs` | Hard-clamped in firmware & host |
+| `Z(h)` baseplate floor (from `Z+` top switch, tip down) | `-104.0 mm` | **`-100.0 mm`** (`100 mm` max drop) | Prevents crashing tip into aluminum baseplate |
+| `X(r)` max outward (from `X-` inner switch, `820 µs`) | `+172.0 mm` | **`+168.0 mm`** | Interpolates linearly with servo angle |
+| `X(r)` max inward (from `X-` inner switch, `2240 µs`) | `+150.0 mm` | **`+146.0 mm`** | Also blocks rotating servo inward if `X > 146 mm` |
 
 ## Microstepping jumpers & TMC2209 `Vref`
 

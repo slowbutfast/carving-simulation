@@ -54,7 +54,7 @@ Flash [`sketches/bench_stall_uart/bench_stall_uart.ino`](sketches/bench_stall_ua
 **Expect:**
 - Prints `UART OK (0x21) - Pure UART stall-reverse active (no DIAG wire).`
 - Prints live `SG=...` while spinning at the bench-verified **`2600 steps/s`** default.
-- Bench-verified values recorded in `machine_config.json` and `carver_r4`: **`$140 = 180`** (`sg_trip_threshold`) at **`$145 = 2600 steps/s`** (`stall_speed_steps_s`). Type `c 400` to re-check at reduced homing current (`$141 = 400 mA`) if mechanics or belt tension change.
+- Bench-verified values recorded in `machine_config.json` and `carver_r4`: **`$140 = 140`** (`sg_trip_threshold`) at **`$145 = 2600 steps/s`** (`stall_speed_steps_s`). Type `c 400` to re-check at reduced homing current (`$141 = 400 mA`) if mechanics or belt tension change.
 
 ### A4. Switchless bench calibration (`bench_calibrate.ino` + `machine.bench`)
 
@@ -74,7 +74,7 @@ It guides you through:
 For ad-hoc bench commands or testing switches later, you also have:
 ```bash
 python -m machine.bench shell  --port /dev/cu.usbmodemXXXX
-python -m machine.bench stall  --port /dev/cu.usbmodemXXXX --speed 2600 --threshold 180 --rms-ma 400
+python -m machine.bench stall  --port /dev/cu.usbmodemXXXX --speed 2600 --threshold 140 --rms-ma 400
 python -m machine.bench limits --port /dev/cu.usbmodemXXXX
 ```
 
@@ -87,7 +87,7 @@ python -m machine.grbl_settings --bench --apply --port /dev/cu.usbmodemXXXX
 ```
 
 Verify on the desk (Serial Monitor or `python -m machine.calibrate --bench --port /dev/cu.usbmodemXXXX`):
-1. Send `$SG` → confirm `[TMC:VER=0x21 SG=... THR=180]` (and `$$` shows `$140=180`, `$145=2600.000`).
+1. Send `$SG` → confirm `[TMC:VER=0x21 SG=... THR=140]` (and `$$` shows `$140=140`, `$145=2600.000`).
 2. **Servo hold check:** send `M3 S<neutral>`, `G0 X1`, `G4 P2` → confirm the D13 servo moves to neutral and **stays stiff** through `G0` and `G4` (confirms `$32=0`).
 3. **Small bench jogs:** `$J=G91 X5 F600`, `$J=G91 Z5 F300`, `$J=G91 Y10 F600` → confirm smooth direction and exact distance.
 

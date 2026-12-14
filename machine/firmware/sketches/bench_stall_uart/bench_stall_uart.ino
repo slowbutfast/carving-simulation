@@ -45,7 +45,7 @@ TMC2209Stepper driverY(&Serial1, R_SENSE, DRIVER_ADDR);
 AccelStepper stepperY(AccelStepper::DRIVER, Y_STEP_PIN, Y_DIR_PIN);
 
 float testSpeed = 2600.0f;       // Bench-verified Theta cruise speed (steps/s)
-uint16_t sgTripThreshold = 180;  // Rolling-average SG_RESULT trip threshold
+uint16_t sgTripThreshold = 140;  // Bench-verified rolling-average SG_RESULT trip threshold
 uint16_t currentRmsMa = 600;
 uint16_t avgWindowMs = 250;      // Rolling average duration (ms)
 uint8_t windowSamples = 17;      // ~250 ms / 15 ms

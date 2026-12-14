@@ -27,12 +27,12 @@ class JogBenchBackendTest(unittest.TestCase):
         self.ctrl.handle_key("d")  # +X 2.0 mm -> +80 microsteps
         self.ctrl.handle_key("w")  # +Z 2.0 mm -> +800 microsteps
         self.ctrl.handle_key("j")  # -Y 5.0 deg -> -593 microsteps
-        self.ctrl.handle_key("e")  # servo +20 us -> 1520 us
+        self.ctrl.handle_key("e")  # servo +20 us -> 1580 us
 
         self.assertEqual(self.fake.positions["X"], 80)
         self.assertEqual(self.fake.positions["Z"], 800)
         self.assertEqual(self.fake.positions["Y"], -round(5.0 * 200 * 8 * (534 / 20) / 360))
-        self.assertEqual(self.fake.servo_us, 1520)
+        self.assertEqual(self.fake.servo_us, 1580)
         self.assertAlmostEqual(self.ctrl.state.pos_x, 2.0)
         self.assertAlmostEqual(self.ctrl.state.pos_z, 2.0)
         self.assertAlmostEqual(self.ctrl.state.pos_y, -5.0)
@@ -61,15 +61,15 @@ class JogBenchBackendTest(unittest.TestCase):
         self.ctrl.execute_command("us 1900")
         self.assertEqual(self.fake.servo_us, 1900)
         self.ctrl.execute_command("deg 0")
-        self.assertEqual(self.fake.servo_us, 500)
+        self.assertEqual(self.fake.servo_us, 820)  # Clamped to safe mechanical outward bound
         self.ctrl.execute_command("rev y 1")
         self.assertEqual(self.fake.positions["Y"], 1600)
         self.ctrl.handle_key("+")  # 600 -> 700 mA
         self.assertEqual(self.fake.theta_rms_ma, 700)
         self.ctrl.execute_command("curr 900")
         self.assertEqual(self.fake.theta_rms_ma, 900)
-        self.ctrl.handle_key(".")  # 180 -> 190
-        self.assertEqual(self.ctrl.state.sg_threshold, 190)
+        self.ctrl.handle_key(".")  # 140 -> 150
+        self.assertEqual(self.ctrl.state.sg_threshold, 150)
         self.ctrl.execute_command("thr 155")
         self.assertEqual(self.ctrl.state.sg_threshold, 155)
         self.assertTrue(self.ctrl.state.sg_watch)  # Live SG Watch is ON by default in bench mode
@@ -86,8 +86,26 @@ class JogBenchBackendTest(unittest.TestCase):
     def test_hud_renders_cleanly(self):
         hud = jog.render_hud(self.ctrl)
         self.assertIn("CARVER MANUAL JOG", hud)
-        self.assertIn("1500 us", hud)
+        self.assertIn("1560 us", hud)
         self.assertIn("SG=270", hud)
+
+    def test_soft_bounds_enforce_baseplate_floor_and_coupled_r_servo(self):
+        self.ctrl.execute_command("zero")
+        self.assertTrue(self.ctrl.state.soft_bounds_enabled)
+
+        # Trying to drop past -100.0 mm baseplate floor is blocked
+        info_z = self.ctrl.jog_axis("h", -101.0)
+        self.assertIn("SOFT LIMIT BLOCKED", info_z)
+        self.assertAlmostEqual(self.ctrl.state.pos_z, 0.0)
+
+        # Outward servo (820 us) allows X=+160 mm...
+        self.ctrl.set_servo_us(820)
+        self.ctrl.jog_axis("r", 160.0)
+        self.assertAlmostEqual(self.ctrl.state.pos_x, 160.0)
+        # ...but rotating servo inward (2240 us, r_max=146 mm) at X=160 mm is blocked!
+        info_s = self.ctrl.set_servo_us(2240)
+        self.assertIn("SERVO BLOCKED", info_s)
+        self.assertEqual(self.ctrl.state.servo_us, 820)
         self.assertIn("UART=0x21", hud)
 
     def test_limit_rejection_reports_status_without_advancing_position(self):

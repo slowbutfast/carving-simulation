@@ -74,7 +74,7 @@ You can also open any `.ino` file directly in the Arduino IDE, select **Arduino 
 3. **Why `$32=0` (spindle mode, not laser mode).** Laser mode (`$32=1`) drops PWM on `G0`, `G4` and idle. Spindle mode (`$32=0`) holds the D13 MG90D-270 pulse (`M3 S<0..1000>` → `500–2500 µs` via `writeMicroseconds()`) through `G0`, `G4` and idle so the cutter stays at its commanded neutral angle.
 4. **Additional `carver_r4` EEPROM settings & diagnostics:**
    - `$3` — step direction invert bitmask (`bit 0=X`, `bit 1=Y`, `bit 2=Z`; default `0`, Z verified `+Z` = UP), automatically written by `machine.grbl_settings` once measured in `machine_calibration.json`.
-   - `$140` — pure-UART `SG_RESULT` stall trip threshold (`0–510`, bench-verified default **`180`**).
+   - `$140` — pure-UART `SG_RESULT` stall trip threshold (`0–510`, bench-verified default **`140`**).
    - `$141` — Theta homing RMS current (`mA`, default `400`).
    - `$142` — Theta run RMS current (`mA`, default `600`).
    - `$143` — stall homing startup grace window (`ms`, default `300`).
