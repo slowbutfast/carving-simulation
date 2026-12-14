@@ -11,6 +11,7 @@
  *   <number>   Set SG_TRIP_THRESHOLD live (e.g. "95")
  *   + / -      Nudge threshold by +10 / -10
  *   c <mA>     Set TMC2209 RMS current live (e.g. "c 400")
+ *   f <speed>  Set stepping speed live in steps/s (e.g. "f 2080")
  *   s          Toggle motor pause / resume
  */
 
@@ -30,8 +31,8 @@
 TMC2209Stepper driverY(&Serial1, R_SENSE, DRIVER_ADDR);
 AccelStepper stepperY(AccelStepper::DRIVER, Y_STEP_PIN, Y_DIR_PIN);
 
-const float TEST_SPEED = 1600.0f;
-uint16_t sgTripThreshold = 110;
+float testSpeed = 2600.0f; // Bench-verified Theta stall homing speed (steps/s)
+uint16_t sgTripThreshold = 180; // Bench-verified SG_RESULT trip threshold @ 2600 steps/s
 uint16_t currentRmsMa = 600;
 int spinDir = 1;
 bool running = true;
@@ -43,7 +44,8 @@ String inputBuf;
 
 void reverseAndStart(int newDirection) {
   spinDir = newDirection;
-  stepperY.setSpeed(TEST_SPEED * spinDir);
+  stepperY.setMaxSpeed(testSpeed);
+  stepperY.setSpeed(testSpeed * spinDir);
   spinStartMs = millis(); // Reset 300ms startup/reversal grace window
   Serial.print(">>> STALL DETECTED (UART)! Reversing -> ");
   Serial.println(spinDir == 1 ? "FORWARD (+)" : "REVERSE (-)");
@@ -83,6 +85,17 @@ void handleSerialInput() {
         Serial.print(currentRmsMa);
         Serial.println(" mA");
       }
+    } else if ((inputBuf[0] == 'f' || inputBuf[0] == 'F') && inputBuf.length() > 2) {
+      float spd = inputBuf.substring(2).toFloat();
+      if (spd >= 400.0f && spd <= 6000.0f) {
+        testSpeed = spd;
+        stepperY.setMaxSpeed(testSpeed);
+        stepperY.setSpeed(testSpeed * spinDir);
+        spinStartMs = millis();
+        Serial.print("Speed = ");
+        Serial.print(testSpeed, 0);
+        Serial.println(" steps/s");
+      }
     } else {
       int val = inputBuf.toInt();
       if (val > 0 && val <= 510) {
@@ -112,13 +125,13 @@ void setup() {
 
   if (driverY.version() == 0x21) {
     Serial.println("UART OK (0x21) - Pure UART stall-reverse active (no DIAG wire).");
-    Serial.println("Commands: <thresh>, +, -, c <mA>, s (pause/resume)");
+    Serial.println("Commands: <thresh>, +, -, c <mA>, f <steps/s>, s (pause/resume)");
   } else {
     Serial.print("UART FAILED. Read: 0x");
     Serial.println(driverY.version(), HEX);
   }
 
-  stepperY.setMaxSpeed(TEST_SPEED);
+  stepperY.setMaxSpeed(testSpeed);
   reverseAndStart(1);
 }
 
@@ -146,7 +159,9 @@ void loop() {
       Serial.print("  thresh=");
       Serial.print(sgTripThreshold);
       Serial.print("  rms_mA=");
-      Serial.println(currentRmsMa);
+      Serial.print(currentRmsMa);
+      Serial.print("  spd=");
+      Serial.println(testSpeed, 0);
     }
 
     if (sg < sgTripThreshold) {

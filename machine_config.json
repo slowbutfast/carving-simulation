@@ -78,9 +78,10 @@
       "address": {"value": 0, "verified": false, "source": "MS1/MS2 address 0b00 (no jumpers)"},
       "homing_irun": {"value": 8, "verified": false, "source": "host TMC2209 register fallback; Uno R4 firmware uses homing_rms_ma"},
       "run_irun": {"value": 31, "verified": false, "source": "host TMC2209 register fallback; Uno R4 firmware uses run_rms_ma"},
-      "sgthrs": {"value": 55, "verified": false, "source": "equivalent StallGuard4 SGTHRS for SG_RESULT <= 110 (2 * 55)"},
+      "sgthrs": {"value": 90, "verified": false, "source": "equivalent StallGuard4 SGTHRS for SG_RESULT <= 180 (2 * 90)"},
       "tcoolthrs": {"value": 1048575, "verified": false, "source": "0xFFFFF enables StallGuard4 at all speeds (TCOOLTHRS >= TSTEP)"},
-      "sg_trip_threshold": {"value": 110, "verified": false, "source": "pure-UART SG_RESULT trip threshold (0-510); tune with bench_stall_uart.ino"},
+      "sg_trip_threshold": {"value": 180, "verified": true, "source": "bench-verified with bench_stall_uart.ino on Uno R4 WiFi at 2600 steps/s (2026-12-13)"},
+      "stall_speed_steps_s": {"value": 2600, "verified": true, "source": "bench-verified Theta pure-UART stall homing speed on Uno R4 WiFi (2026-12-13)"},
       "homing_rms_ma": {"value": 400, "verified": false, "source": "reduced Theta RMS current during pure-UART stall homing"},
       "run_rms_ma": {"value": 600, "verified": false, "source": "normal Theta RMS current during carving"}
     },

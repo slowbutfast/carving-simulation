@@ -296,12 +296,12 @@ class JogController:
         self.state.last_info = f"Theta TMC2209 current -> {clamped} mA RMS"
         return self.state.last_info
 
-    def run_stall_probe(self, threshold: int = 110, max_steps: int = 4800) -> str:
+    def run_stall_probe(self, threshold: int = 180, max_steps: int = 4800, speed: float = 2600.0) -> str:
         if self.mode != "bench" or self.bench is None:
             self.state.last_info = "Stall probe is bench_calibrate only (use $H on carver_r4)"
             return self.state.last_info
         res = self.bench.stall_test(
-            min(self.state.speed, 1600.0), threshold, max_steps, self.state.theta_rms_ma
+            speed, threshold, max_steps, self.state.theta_rms_ma
         )
         self.state.last_sg = res.get("sg")
         self.state.last_info = (
@@ -402,9 +402,10 @@ class JogController:
         if cmd == "curr" and len(parts) == 2:
             return self.set_theta_current_ma(int(round(float(parts[1]))))
         if cmd == "stall":
-            thr = int(parts[1]) if len(parts) >= 2 else 110
+            thr = int(parts[1]) if len(parts) >= 2 else 180
             max_st = int(parts[2]) if len(parts) >= 3 else 4800
-            return self.run_stall_probe(threshold=thr, max_steps=max_st)
+            spd = float(parts[3]) if len(parts) >= 4 else 2600.0
+            return self.run_stall_probe(threshold=thr, max_steps=max_st, speed=spd)
         if cmd == "zero":
             self.state.pos_x = self.state.pos_y = self.state.pos_z = 0.0
             if self.mode == "grbl":

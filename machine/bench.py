@@ -451,8 +451,8 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     stall = sub.add_parser("stall", help="run pure-UART Y stall probe")
     stall.add_argument("--port", required=True)
     stall.add_argument("--baud", type=int, default=115200)
-    stall.add_argument("--speed", type=float, default=1200.0)
-    stall.add_argument("--threshold", type=int, default=110)
+    stall.add_argument("--speed", type=float, default=2600.0)
+    stall.add_argument("--threshold", type=int, default=180)
     stall.add_argument("--max-steps", type=int, default=4800)
     stall.add_argument("--rms-ma", type=int, default=400)
 

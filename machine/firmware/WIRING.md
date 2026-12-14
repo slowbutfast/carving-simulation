@@ -34,7 +34,7 @@ All four physical endstop parts wire onto the two switch inputs (`Switch_SS-5GL:
 
 - Connect Uno R4 WiFi **`D0` (`Serial1` RX)** directly to the `Y` TMC2209's **`PDN_UART`** pin.
 - Connect Uno R4 WiFi **`D1` (`Serial1` TX)** to the same **`PDN_UART`** pin through a **1 kΩ** series resistor (single-wire half-duplex UART).
-- **Leave `DIAG` unplugged:** `carver_r4` homes `theta` (`Y`) alone (while `X` and `Z` are stationary) and polls **`SG_RESULT`** over `Serial1` every `15 ms` (threshold `$140`, homing current `$141`, run current `$142`). Dropping the `DIAG` wire avoids clone solder-pad quirks and floating-pin noise, and eliminates any external USB-to-serial adapter.
+- **Leave `DIAG` unplugged:** `carver_r4` homes `theta` (`Y`) alone (while `X` and `Z` are stationary) and polls **`SG_RESULT`** over `Serial1` every `15 ms` (bench-verified defaults: threshold `$140 = 180`, homing speed `$145 = 2600 steps/s`, homing current `$141 = 400 mA`, run current `$142 = 600 mA`). Dropping the `DIAG` wire avoids clone solder-pad quirks and floating-pin noise, and eliminates any external USB-to-serial adapter.
 - Address jumpers: no MS1/MS2 jumpers gives UART address `0b00` (`0`), matching `machine.tmc2209.address`.
 
 ## Servo (MG90D-270)

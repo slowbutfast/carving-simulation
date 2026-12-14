@@ -284,8 +284,8 @@ void processCommand(String line) {
     Serial.println(thetaRmsMa);
     Serial.println("ok");
   } else if (cmd == "STALLTEST") {
-    float spd = 1200.0f;
-    uint16_t thr = 110;
+    float spd = 2600.0f;
+    uint16_t thr = 180;
     long maxSt = 4800;
     uint16_t rms = 400;
     sscanf(rest.c_str(), "%f %hu %ld %hu", &spd, &thr, &maxSt, &rms);

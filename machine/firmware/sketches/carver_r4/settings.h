@@ -8,7 +8,7 @@
 #include "config.h"
 
 constexpr uint32_t SETTINGS_MAGIC   = 0x43525634UL; // "CRV4"
-constexpr uint16_t SETTINGS_VERSION = 1;
+constexpr uint16_t SETTINGS_VERSION = 2;
 
 struct CarverSettings {
   uint32_t magic;
@@ -28,12 +28,13 @@ struct CarverSettings {
   float    maxRate[NUM_AXES];      // $110, $111, $112 (units/min)
   float    accel[NUM_AXES];        // $120, $121, $122 (units/s^2)
   float    maxTravel[NUM_AXES];    // $130, $131, $132 (mm, deg, mm)
-  // Uno R4 pure-UART TMC2209 Theta homing settings ($140..$144)
-  uint16_t sgTripThreshold;    // $140 0..510 (default 110)
+  // Uno R4 pure-UART TMC2209 Theta homing settings ($140..$145)
+  uint16_t sgTripThreshold;    // $140 0..510 (bench-verified: 180 @ 2600 steps/s)
   uint16_t homingRmsMa;        // $141 mA during Y homing (default 400)
   uint16_t runRmsMa;           // $142 mA during run (default 600)
   uint16_t stallGraceMs;       // $143 startup grace window ms (default 300)
   uint8_t  thetaHomingMode;    // $144 0=pure-UART SG_RESULT, 1=D10 switch fallback
+  float    thetaStallSpeed;    // $145 Theta pure-UART homing speed in steps/s (bench-verified: 2600)
   uint32_t checksum;
 };
 
@@ -84,11 +85,12 @@ public:
     data.maxTravel[AXIS_Y] = 340.0f;
     data.maxTravel[AXIS_Z] = 160.491f;
 
-    data.sgTripThreshold = 110;
+    data.sgTripThreshold = 180;
     data.homingRmsMa = 400;
     data.runRmsMa = 600;
     data.stallGraceMs = 300;
     data.thetaHomingMode = 0;
+    data.thetaStallSpeed = 2600.0f;
     data.checksum = computeChecksum(data);
   }
 
@@ -142,6 +144,7 @@ public:
       case 142: if (val < 100.0f || val > 2000.0f) return false; data.runRmsMa = (uint16_t)lroundf(val); break;
       case 143: if (val < 0.0f || val > 2000.0f) return false; data.stallGraceMs = (uint16_t)lroundf(val); break;
       case 144: data.thetaHomingMode = (val != 0.0f) ? 1 : 0; break;
+      case 145: if (val < 200.0f || val > 8000.0f) return false; data.thetaStallSpeed = val; break;
       default:  return false;
     }
     save();
@@ -177,5 +180,6 @@ public:
     out.print("$142="); out.println(data.runRmsMa);
     out.print("$143="); out.println(data.stallGraceMs);
     out.print("$144="); out.println(data.thetaHomingMode);
+    out.print("$145="); out.println(data.thetaStallSpeed, 3);
   }
 };

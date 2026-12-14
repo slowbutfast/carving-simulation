@@ -126,9 +126,8 @@ private:
     int32_t maxSeek = (int32_t)lroundf((s.maxTravel[AXIS_Y] + 20.0f) * s.stepsPerUnit[AXIS_Y]);
     int32_t pullOff = (int32_t)lroundf(s.homingPullOff * s.stepsPerUnit[AXIS_Y]);
 
-    // Homing step rate for StallGuard4 (sweet spot ~800..1600 steps/s at 1/8)
-    float stepsPerSec = (s.homingSeek / 60.0f) * s.stepsPerUnit[AXIS_Y];
-    stepsPerSec = constrain(stepsPerSec, 600.0f, 1800.0f);
+    // Dedicated bench-tuned Theta StallGuard4 step rate ($145, default 2600 steps/s)
+    float stepsPerSec = constrain(s.thetaStallSpeed, 200.0f, 8000.0f);
     uint32_t stepIntervalUs = (uint32_t)(1000000.0f / stepsPerSec);
 
     tmc.prepareForHoming(s.homingRmsMa);
