@@ -56,25 +56,27 @@ class StallTunerTest(unittest.TestCase):
         tuner.handle_key(" ")  # pause
         tuner.execute_command("f 2500")
         tuner.execute_command("c 400")
+        tuner.execute_command("w 300")
         tuner.execute_command("165")
         self.assertEqual(
             fake.sent,
-            ["190\n", "189\n", "f 2700\n", "c 550\n", "s\n", "f 2500\n", "c 400\n", "165\n"],
+            ["190\n", "189\n", "f 2700\n", "c 550\n", "s\n", "f 2500\n", "c 400\n", "w 300\n", "165\n"],
         )
         self.assertFalse(tuner.handle_key("q"))
 
     def test_hud_and_meter_render_cleanly(self):
         fake = _FakeStallSerial(
             [
-                b"SG=250  thresh=180  rms_mA=600  spd=2500  ver=0x21\r\n",
-                b"SG=0  thresh=180  rms_mA=600  spd=2500  ver=0x00\r\n",
+                b"SG=250  avgSG=242  win=300  thresh=180  rms_mA=600  spd=2500  ver=0x21\r\n",
+                b"SG=0  avgSG=0  win=300  thresh=180  rms_mA=600  spd=2500  ver=0x00\r\n",
             ]
         )
         tuner = stall_tuner.StallTuner(fake, port_label="fake-port")
         tuner.consume_line(fake.readline().decode())
         hud = stall_tuner.render_hud(tuner)
         self.assertIn("THETA PURE-UART STALL TUNER", hud)
-        self.assertIn("250 / 510", hud)
+        self.assertIn("242 / 510", hud)
+        self.assertIn("300 ms avg", hud)
         self.assertIn("OK (0x21)", hud)
         self.assertIn("^ thr=180", hud)
         self.assertIn("|", hud)

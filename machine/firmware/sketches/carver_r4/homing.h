@@ -136,6 +136,7 @@ private:
     unsigned long startMs = millis();
     unsigned long lastPollMs = startMs;
     bool stalled = false;
+    uint8_t streak = 0;
 
     for (int32_t i = 0; i < maxSeek; ++i) {
       if (checkSerialReset()) {
@@ -148,10 +149,17 @@ private:
       unsigned long now = millis();
       if (now - startMs > s.stallGraceMs && now - lastPollMs >= 15) {
         lastPollMs = now;
-        uint16_t sg = tmc.readSgResult();
-        if (sg < s.sgTripThreshold) {
-          stalled = true;
-          break;
+        bool valid = false;
+        uint16_t sg = tmc.readSgResult(&valid);
+        if (valid) {
+          if (sg < s.sgTripThreshold) {
+            if (++streak >= 2) {
+              stalled = true;
+              break;
+            }
+          } else {
+            streak = 0;
+          }
         }
       }
     }

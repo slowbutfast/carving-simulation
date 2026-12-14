@@ -23,11 +23,13 @@ SG_MAX = 510
 METER_WIDTH = 50
 
 _TELEMETRY_RE = re.compile(
-    r"SG=(\d+)\s+thresh=(\d+)\s+rms_mA=(\d+)(?:\s+spd=(\d+(?:\.\d+)?))?(?:\s+ver=(0x[0-9A-Fa-f]+))?"
+    r"SG=(\d+)(?:\s+avgSG=(\d+))?(?:\s+win=(\d+))?\s+thresh=(\d+)\s+rms_mA=(\d+)"
+    r"(?:\s+spd=(\d+(?:\.\d+)?))?(?:\s+ver=(0x[0-9A-Fa-f]+))?"
 )
 _THRESH_RE = re.compile(r"SG_TRIP_THRESHOLD\s*=\s*(\d+)")
 _RMS_RE = re.compile(r"RMS current\s*=\s*(\d+)")
 _SPD_RE = re.compile(r"Speed\s*=\s*(\d+(?:\.\d+)?)")
+_WIN_RE = re.compile(r"Avg window\s*=\s*(\d+)")
 
 
 @dataclass
@@ -36,6 +38,8 @@ class StallTunerState:
     running: bool = True
     direction: str = "FORWARD (+)"
     sg: int | None = None
+    avg_sg: int | None = None
+    window_ms: int = 250
     sg_min: int | None = None
     sg_max: int | None = None
     threshold: int = 180
@@ -83,11 +87,14 @@ class StallTuner:
         if m:
             sg = int(m.group(1))
             self.state.sg = sg
-            self.state.threshold = int(m.group(2))
-            self.state.rms_ma = int(m.group(3))
-            if m.group(4) is not None:
-                self.state.speed = float(m.group(4))
-            ver_hex = m.group(5)
+            self.state.avg_sg = int(m.group(2)) if m.group(2) is not None else None
+            if m.group(3) is not None:
+                self.state.window_ms = int(m.group(3))
+            self.state.threshold = int(m.group(4))
+            self.state.rms_ma = int(m.group(5))
+            if m.group(6) is not None:
+                self.state.speed = float(m.group(6))
+            ver_hex = m.group(7)
             if ver_hex is not None:
                 ver_int = int(ver_hex, 16)
                 if ver_int == 0x21:
@@ -147,6 +154,12 @@ class StallTuner:
             self.state.last_event = line
             return True
 
+        wm = _WIN_RE.search(line)
+        if wm:
+            self.state.window_ms = int(wm.group(1))
+            self.state.last_event = line
+            return True
+
         self.state.last_event = line
         return True
 
@@ -179,6 +192,12 @@ class StallTuner:
         self.send_raw(f"c {clamped}")
         self.state.last_event = f"Sent current -> {clamped} mA RMS"
 
+    def set_window_ms(self, window_ms: int) -> None:
+        clamped = max(30, min(600, int(window_ms)))
+        self.state.window_ms = clamped
+        self.send_raw(f"w {clamped}")
+        self.state.last_event = f"Sent avg window -> {clamped} ms"
+
     def handle_key(self, key: str) -> bool:
         """Handle one live keypress; return ``False`` to quit."""
 
@@ -204,6 +223,10 @@ class StallTuner:
             self.set_current(self.state.rms_ma + 50)
         elif key in ("v", "V"):
             self.set_current(self.state.rms_ma - 50)
+        elif key in (".", ">"):
+            self.set_window_ms(self.state.window_ms + 30)
+        elif key in (",", "<"):
+            self.set_window_ms(self.state.window_ms - 30)
         elif key in ("r", "R"):
             self.state.reset_stats()
         else:
@@ -222,6 +245,8 @@ class StallTuner:
             self.set_speed(float(parts[1]))
         elif head in ("c", "curr", "ma") and len(parts) == 2:
             self.set_current(int(round(float(parts[1]))))
+        elif head in ("w", "win", "window") and len(parts) == 2:
+            self.set_window_ms(int(round(float(parts[1]))))
         elif head == "s":
             self.send_raw("s")
         elif head.isdigit():
@@ -256,25 +281,27 @@ def render_hud(tuner: StallTuner, *, clear_screen: bool = False) -> str:
     sg_str = f"{st.sg:3d}" if st.sg is not None else "---"
     min_str = f"{st.sg_min:3d}" if st.sg_min is not None else "---"
     max_str = f"{st.sg_max:3d}" if st.sg_max is not None else "---"
-    avg_str = f"{st.sg_avg:5.1f}" if st.sg_avg is not None else "  ---"
-    bar, pointer = render_meter(st.sg, st.threshold)
-    flag = " [BELOW THR!]" if (st.sg is not None and st.sg < st.threshold) else ""
+    shown_avg = st.avg_sg if st.avg_sg is not None else (int(round(st.sg_avg)) if st.sg_avg is not None else None)
+    avg_str = f"{shown_avg:3d}" if shown_avg is not None else "---"
+    bar, pointer = render_meter(shown_avg if shown_avg is not None else st.sg, st.threshold)
+    flag = " [BELOW THR!]" if (shown_avg is not None and shown_avg < st.threshold) else ""
 
     lines = [
         "====================================================================",
         f"  THETA PURE-UART STALL TUNER   [{st.port_label}]",
         "====================================================================",
         f"  State:      {state_str:<26} UART: {st.uart_status}",
-        f"  SG_RESULT:  {sg_str} / {SG_MAX}   (min={min_str}  avg={avg_str}  max={max_str}){flag}",
+        f"  Avg SG:     {avg_str} / {SG_MAX} ({st.window_ms:3d} ms avg)  |  Raw={sg_str}  min={min_str}  max={max_str}{flag}",
         f"  Meter:      {bar}",
         f"              {pointer}",
-        f"  Settings:   Threshold={st.threshold:<3d}  |  Speed={st.speed:4.0f} steps/s  |  Current={st.rms_ma:4d} mA",
+        f"  Settings:   Thr={st.threshold:<3d} | Win={st.window_ms:3d}ms | Spd={st.speed:4.0f} st/s | Curr={st.rms_ma:4d} mA",
         f"  Stalls:     {st.stalls}",
         "--------------------------------------------------------------------",
         "  + / -   : Threshold +/-10     |  ] / [   : Speed +/-100 steps/s",
         "  } / {   : Threshold +/-1      |  C / V   : Current +/-50 mA RMS",
-        "  SPACE   : Pause / Resume      |  R       : Reset min/max/stalls",
-        "  :       : Exact value (165, f 2500, c 400)  |  Q / Esc : Quit",
+        "  . / ,   : Avg window +/-30ms  |  SPACE   : Pause / Resume",
+        "  R       : Reset stats         |  :       : Exact (180, w 300, f 2500)",
+        "  Q / Esc : Quit",
         "--------------------------------------------------------------------",
         f"  Event:  {st.last_event}",
     ]

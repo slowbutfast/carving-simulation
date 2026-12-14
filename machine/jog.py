@@ -48,6 +48,7 @@ class JogState:
     theta_rms_ma: int = 600
     sg_threshold: int = 180
     sg_watch: bool = True
+    y_moving: bool = False
     last_sg: int | None = None
     min_sg: int | None = None
     uart_ver: int | None = None
@@ -289,10 +290,13 @@ class JogController:
 
         if self.mode != "bench" or self.bench is None:
             return None
-        sg, ver = self.bench.read_sg()
+        info = self.bench.read_sg_info()
+        sg = info["sg"]
         self.state.last_sg = sg
-        self.state.uart_ver = ver
-        self.state.min_sg = sg if self.state.min_sg is None else min(self.state.min_sg, sg)
+        self.state.uart_ver = info["ver"]
+        self.state.y_moving = bool(info["moving"])
+        if self.state.y_moving:
+            self.state.min_sg = sg if self.state.min_sg is None else min(self.state.min_sg, sg)
         return sg
 
     def set_theta_current_ma(self, ma: int) -> str:
@@ -308,16 +312,30 @@ class JogController:
         self.state.last_info = f"Theta TMC2209 current -> {clamped} mA RMS"
         return self.state.last_info
 
-    def run_stall_probe(self, threshold: int = 180, max_steps: int = 4800, speed: float = 2600.0) -> str:
+    def set_sg_threshold(self, value: int) -> str:
+        clamped = max(1, min(510, int(value)))
+        if self.mode == "bench" and self.bench is not None:
+            replies = self.bench.command(f"SGTHR {clamped}")
+            for line in replies:
+                if line.startswith("SGTHR "):
+                    clamped = int(line.split()[1])
+        else:
+            self._grbl_cmd(f"$140={clamped}")
+        self.state.sg_threshold = clamped
+        self.state.last_info = f"Theta stall threshold -> {clamped}"
+        return self.state.last_info
+
+    def run_stall_probe(
+        self, threshold: int | None = None, max_steps: int = 4800, speed: float = 2600.0
+    ) -> str:
         if self.mode != "bench" or self.bench is None:
             self.state.last_info = "Stall probe is bench_calibrate only (use $H on carver_r4)"
             return self.state.last_info
-        res = self.bench.stall_test(
-            speed, threshold, max_steps, self.state.theta_rms_ma
-        )
+        thr = self.state.sg_threshold if threshold is None else int(threshold)
+        res = self.bench.stall_test(speed, thr, max_steps, self.state.theta_rms_ma)
         self.state.last_sg = res.get("sg")
         self.state.last_info = (
-            f"StallTest @{self.state.theta_rms_ma}mA (thr={threshold}): "
+            f"StallTest @{self.state.theta_rms_ma}mA (thr={thr}): "
             f"stalled={res.get('stalled')} steps={res.get('steps')} SG={res.get('sg')}"
         )
         return self.state.last_info
@@ -377,6 +395,10 @@ class JogController:
             self.set_theta_current_ma(self.state.theta_rms_ma - 100)
         elif key in ("+", "="):
             self.set_theta_current_ma(self.state.theta_rms_ma + 100)
+        elif key in (",", "<"):
+            self.set_sg_threshold(self.state.sg_threshold - 10)
+        elif key in (".", ">"):
+            self.set_sg_threshold(self.state.sg_threshold + 10)
         elif key in ("t", "T"):
             self.run_stall_probe()
         else:
@@ -413,8 +435,10 @@ class JogController:
             return self.state.last_info
         if cmd == "curr" and len(parts) == 2:
             return self.set_theta_current_ma(int(round(float(parts[1]))))
+        if cmd in ("thr", "thresh", "sgthr") and len(parts) == 2:
+            return self.set_sg_threshold(int(round(float(parts[1]))))
         if cmd == "stall":
-            thr = int(parts[1]) if len(parts) >= 2 else 180
+            thr = int(parts[1]) if len(parts) >= 2 else self.state.sg_threshold
             max_st = int(parts[2]) if len(parts) >= 3 else 4800
             spd = float(parts[3]) if len(parts) >= 4 else 2600.0
             return self.run_stall_probe(threshold=thr, max_steps=max_st, speed=spd)
@@ -450,7 +474,12 @@ def render_hud(ctrl: JogController, *, clear_screen: bool = False) -> str:
     min_str = f"{st.min_sg:3d}" if st.min_sg is not None else "---"
     ver_str = f"0x{st.uart_ver:02X}" if st.uart_ver is not None else "----"
     watch_str = "LIVE" if st.sg_watch else "off "
-    sg_flag = " [STALL!]" if (st.last_sg is not None and st.last_sg < st.sg_threshold) else ""
+    if not st.y_moving:
+        sg_flag = " (idle)"
+    elif st.last_sg is not None and st.last_sg < st.sg_threshold:
+        sg_flag = " [STALL!]"
+    else:
+        sg_flag = " (moving)"
     lines = [
         "====================================================================",
         f"  CARVER MANUAL JOG   [{st.mode} | {st.port_label}]",
@@ -464,9 +493,10 @@ def render_hud(ctrl: JogController, *, clear_screen: bool = False) -> str:
         "  A/D or <-/-> : X (r)  - / +  |  1 2 3 4 : Step size (fine->coarse)",
         "  J / L        : Y (th) - / +  |  [ / ]   : Speed slower / faster",
         "  W/S or Up/Dn : Z (h)  + / -  |  - / +   : Theta torque (mA +/-100)",
-        "  Q / E        : Servo  - / +  |  G / T   : Live SG Watch / StallTest",
-        "  C / M        : Center / Mot  |  :       : Cmd (rev y 5, curr 800)",
-        "  SPACE        : E-STOP (0x18) |  P / K   : Poll all / Quit",
+        "  Q / E        : Servo  - / +  |  , / .   : SG threshold -/+10",
+        "  C / M        : Center / Mot  |  G / T   : Live SG Watch / StallTest",
+        "  SPACE        : E-STOP (0x18) |  :       : Cmd (thr 160, curr 800)",
+        "  P            : Poll all      |  K / Esc : Quit",
         "--------------------------------------------------------------------",
         f"  Status: {st.last_info}",
     ]

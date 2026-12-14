@@ -48,6 +48,7 @@ bool yMoving = false;
 int8_t yLastMoveDir = 0;
 unsigned long yMoveStartMs = 0;
 unsigned long yLastSgPollMs = 0;
+uint8_t yStallStreak = 0;
 uint16_t sgTripThreshold = 180;               // Bench-verified Theta UART stall threshold @ 2600 steps/s
 float maxSpeed = 2600.0f;
 float accel = 6000.0f;
@@ -123,20 +124,31 @@ void monitorLimits() {
       yLastMoveDir = yDir;
       yMoveStartMs = now;
       yLastSgPollMs = now;
+      yStallStreak = 0;
     } else if (uartHealthy &&
                (now - yMoveStartMs) >= 300 &&
                (now - yLastSgPollMs) >= 15 &&
-               fabsf(stepperY.speed()) >= 1200.0f) {
+               fabsf(stepperY.speed()) >= max(2000.0f, maxSpeed * 0.85f)) {
       yLastSgPollMs = now;
+      stepperY.run();
       uint16_t sg = driverY.SG_RESULT();
-      if (sg < sgTripThreshold) {
-        limitBlockedDir[1] = yDir;
-        stepperY.setCurrentPosition(stepperY.currentPosition());
-        yMoving = false;
+      stepperY.run();
+      if (!driverY.CRCerror) {
+        if (sg < sgTripThreshold) {
+          if (++yStallStreak >= 5) { // 5 x 15 ms = 75 ms sustained stall at cruise speed
+            limitBlockedDir[1] = yDir;
+            stepperY.setCurrentPosition(stepperY.currentPosition());
+            yMoving = false;
+            yStallStreak = 0;
+          }
+        } else {
+          yStallStreak = 0;
+        }
       }
     }
   } else {
     yMoving = false;
+    yStallStreak = 0;
   }
 }
 
@@ -162,7 +174,8 @@ void applySpeedConfig() {
   stepperX.setMaxSpeed(maxSpeed);
   stepperX.setAcceleration(accel);
   stepperY.setMaxSpeed(maxSpeed);
-  stepperY.setAcceleration(accel);
+  // Gentler acceleration cap on Theta (Y) so the orbit drum ramps smoothly without slipping
+  stepperY.setAcceleration(min(accel, 3000.0f));
   stepperZ.setMaxSpeed(maxSpeed);
   stepperZ.setAcceleration(accel);
 }
@@ -218,29 +231,46 @@ void runStallTest(float speed, uint16_t thresh, long maxSteps, uint16_t rmsMa) {
   }
   driverY.rms_current(rmsMa);
   driverY.en_spreadCycle(false);
-  stepperY.setMaxSpeed(fabsf(speed));
-  stepperY.setSpeed(speed);
-
+  float targetSpd = fabsf(speed);
+  long signedSteps = (speed >= 0.0f) ? labs(maxSteps) : -labs(maxSteps);
   long startPos = stepperY.currentPosition();
+  stepperY.setCurrentPosition(startPos);
+  stepperY.setMaxSpeed(targetSpd);
+  stepperY.setAcceleration(min(accel, 3000.0f));
+  stepperY.move(signedSteps);
+
   unsigned long startMs = millis();
   unsigned long lastPollMs = startMs;
   bool stalled = false;
   uint16_t lastSg = 510;
+  uint8_t streak = 0;
 
-  while (labs(stepperY.currentPosition() - startPos) < labs(maxSteps)) {
+  while (stepperY.distanceToGo() != 0) {
     if (checkAbort()) break;
-    stepperY.runSpeed();
+    stepperY.run();
     unsigned long now = millis();
-    if (now - startMs > 300 && now - lastPollMs >= 15) {
+    if (now - startMs > 300 &&
+        now - lastPollMs >= 15 &&
+        fabsf(stepperY.speed()) >= targetSpd * 0.85f) {
       lastPollMs = now;
-      lastSg = driverY.SG_RESULT();
-      if (lastSg < thresh) {
-        stalled = true;
-        break;
+      stepperY.run();
+      uint16_t sg = driverY.SG_RESULT();
+      stepperY.run();
+      if (!driverY.CRCerror) {
+        lastSg = sg;
+        if (sg < thresh) {
+          if (++streak >= 2) {
+            stalled = true;
+            break;
+          }
+        } else {
+          streak = 0;
+        }
       }
     }
   }
-  stepperY.setSpeed(0);
+  stepperY.setCurrentPosition(stepperY.currentPosition());
+  applySpeedConfig();
   driverY.rms_current(thetaRmsMa);
 
   long moved = labs(stepperY.currentPosition() - startPos);
@@ -380,13 +410,14 @@ void processCommand(String line) {
     Serial.println("ok");
   } else if (cmd == "SG") {
     uint8_t ver = driverY.version();
-    uartHealthy = (ver == 0x21);
+    uartHealthy = (!driverY.CRCerror && ver == 0x21);
     uint16_t sg = uartHealthy ? driverY.SG_RESULT() : 0;
     Serial.print("SG="); Serial.print(sg);
     Serial.print(" VER=0x");
     if (ver < 0x10) Serial.print('0');
     Serial.print(ver, HEX);
-    Serial.print(" RMS="); Serial.println(thetaRmsMa);
+    Serial.print(" RMS="); Serial.print(thetaRmsMa);
+    Serial.print(" MOV="); Serial.println(stepperY.distanceToGo() != 0 ? 1 : 0);
     Serial.println("ok");
   } else if (cmd == "CURR") {
     if (!uartHealthy) {

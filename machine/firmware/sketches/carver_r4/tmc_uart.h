@@ -53,9 +53,12 @@ public:
     driver.rms_current(runRmsMa);
   }
 
-  uint16_t readSgResult() {
-    lastSg = driver.SG_RESULT();
-    return lastSg;
+  uint16_t readSgResult(bool* validOut = nullptr) {
+    uint16_t val = driver.SG_RESULT();
+    bool ok = !driver.CRCerror;
+    if (validOut != nullptr) *validOut = ok;
+    if (ok) lastSg = val;
+    return val;
   }
 
   bool isHealthy() const { return healthy; }

@@ -162,11 +162,20 @@ class BenchClient:
         return int(us)
 
     def read_sg(self) -> tuple[int, int]:
+        info = self.read_sg_info()
+        return info["sg"], info["ver"]
+
+    def read_sg_info(self) -> dict[str, int]:
         replies = self.command("SG")
         for line in replies:
             if line.startswith("SG="):
                 tokens = dict(tok.split("=", 1) for tok in line.split() if "=" in tok)
-                return int(tokens["SG"]), int(tokens.get("VER", "0x0"), 16)
+                return {
+                    "sg": int(tokens["SG"]),
+                    "ver": int(tokens.get("VER", "0x0"), 16),
+                    "rms": int(tokens.get("RMS", "600")),
+                    "moving": int(tokens.get("MOV", "0")),
+                }
         raise BenchError(f"unexpected SG response: {replies!r}")
 
     def read_limits(self) -> dict[str, int]:

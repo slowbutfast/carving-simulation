@@ -68,6 +68,10 @@ class JogBenchBackendTest(unittest.TestCase):
         self.assertEqual(self.fake.theta_rms_ma, 700)
         self.ctrl.execute_command("curr 900")
         self.assertEqual(self.fake.theta_rms_ma, 900)
+        self.ctrl.handle_key(".")  # 180 -> 190
+        self.assertEqual(self.ctrl.state.sg_threshold, 190)
+        self.ctrl.execute_command("thr 155")
+        self.assertEqual(self.ctrl.state.sg_threshold, 155)
         self.assertTrue(self.ctrl.state.sg_watch)  # Live SG Watch is ON by default in bench mode
         self.assertEqual(self.ctrl.state.last_sg, 270)
         self.ctrl.handle_key("g")  # toggle OFF

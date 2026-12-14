@@ -214,7 +214,7 @@ class FakeBenchArduinoTest(unittest.TestCase):
         self.assertEqual(fake.readline(timeout=0), b"ok\r\n")
 
         fake.write(b"SG\n")
-        self.assertEqual(fake.readline(timeout=0), b"SG=275 VER=0x21\r\n")
+        self.assertEqual(fake.readline(timeout=0), b"SG=275 VER=0x21 RMS=600 MOV=0\r\n")
         self.assertEqual(fake.readline(timeout=0), b"ok\r\n")
 
         fake.write(b"LIMITS\n")

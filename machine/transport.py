@@ -613,13 +613,16 @@ class FakeBenchArduino:
             self._emit(f"SERVOUS {self.servo_us}\r\nok\r\n")
         elif cmd == "SG":
             ver = 0x21 if self.uart_ok else 0x00
-            self._emit(f"SG={self.sg_value} VER=0x{ver:02X} RMS={self.theta_rms_ma}\r\nok\r\n")
+            self._emit(f"SG={self.sg_value} VER=0x{ver:02X} RMS={self.theta_rms_ma} MOV=0\r\nok\r\n")
         elif cmd == "CURR" and len(parts) == 2:
             if not self.uart_ok:
                 self._emit("err:uart_unavailable\r\n")
             else:
                 self.theta_rms_ma = max(150, min(1200, int(round(float(parts[1])))))
                 self._emit(f"CURR {self.theta_rms_ma}\r\nok\r\n")
+        elif cmd == "SGTHR" and len(parts) == 2:
+            thr = max(1, min(510, int(round(float(parts[1])))))
+            self._emit(f"SGTHR {thr}\r\nok\r\n")
         elif cmd == "STALLTEST" and len(parts) >= 4:
             if not self.uart_ok:
                 self._emit("err:uart_unavailable\r\n")
