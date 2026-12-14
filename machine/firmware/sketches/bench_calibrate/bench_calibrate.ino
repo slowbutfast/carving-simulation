@@ -40,8 +40,16 @@ TMC2209Stepper driverY(&Serial1, R_SENSE, DRIVER_ADDR);
 Servo toolServo;
 
 bool driversEnabled = true;
+// Verified on hardware: default non-inverted Z ($3=0) moves UP on +Z and DOWN on -Z
 bool dirInverted[3] = {false, false, false};
-float maxSpeed = 2400.0f;
+int8_t limitBlockedDir[3] = {0, 0, 0};        // +1 or -1 latched when axis hits a limit/stall
+unsigned long limitLowSinceMs[3] = {0, 0, 0}; // 3 ms noise filter on X/Z limit inputs
+bool yMoving = false;
+int8_t yLastMoveDir = 0;
+unsigned long yMoveStartMs = 0;
+unsigned long yLastSgPollMs = 0;
+uint16_t sgTripThreshold = 180;               // Bench-verified Theta UART stall threshold @ 2600 steps/s
+float maxSpeed = 2600.0f;
 float accel = 6000.0f;
 uint16_t thetaRmsMa = 600;
 int currentServoUs = 1500;
@@ -64,6 +72,90 @@ int axisIndex(char axis) {
     case 'Z': case 'z': return 2;
     default: return -1;
   }
+}
+
+uint8_t axisLimitPin(int idx) {
+  if (idx == 0) return X_LIMIT_PIN;
+  if (idx == 2) return Z_LIMIT_PIN;
+  return 0; // Y uses pure-UART stall homing (no physical switch by default)
+}
+
+bool isAxisLimitActive(int idx) {
+  uint8_t pin = axisLimitPin(idx);
+  if (pin == 0) return false;
+  return digitalRead(pin) == LOW;
+}
+
+// Checks X (D9) and Z (D11) switches with a 3 ms noise filter; halts immediately on trigger
+// and latches the direction that hit the switch so the operator can still jog away.
+void monitorLimits() {
+  unsigned long now = millis();
+  AccelStepper* steppers[3] = {&stepperX, &stepperY, &stepperZ};
+  const int guarded[2] = {0, 2}; // X and Z
+
+  for (int k = 0; k < 2; ++k) {
+    int idx = guarded[k];
+    if (isAxisLimitActive(idx)) {
+      if (limitLowSinceMs[idx] == 0) {
+        limitLowSinceMs[idx] = now;
+      } else if ((now - limitLowSinceMs[idx]) >= 3) {
+        long dtg = steppers[idx]->distanceToGo();
+        if (dtg != 0) {
+          int8_t moveDir = (dtg > 0) ? 1 : -1;
+          // Stop if moving into an unknown endstop or into the already-blocked direction
+          if (limitBlockedDir[idx] == 0 || limitBlockedDir[idx] == moveDir) {
+            limitBlockedDir[idx] = moveDir;
+            steppers[idx]->setCurrentPosition(steppers[idx]->currentPosition());
+          }
+        }
+      }
+    } else {
+      limitLowSinceMs[idx] = 0;
+      limitBlockedDir[idx] = 0;
+    }
+  }
+  // Pure-UART SG_RESULT stall protection on Y (theta) while cruising
+  long yDtg = stepperY.distanceToGo();
+  if (yDtg != 0) {
+    int8_t yDir = (yDtg > 0) ? 1 : -1;
+    if (!yMoving || yDir != yLastMoveDir) {
+      yMoving = true;
+      yLastMoveDir = yDir;
+      yMoveStartMs = now;
+      yLastSgPollMs = now;
+    } else if (uartHealthy &&
+               (now - yMoveStartMs) >= 300 &&
+               (now - yLastSgPollMs) >= 15 &&
+               fabsf(stepperY.speed()) >= 1200.0f) {
+      yLastSgPollMs = now;
+      uint16_t sg = driverY.SG_RESULT();
+      if (sg < sgTripThreshold) {
+        limitBlockedDir[1] = yDir;
+        stepperY.setCurrentPosition(stepperY.currentPosition());
+        yMoving = false;
+      }
+    }
+  } else {
+    yMoving = false;
+  }
+}
+
+bool isMoveBlockedByLimit(int idx, long delta) {
+  if (delta == 0) return false;
+  int8_t moveDir = (delta > 0) ? 1 : -1;
+  if (idx == 1) {
+    // Y (theta) UART stall lockout: blocks further pushes into the stop, clears on reverse
+    if (limitBlockedDir[1] != 0) {
+      if (moveDir == limitBlockedDir[1]) return true;
+      limitBlockedDir[1] = 0; // Moving away from stop block -> unlock
+    }
+    return false;
+  }
+  if (!isAxisLimitActive(idx)) {
+    limitBlockedDir[idx] = 0;
+    return false;
+  }
+  return (limitBlockedDir[idx] != 0 && limitBlockedDir[idx] == moveDir);
 }
 
 void applySpeedConfig() {
@@ -92,8 +184,20 @@ bool checkAbort() {
 }
 
 void runBlockingMove(AccelStepper* st, long deltaSteps, char axisChar) {
+  int idx = axisIndex(axisChar);
+  if (idx >= 0 && isMoveBlockedByLimit(idx, deltaSteps)) {
+    Serial.print("err:limit_");
+    Serial.println((char)toupper(axisChar));
+    return;
+  }
   st->move(deltaSteps);
   while (st->distanceToGo() != 0) {
+    monitorLimits();
+    if (st->distanceToGo() == 0) {
+      Serial.print("err:limit_");
+      Serial.println((char)toupper(axisChar));
+      return;
+    }
     if (checkAbort()) {
       st->setCurrentPosition(st->currentPosition());
       break;
@@ -207,10 +311,22 @@ void processCommand(String line) {
     int sp = rest.indexOf(' ');
     if (sp < 0) { Serial.println("err:bad_args"); return; }
     char ax = rest[0];
+    int idx = axisIndex(ax);
     AccelStepper* st = axisStepper(ax);
-    if (st == nullptr) { Serial.println("err:bad_axis"); return; }
+    if (idx < 0 || st == nullptr) { Serial.println("err:bad_axis"); return; }
     long delta = rest.substring(sp + 1).toInt();
-    st->moveTo(st->targetPosition() + delta);
+    monitorLimits();
+    if (isMoveBlockedByLimit(idx, delta)) {
+      Serial.print("err:limit_");
+      Serial.println((char)toupper(ax));
+      return;
+    }
+    // If reversing off a switch, start from currentPosition so stale opposite target is discarded
+    if (st->distanceToGo() != 0 && ((st->distanceToGo() > 0) != (delta > 0))) {
+      st->moveTo(st->currentPosition() + delta);
+    } else {
+      st->moveTo(st->targetPosition() + delta);
+    }
     Serial.println("ok");
   } else if (cmd == "REV") {
     int sp = rest.indexOf(' ');
@@ -283,9 +399,15 @@ void processCommand(String line) {
     Serial.print("CURR ");
     Serial.println(thetaRmsMa);
     Serial.println("ok");
+  } else if (cmd == "SGTHR") {
+    int thr = constrain((int)rest.toInt(), 1, 510);
+    sgTripThreshold = (uint16_t)thr;
+    Serial.print("SGTHR ");
+    Serial.println(sgTripThreshold);
+    Serial.println("ok");
   } else if (cmd == "STALLTEST") {
     float spd = 2600.0f;
-    uint16_t thr = 180;
+    uint16_t thr = sgTripThreshold;
     long maxSt = 4800;
     uint16_t rms = 400;
     sscanf(rest.c_str(), "%f %hu %ld %hu", &spd, &thr, &maxSt, &rms);
@@ -299,6 +421,7 @@ void processCommand(String line) {
     stepperX.setCurrentPosition(stepperX.currentPosition());
     stepperY.setCurrentPosition(stepperY.currentPosition());
     stepperZ.setCurrentPosition(stepperZ.currentPosition());
+    yMoving = false;
     Serial.println("ok");
   } else {
     Serial.print("err:unknown_cmd:");
@@ -321,6 +444,9 @@ void setup() {
   toolServo.writeMicroseconds(currentServoUs);
 
   applySpeedConfig();
+  stepperX.setPinsInverted(dirInverted[0], false, false);
+  stepperY.setPinsInverted(dirInverted[1], false, false);
+  stepperZ.setPinsInverted(dirInverted[2], false, false);
 
   driverY.begin();
   driverY.toff(4);
@@ -336,7 +462,8 @@ void setup() {
 }
 
 void loop() {
-  // Continuously step all three axes non-blockingly for responsive JOG moves!
+  // Continuously enforce X/Z limit switches and step all three axes non-blockingly!
+  monitorLimits();
   stepperX.run();
   stepperY.run();
   stepperZ.run();

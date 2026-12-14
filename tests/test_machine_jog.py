@@ -68,9 +68,12 @@ class JogBenchBackendTest(unittest.TestCase):
         self.assertEqual(self.fake.theta_rms_ma, 700)
         self.ctrl.execute_command("curr 900")
         self.assertEqual(self.fake.theta_rms_ma, 900)
-        self.ctrl.handle_key("g")  # enable Live SG Watch
-        self.assertTrue(self.ctrl.state.sg_watch)
+        self.assertTrue(self.ctrl.state.sg_watch)  # Live SG Watch is ON by default in bench mode
         self.assertEqual(self.ctrl.state.last_sg, 270)
+        self.ctrl.handle_key("g")  # toggle OFF
+        self.assertFalse(self.ctrl.state.sg_watch)
+        self.ctrl.handle_key("g")  # toggle back ON
+        self.assertTrue(self.ctrl.state.sg_watch)
         self.ctrl.handle_key("t")  # run stall probe
         self.assertIn("stalled=1", self.ctrl.state.last_info)
         self.assertTrue(self.ctrl.handle_key(" "))
@@ -80,6 +83,22 @@ class JogBenchBackendTest(unittest.TestCase):
         hud = jog.render_hud(self.ctrl)
         self.assertIn("CARVER MANUAL JOG", hud)
         self.assertIn("1500 us", hud)
+        self.assertIn("SG=270", hud)
+        self.assertIn("UART=0x21", hud)
+
+    def test_limit_rejection_reports_status_without_advancing_position(self):
+        orig_handle = self.fake._handle
+
+        def _blocked(line: str) -> None:
+            if line.startswith("JOG Z"):
+                self.fake._emit("err:limit_Z\r\n")
+            else:
+                orig_handle(line)
+
+        self.fake._handle = _blocked
+        info = self.ctrl.jog_axis("h", 2.0)
+        self.assertIn("LIMIT HIT on Z", info)
+        self.assertAlmostEqual(self.ctrl.state.pos_z, 0.0)
 
 
 class JogGrblBackendTest(unittest.TestCase):

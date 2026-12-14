@@ -10,7 +10,7 @@ Because `carver_r4` runs on the Uno R4 WiFi (Renesas RA4M1, independent hardware
 | :--- | :--- | :---: | :--- |
 | `r` (`X`) Step / Dir | `X` slot | D2 / D5 | TMC2209, no MS jumpers (1/8) |
 | `theta` (`Y`) Step / Dir | `Y` slot | D3 / D6 | TMC2209, no MS jumpers (1/8) |
-| `h` (`Z`) Step / Dir | `Z` slot | D4 / D7 | TMC2209, no MS jumpers (1/8) |
+| `h` (`Z`) Step / Dir | `Z` slot | D4 / D7 | TMC2209, no MS jumpers (1/8); default DIR polarity (`$3` bit 2 = `0`) verified `+Z` = UP |
 | Stepper Enable | `EN` | D8 | Active LOW (`LOW` = enabled) |
 | `r` (`X`) Limit | `X+` / `X-` | D9 | `Switch_SS-5GL:1` & `Switch_SS-5GL:2` in parallel |
 | `theta` (`Y`) Fallback Limit | `Y+` / `Y-` | D10 | Optional `Orbit_Limit_Switches` (`$144=1`); unused for pure-UART stall |
@@ -40,6 +40,7 @@ All four physical endstop parts wire onto the two switch inputs (`Switch_SS-5GL:
 ## Servo (MG90D-270)
 
 - Wire the MG90D-270 signal lead to **Pin D13 (`SpnDir` on CNC Shield v3.0)**—this stays on D13 for **both** the bench sketches and `carver_r4`, leaving D11 (`Z+`) free for the Z limit switch.
+- Bench-measured flat-inward (`0°` neutral) reference: **`2240 µs` (`S870.0`)** on the `500–2500 µs` (`0–270°`) scale.
 - Power the servo from a **dedicated 5 V supply** (capable of ≥1.5 A peak) with **GND tied to the Uno / CNC Shield GND** so servo current spikes never brown out the Uno R4 WiFi.
 
 ## Microstepping jumpers & TMC2209 `Vref`

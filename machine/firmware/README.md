@@ -12,10 +12,14 @@ Once flashed, follow [`BRINGUP.md`](BRINGUP.md) step by step (Phase A switchless
 | :--- | :--- |
 | [`sketches/bench_smoke/bench_smoke.ino`](sketches/bench_smoke/bench_smoke.ino) | Phase A2 continuous 3-axis + D13 servo smoke test (verifies power, Vref, smooth stepping) |
 | [`sketches/bench_stall_uart/bench_stall_uart.ino`](sketches/bench_stall_uart/bench_stall_uart.ino) | Phase A3 pure-UART `Serial1` `SG_RESULT` stall-reverse & live threshold tuner (no `DIAG` wire) |
+| [`sketches/bench_limits/bench_limits.ino`](sketches/bench_limits/bench_limits.ino) | Live debounced limit-switch monitor (`X` D9, `Y` D10, `Z` D11, `SpnEn` D12) |
+| [`sketches/bench_z_oscillate/bench_z_oscillate.ino`](sketches/bench_z_oscillate/bench_z_oscillate.ino) | Safe Z-axis (`h`) endstop-to-endstop oscillation & travel span measurement |
+| [`sketches/bench_combined_demo/bench_combined_demo.ino`](sketches/bench_combined_demo/bench_combined_demo.ino) | Simultaneous Theta (UART stall) + Z (limit bounce) + D13 servo (`135° ±30°`) demo |
 | [`sketches/bench_calibrate/bench_calibrate.ino`](sketches/bench_calibrate/bench_calibrate.ino) | Phase A4 interactive serial calibrator paired with `python -m machine.bench` |
 | [`sketches/carver_r4/carver_r4.ino`](sketches/carver_r4/carver_r4.ino) | Production GRBL-1.1-compatible Uno R4 WiFi firmware (`FspTimer` 40 kHz DDA, 32-block queue, EEPROM `$` settings, D13 servo, 3-cycle `$H` with pure-UART Theta stall homing) |
 | [`WIRING.md`](WIRING.md) | CNC Shield v3.0 pinout, 3× TMC2209 @ 1/8 setup, `Serial1` UART wiring, servo, and limit switches |
 | [`BRINGUP.md`](BRINGUP.md) | Step-by-step electronics bench bring-up, calibration, and first wax cut |
+| [`COMMANDS.md`](COMMANDS.md) | Copy-paste command cheat sheet (flash, monitor, `machine.jog`, `machine.bench`, `carver_r4`) |
 
 ## Toolchain & libraries
 
@@ -69,7 +73,7 @@ You can also open any `.ino` file directly in the Arduino IDE, select **Arduino 
    - `theta` (`Y`) → **min** (stop block)
 3. **Why `$32=0` (spindle mode, not laser mode).** Laser mode (`$32=1`) drops PWM on `G0`, `G4` and idle. Spindle mode (`$32=0`) holds the D13 MG90D-270 pulse (`M3 S<0..1000>` → `500–2500 µs` via `writeMicroseconds()`) through `G0`, `G4` and idle so the cutter stays at its commanded neutral angle.
 4. **Additional `carver_r4` EEPROM settings & diagnostics:**
-   - `$3` — step direction invert bitmask (`bit 0=X`, `bit 1=Y`, `bit 2=Z`), automatically written by `machine.grbl_settings` once measured in `machine_calibration.json`.
+   - `$3` — step direction invert bitmask (`bit 0=X`, `bit 1=Y`, `bit 2=Z`; default `0`, Z verified `+Z` = UP), automatically written by `machine.grbl_settings` once measured in `machine_calibration.json`.
    - `$140` — pure-UART `SG_RESULT` stall trip threshold (`0–510`, bench-verified default **`180`**).
    - `$141` — Theta homing RMS current (`mA`, default `400`).
    - `$142` — Theta run RMS current (`mA`, default `600`).

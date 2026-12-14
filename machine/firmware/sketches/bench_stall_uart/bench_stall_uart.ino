@@ -36,11 +36,25 @@ uint16_t sgTripThreshold = 180; // Bench-verified SG_RESULT trip threshold @ 260
 uint16_t currentRmsMa = 600;
 int spinDir = 1;
 bool running = true;
+bool uartHealthy = false;
+uint8_t lastUartVer = 0;
 
 unsigned long spinStartMs = 0;
 unsigned long lastSgPollMs = 0;
 unsigned long lastPrintMs = 0;
 String inputBuf;
+
+void initTmcY() {
+  driverY.begin();
+  driverY.toff(4);
+  driverY.blank_time(24);
+  driverY.rms_current(currentRmsMa);
+  driverY.microsteps(8);
+  driverY.en_spreadCycle(false);
+  driverY.pwm_autoscale(true);
+  lastUartVer = driverY.version();
+  uartHealthy = (lastUartVer == 0x21);
+}
 
 void reverseAndStart(int newDirection) {
   spinDir = newDirection;
@@ -115,20 +129,14 @@ void setup() {
   pinMode(ENABLE_PIN, OUTPUT);
   digitalWrite(ENABLE_PIN, LOW);
 
-  driverY.begin();
-  driverY.toff(4);
-  driverY.blank_time(24);
-  driverY.rms_current(currentRmsMa);
-  driverY.microsteps(8);
-  driverY.en_spreadCycle(false);
-  driverY.pwm_autoscale(true);
+  initTmcY();
 
-  if (driverY.version() == 0x21) {
+  if (uartHealthy) {
     Serial.println("UART OK (0x21) - Pure UART stall-reverse active (no DIAG wire).");
     Serial.println("Commands: <thresh>, +, -, c <mA>, f <steps/s>, s (pause/resume)");
   } else {
     Serial.print("UART FAILED. Read: 0x");
-    Serial.println(driverY.version(), HEX);
+    Serial.println(lastUartVer, HEX);
   }
 
   stepperY.setMaxSpeed(testSpeed);
@@ -150,10 +158,17 @@ void loop() {
   // Poll SG_RESULT every 15ms (~66 checks/sec)
   if (now - lastSgPollMs >= 15) {
     lastSgPollMs = now;
-    uint16_t sg = driverY.SG_RESULT();
+    uint16_t sg = uartHealthy ? driverY.SG_RESULT() : 0;
 
     if (now - lastPrintMs >= 150) {
       lastPrintMs = now;
+      lastUartVer = driverY.version();
+      bool nowHealthy = (lastUartVer == 0x21);
+      if (nowHealthy && !uartHealthy) {
+        initTmcY(); // Re-apply TMC2209 settings when UART link recovers
+      } else {
+        uartHealthy = nowHealthy;
+      }
       Serial.print("SG=");
       Serial.print(sg);
       Serial.print("  thresh=");
@@ -161,10 +176,13 @@ void loop() {
       Serial.print("  rms_mA=");
       Serial.print(currentRmsMa);
       Serial.print("  spd=");
-      Serial.println(testSpeed, 0);
+      Serial.print(testSpeed, 0);
+      Serial.print("  ver=0x");
+      if (lastUartVer < 0x10) Serial.print('0');
+      Serial.println(lastUartVer, HEX);
     }
 
-    if (sg < sgTripThreshold) {
+    if (uartHealthy && sg < sgTripThreshold) {
       reverseAndStart(-spinDir);
     }
   }

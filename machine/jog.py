@@ -26,7 +26,7 @@ STEP_PRESETS: tuple[tuple[float, float, int], ...] = (
     (10.0, 15.0, 50),  # [3] coarse
     (25.0, 45.0, 100), # [4] large
 )
-SPEED_PRESETS: tuple[float, ...] = (600.0, 1200.0, 2400.0, 4000.0, 6000.0)
+SPEED_PRESETS: tuple[float, ...] = (600.0, 1200.0, 2600.0, 4000.0, 6000.0)
 BENCH_ACCEL_MULTIPLIER = 2.5
 
 
@@ -46,7 +46,8 @@ class JogState:
     servo_us: int = 1500
     motors_enabled: bool = True
     theta_rms_ma: int = 600
-    sg_watch: bool = False
+    sg_threshold: int = 180
+    sg_watch: bool = True
     last_sg: int | None = None
     min_sg: int | None = None
     uart_ver: int | None = None
@@ -98,11 +99,16 @@ class JogController:
         if mode == "grbl":
             # Unlock boot alarm if homing is enabled so bench jogs work immediately.
             self._grbl_cmd("$X")
+            self.state.sg_watch = False
         elif self.bench is not None:
             self.bench.enable(True)
             self.bench.set_speed(
                 self.state.speed, self.state.speed * BENCH_ACCEL_MULTIPLIER
             )
+            try:
+                self.poll_sg_only()
+            except BenchError:
+                pass
 
     def _readline(self, timeout: float | None = None) -> str:
         raw = self.transport.readline(
@@ -191,11 +197,17 @@ class JogController:
                 # Non-blocking JOG returns ok immediately so rapid taps blend smoothly.
                 self.bench.command(f"JOG {letter} {microsteps}")
             except BenchError as exc:
-                if "unknown_cmd" in str(exc):
+                msg = str(exc)
+                if "err:limit_" in msg:
+                    self.state.last_info = (
+                        f"LIMIT HIT on {letter} ({key}) — blocked! Jog opposite direction to back off."
+                    )
+                    return self.state.last_info
+                if "unknown_cmd" in msg:
                     # Backwards fallback if older bench_calibrate sketch is flashed.
                     self.bench.step(letter, microsteps)
                 else:
-                    raise JogError(str(exc)) from exc
+                    raise JogError(msg) from exc
         else:
             self._grbl_cmd(f"$J=G91 {letter}{delta:.3f} F{self.state.speed:.1f}")
 
@@ -436,14 +448,16 @@ def render_hud(ctrl: JogController, *, clear_screen: bool = False) -> str:
     prefix = "\033[2J\033[H" if clear_screen else "\033[H"
     sg_str = f"{st.last_sg:3d}" if st.last_sg is not None else "---"
     min_str = f"{st.min_sg:3d}" if st.min_sg is not None else "---"
+    ver_str = f"0x{st.uart_ver:02X}" if st.uart_ver is not None else "----"
     watch_str = "LIVE" if st.sg_watch else "off "
+    sg_flag = " [STALL!]" if (st.last_sg is not None and st.last_sg < st.sg_threshold) else ""
     lines = [
         "====================================================================",
         f"  CARVER MANUAL JOG   [{st.mode} | {st.port_label}]",
         "====================================================================",
         f"  Pos:    X(r)={st.pos_x:+8.2f} mm   Y(th)={st.pos_y:+8.2f} deg   Z(h)={st.pos_z:+8.2f} mm",
         f"  Servo:  {st.servo_us:4d} us   (S={s_val:5.1f} / {deg:5.1f} deg)   Motors: {motor_str}",
-        f"  Theta:  SG={sg_str} (min={min_str}) [{watch_str}]   Current={st.theta_rms_ma:4d} mA RMS",
+        f"  Theta:  SG={sg_str} (min={min_str}, thr={st.sg_threshold}) [{watch_str}] UART={ver_str}  {st.theta_rms_ma:4d} mA{sg_flag}",
         f"  Step:   [{st.preset_index + 1}] X/Z={st.linear_step_mm:g} mm | Y={st.theta_step_deg:g} deg | Servo={st.servo_step_us} us",
         f"  Speed:  {st.speed:.0f} {unit_spd}",
         "--------------------------------------------------------------------",

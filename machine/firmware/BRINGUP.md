@@ -66,7 +66,7 @@ python -m machine.bench calibrate --port /dev/cu.usbmodemXXXX
 
 It guides you through:
 1. **1-rev microstep check (`REV X/Y/Z 1`):** Put a piece of tape on each motor shaft and confirm `1,600` microsteps equals an exact `360°` turn (catches 0.9° motors or stray jumpers immediately).
-2. **Axis direction polarity (`$3`):** Confirms `+X` moves outward, `+Y` turns away from the stop block, `+Z` moves upward—recording GRBL's `$3` bitmask automatically without rewiring any motor.
+2. **Axis direction polarity (`$3`):** Confirms `+X` moves outward, `+Y` turns away from the stop block, `+Z` moves upward—recording GRBL's `$3` bitmask automatically without rewiring any motor. *(Verified on hardware: default non-inverted Z moves UP on `+Z`.)*
 3. **Ruler/protractor steps-per-unit:** Commands `50 mm` (`r`), `40 mm` (`h`), and `90°` (`theta`), asks for measured travel, enforces the `0.9–1.1` discrete-mismatch guard on `r`/`h`, and writes verified `steps_per_unit`.
 4. **Servo neutral (`SERVOUS`):** Steps the D13 servo in microseconds (`500–2500 µs`) until the cutter is vertical and converts directly to GRBL `servo.neutral_s = (neutral_us - 500) / 2`.
 5. **Writes `machine_calibration.json`** (all steps/unit, `$3` `direction_invert_mask`, and `servo.neutral_s` verified).

@@ -39,7 +39,7 @@
       "baud": 115200,
       "max_step_rate_hz": 30000,
       "rx_buffer_bytes": 128,
-      "note": "Arduino Uno R4 WiFi (RA4M1 48 MHz) running carver_r4 GRBL-compatible firmware with 3x TMC2209 at 1/8 microstepping (no jumpers), pure-UART Serial1 SG_RESULT stall homing on theta (no DIAG wire), and MG90D-270 servo on D13. v_max.h_mm_s is capped at 15 mm/s: 15 mm/s x 400 steps/mm (T8x4 at 1/8) = 6000 steps/s, 5x under the 30 kHz ceiling (r: 2400 Hz, theta: 6800 Hz)."
+      "note": "Arduino Uno R4 WiFi (RA4M1 48 MHz) running carver_r4 GRBL-compatible firmware with 3x TMC2209 at 1/8 microstepping (no jumpers), pure-UART Serial1 SG_RESULT stall homing on theta (no DIAG wire), default Z polarity ($3 bit 2 = 0 verified +Z moves up), and MG90D-270 servo on D13. v_max.h_mm_s is capped at 15 mm/s: 15 mm/s x 400 steps/mm (T8x4 at 1/8) = 6000 steps/s, 5x under the 30 kHz ceiling (r: 2400 Hz, theta: 6800 Hz)."
     },
     "drivetrain": {
       "r": {

@@ -8,7 +8,7 @@
 #include "config.h"
 
 constexpr uint32_t SETTINGS_MAGIC   = 0x43525634UL; // "CRV4"
-constexpr uint16_t SETTINGS_VERSION = 2;
+constexpr uint16_t SETTINGS_VERSION = 4;
 
 struct CarverSettings {
   uint32_t magic;
@@ -56,7 +56,7 @@ public:
   void loadDefaults() {
     data.magic = SETTINGS_MAGIC;
     data.version = SETTINGS_VERSION;
-    data.dirInvertMask = 0;
+    data.dirInvertMask = 0;      // Verified on hardware: default Z ($3=0) moves UP on +Z
     data.limitInvert = 0;
     data.softLimits = 1;
     data.hardLimits = 1;
