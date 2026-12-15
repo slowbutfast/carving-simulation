@@ -4,8 +4,9 @@
  *
  * Cycle 0: Z (h)     -> D11 switch (Z_Home_Switch top), lifts cutter clear first
  * Cycle 1: X (r)     -> D9 switch  (outer rail stop)
- * Cycle 2: Y (theta) -> Pure-UART Serial1 SG_RESULT stall homing (alone, X/Z idle!)
- *                       or D10 switch fallback when $144=1
+ * Cycle 2: Y (theta) -> Pure-UART Serial1 SG_RESULT rolling-average stall homing
+ *                       (alone, X/Z idle, smoothly ramped to $145 = 2600 steps/s),
+ *                       or D10 switch fallback when $144=1.
  */
 
 #include <Arduino.h>
@@ -46,6 +47,11 @@ private:
     return false;
   }
 
+  float axisMaxSeekStepsPerSec(uint8_t axis) const {
+    // Keep Z (400 steps/mm) gentle during homing so leadscrew never stalls or overshoots
+    return (axis == AXIS_Z) ? 2400.0f : 3000.0f;
+  }
+
   bool stepAxisByCount(
     uint8_t axis,
     int8_t dir,
@@ -54,15 +60,20 @@ private:
     const CarverSettings& s,
     MotionEngine& motion
   ) {
-    float stepsPerSec = (rateUnitsPerMin / 60.0f) * s.stepsPerUnit[axis];
-    if (stepsPerSec < 50.0f) stepsPerSec = 50.0f;
-    if (stepsPerSec > 8000.0f) stepsPerSec = 8000.0f;
-    uint32_t delayUs = (uint32_t)(1000000.0f / stepsPerSec);
+    float targetRate = (rateUnitsPerMin / 60.0f) * s.stepsPerUnit[axis];
+    targetRate = constrain(targetRate, 100.0f, axisMaxSeekStepsPerSec(axis));
+    float curRate = min(targetRate, 400.0f);
+    constexpr float accel = 3000.0f;
 
     for (int32_t i = 0; i < steps; ++i) {
       if (checkSerialReset()) return false;
       motion.stepSingleImmediate(axis, dir);
+      uint32_t delayUs = (uint32_t)(1000000.0f / curRate);
       delayMicroseconds(delayUs);
+      if (curRate < targetRate) {
+        curRate += accel * ((float)delayUs * 1e-6f);
+        if (curRate > targetRate) curRate = targetRate;
+      }
     }
     return true;
   }
@@ -75,10 +86,10 @@ private:
     const CarverSettings& s,
     MotionEngine& motion
   ) {
-    float stepsPerSec = (rateUnitsPerMin / 60.0f) * s.stepsPerUnit[axis];
-    if (stepsPerSec < 50.0f) stepsPerSec = 50.0f;
-    if (stepsPerSec > 8000.0f) stepsPerSec = 8000.0f;
-    uint32_t delayUs = (uint32_t)(1000000.0f / stepsPerSec);
+    float targetRate = (rateUnitsPerMin / 60.0f) * s.stepsPerUnit[axis];
+    targetRate = constrain(targetRate, 100.0f, axisMaxSeekStepsPerSec(axis));
+    float curRate = min(targetRate, 400.0f);
+    constexpr float accel = 3000.0f;
 
     for (int32_t i = 0; i < maxSteps; ++i) {
       if (checkSerialReset()) return false;
@@ -87,7 +98,12 @@ private:
         if (motion.isLimitTriggered(axis)) return true;
       }
       motion.stepSingleImmediate(axis, dir);
+      uint32_t delayUs = (uint32_t)(1000000.0f / curRate);
       delayMicroseconds(delayUs);
+      if (curRate < targetRate) {
+        curRate += accel * ((float)delayUs * 1e-6f);
+        if (curRate > targetRate) curRate = targetRate;
+      }
     }
     return false;
   }
@@ -98,7 +114,7 @@ private:
     int32_t maxSeek = (int32_t)lroundf((s.maxTravel[axis] + 20.0f) * s.stepsPerUnit[axis]);
     int32_t pullOff = (int32_t)lroundf(s.homingPullOff * s.stepsPerUnit[axis]);
 
-    // 1. Fast seek
+    // 1. Fast ramped seek
     if (!seekSwitch(axis, dir, s.homingSeek, maxSeek, s, motion)) return false;
     // 2. Pull off to release switch
     if (!stepAxisByCount(axis, -dir, pullOff * 2, s.homingSeek, s, motion)) return false;
@@ -113,11 +129,10 @@ private:
   bool homeThetaAxis(SettingsStore& settings, MotionEngine& motion, TmcUartController& tmc) {
     const CarverSettings& s = settings.data;
     if (s.thetaHomingMode == 1) {
-      // Physical switch fallback on D10
       return homeSwitchAxis(AXIS_Y, settings, motion);
     }
 
-    // Pure-UART Serial1 SG_RESULT stall homing (X and Z are stationary!)
+    // Pure-UART Serial1 SG_RESULT rolling-average stall homing (X and Z are stationary!)
     if (!tmc.checkHealth()) {
       return false; // Refuse to move Y if UART link is broken
     }
@@ -126,9 +141,17 @@ private:
     int32_t maxSeek = (int32_t)lroundf((s.maxTravel[AXIS_Y] + 20.0f) * s.stepsPerUnit[AXIS_Y]);
     int32_t pullOff = (int32_t)lroundf(s.homingPullOff * s.stepsPerUnit[AXIS_Y]);
 
-    // Dedicated bench-tuned Theta StallGuard4 step rate ($145, default 2600 steps/s)
-    float stepsPerSec = constrain(s.thetaStallSpeed, 200.0f, 8000.0f);
-    uint32_t stepIntervalUs = (uint32_t)(1000000.0f / stepsPerSec);
+    // Smoothly ramp from 400 steps/s -> $145 (2600 steps/s) at 3000 steps/s^2
+    float targetRate = constrain(s.thetaStallSpeed, 400.0f, 6000.0f);
+    float curRate = min(targetRate, 400.0f);
+    constexpr float accel = 3000.0f;
+
+    // 12-sample rolling average @ 15 ms = ~180 ms sustained stall window
+    constexpr uint8_t WIN_SAMPLES = 12;
+    uint16_t sgRing[WIN_SAMPLES];
+    uint8_t sgHead = 0;
+    uint8_t sgCount = 0;
+    uint32_t sgSum = 0;
 
     tmc.prepareForHoming(s.homingRmsMa);
     delay(10);
@@ -136,7 +159,6 @@ private:
     unsigned long startMs = millis();
     unsigned long lastPollMs = startMs;
     bool stalled = false;
-    uint8_t streak = 0;
 
     for (int32_t i = 0; i < maxSeek; ++i) {
       if (checkSerialReset()) {
@@ -144,21 +166,38 @@ private:
         return false;
       }
       motion.stepSingleImmediate(AXIS_Y, dir);
+      uint32_t stepIntervalUs = (uint32_t)(1000000.0f / curRate);
       delayMicroseconds(stepIntervalUs);
 
+      if (curRate < targetRate) {
+        curRate += accel * ((float)stepIntervalUs * 1e-6f);
+        if (curRate > targetRate) curRate = targetRate;
+      }
+
       unsigned long now = millis();
-      if (now - startMs > s.stallGraceMs && now - lastPollMs >= 15) {
+      bool atCruise = (curRate >= targetRate * 0.85f) && ((now - startMs) >= s.stallGraceMs);
+      if (atCruise && (now - lastPollMs >= 15)) {
         lastPollMs = now;
         bool valid = false;
         uint16_t sg = tmc.readSgResult(&valid);
         if (valid) {
-          if (sg < s.sgTripThreshold) {
-            if (++streak >= 2) {
+          if (sgCount < WIN_SAMPLES) {
+            sgRing[sgHead] = sg;
+            sgSum += sg;
+            sgHead = (uint8_t)((sgHead + 1) % WIN_SAMPLES);
+            ++sgCount;
+          } else {
+            sgSum -= sgRing[sgHead];
+            sgRing[sgHead] = sg;
+            sgSum += sg;
+            sgHead = (uint8_t)((sgHead + 1) % WIN_SAMPLES);
+          }
+          if (sgCount >= WIN_SAMPLES) {
+            uint16_t avgSg = (uint16_t)(sgSum / WIN_SAMPLES);
+            if (avgSg < s.sgTripThreshold) {
               stalled = true;
               break;
             }
-          } else {
-            streak = 0;
           }
         }
       }
@@ -169,7 +208,7 @@ private:
       return false; // Safety timeout -> ALARM:9
     }
 
-    // Pull off away from the stop block, then restore full carving current
+    // Pull off smoothly away from stop block, then restore full carving current
     bool pulled = stepAxisByCount(AXIS_Y, -dir, pullOff, s.homingSeek, s, motion);
     tmc.restoreRunCurrent(s.runRmsMa);
     return pulled;
