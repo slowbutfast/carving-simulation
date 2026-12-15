@@ -49,11 +49,13 @@ Enforced in `machine/safety.py`, `machine/jog.py`, `bench_calibrate.ino`, and `c
 | Constraint | Raw measured (0 mm clearance) | Enforced safe limit (4 mm headroom) | Notes |
 | :--- | :--- | :--- | :--- |
 | Servo flat outward | `820 µs` (`S160.0` / `43.2°`) | `>= 820 µs` | Hard-clamped in firmware & host |
-| Servo vertical down | `1560 µs` (`S530.0` / `143.1°`) | `1560 µs` neutral | Startup & `C` center pose |
+| Servo vertical down | `1560 µs` (`S530.0` / `143.1°`) | `1560 µs` neutral (`S530`) | Startup & `C` center pose |
 | Servo flat inward | `2240 µs` (`S870.0` / `234.9°`) | `<= 2240 µs` | Hard-clamped in firmware & host |
-| `Z(h)` baseplate floor (from `Z+` top switch, tip down) | `-104.0 mm` | **`-100.0 mm`** (`100 mm` max drop) | Prevents crashing tip into aluminum baseplate |
-| `X(r)` max outward (from `X-` inner switch, `820 µs`) | `+172.0 mm` | **`+168.0 mm`** | Interpolates linearly with servo angle |
-| `X(r)` max inward (from `X-` inner switch, `2240 µs`) | `+150.0 mm` | **`+146.0 mm`** | Also blocks rotating servo inward if `X > 146 mm` |
+| `Z(h)` baseplate floor (from `Z+` top switch, tip down, **`T8×8` `200 steps/mm`**) | `-155.5 mm` (`38 mm` wax block top at `-117.5 mm`) | **`-151.5 mm`** (`$132 = 151.5`) | Corrected from earlier `400 steps/mm` assumption (`T8×4`); see `CALIBRATION_LOG.md` |
+| `X(r)` rail span (from `X-` inner switch, **`$23 = 3`**) | `+186.5 mm` (`+34.0 mm` to orbit center `r = 0`) | **`+182.0 mm`** (`$130 = 182.0`) | Matches CAD `186.0 mm`; 4-corner `140×140` square at `+133.0 mm` (`+132.0 mm` post-pull-off) |
+| `Y(θ)` rotary sweep (stop-to-stop) | `340.0°` (`~20°` stop-block dead zone) | **`336.0°`** (`$131 = 336.0`) | `$144 = 2` manual Theta home until `FspTimer` StallGuard or `D10` switch |
+
+See [`CALIBRATION_LOG.md`](CALIBRATION_LOG.md) for the full 4-corner square metrology fit, as-built iron dimensions (`L1 = 122.56 mm`, `L2 = 137.19 mm`), StallGuard4 probe findings, and thermal carving lessons.
 
 ## Microstepping jumpers & TMC2209 `Vref`
 
@@ -63,7 +65,7 @@ All three axes use **TMC2209 drivers with zero MS1/MS2/MS3 jumpers installed** o
 | :--- | :--- | :---: | :--- | ---: | ---: |
 | `r` | TMC2209 | **1/8** | None (MS1/MS2/MS3 open) | 40.000 steps/mm | 2,400 Hz (`60 mm/s`) |
 | `theta` | TMC2209 | **1/8** | None (MS1/MS2/MS3 open; `Serial1` also sets `microsteps(8)`) | 118.667 steps/deg | 6,799 Hz (`1.0 rad/s`) |
-| `h` | TMC2209 | **1/8** | None (MS1/MS2/MS3 open) | 400.000 steps/mm | 6,000 Hz (`15 mm/s`) |
+| `h` | TMC2209 | **1/8** | None (MS1/MS2/MS3 open; **`T8×8` 8 mm lead verified**) | **200.000 steps/mm** | 3,000 Hz (`15 mm/s`) |
 
 All three axes stay well below the 30 kHz step-rate cap.
 

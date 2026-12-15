@@ -8,7 +8,7 @@
 #include "config.h"
 
 constexpr uint32_t SETTINGS_MAGIC   = 0x43525634UL; // "CRV4"
-constexpr uint16_t SETTINGS_VERSION = 6;
+constexpr uint16_t SETTINGS_VERSION = 7;
 
 struct CarverSettings {
   uint32_t magic;
@@ -18,7 +18,7 @@ struct CarverSettings {
   uint8_t  softLimits;         // $20  0=off (bench), 1=on
   uint8_t  hardLimits;         // $21  0=off (bench), 1=on
   uint8_t  homingEnable;       // $22  0=off (bench), 1=on
-  uint8_t  homingDirMask;      // $23  bit=1 homes toward min (default 2: Y min, X/Z max)
+  uint8_t  homingDirMask;      // $23  bit=1 homes toward min (default 3: X/Y min, Z max)
   float    homingFeed;         // $24  units/min
   float    homingSeek;         // $25  units/min
   uint16_t homingDebounceMs;   // $26  ms
@@ -61,29 +61,29 @@ public:
     data.softLimits = 1;
     data.hardLimits = 1;
     data.homingEnable = 1;
-    data.homingDirMask = 2;      // r/h -> max, theta -> min
+    data.homingDirMask = 3;      // X -> X- inner switch, Y -> min/manual, Z -> Z+ top switch
     data.homingFeed = 100.0f;
     data.homingSeek = 1000.0f;
     data.homingDebounceMs = 250;
     data.homingPullOff = 1.0f;
     data.laserMode = 0;
 
-    // 3x TMC2209 @ 1/8 microstepping (no MS jumpers)
+    // 3x TMC2209 @ 1/8 microstepping (no MS jumpers); verified 2026-12-14 (T8x8 Z leadscrew!)
     data.stepsPerUnit[AXIS_X] = 40.0f;
     data.stepsPerUnit[AXIS_Y] = 118.666667f;
-    data.stepsPerUnit[AXIS_Z] = 400.0f;
+    data.stepsPerUnit[AXIS_Z] = 200.0f;
 
     data.maxRate[AXIS_X] = 3600.0f;
-    data.maxRate[AXIS_Y] = 3437.747f;
+    data.maxRate[AXIS_Y] = 2235.395f; // ~0.65 rad/s verified smooth for thermal wax carving
     data.maxRate[AXIS_Z] = 900.0f;
 
     data.accel[AXIS_X] = 200.0f;
     data.accel[AXIS_Y] = 90.0f;
     data.accel[AXIS_Z] = 50.0f;
 
-    data.maxTravel[AXIS_X] = 186.0f;
-    data.maxTravel[AXIS_Y] = 340.0f;
-    data.maxTravel[AXIS_Z] = 160.491f;
+    data.maxTravel[AXIS_X] = 182.0f;  // 4.5 mm headroom inside 186.5 mm X- to X+ rail span
+    data.maxTravel[AXIS_Y] = 336.0f;  // 4.0 deg headroom inside 340 deg stop-to-stop span
+    data.maxTravel[AXIS_Z] = 151.5f;  // 4.0 mm headroom above -155.5 mm baseplate (T8x8)
 
     data.sgTripThreshold = 140;
     data.homingRmsMa = 600;
