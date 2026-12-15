@@ -32,7 +32,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -301,7 +303,9 @@ class Emitter:
         self.p.cut_mm += dist
 
 
-def generate(args):
+def generate(args, tilt_keys=None):
+    """Build the program. With ``--tilt-points``, the first call (``tilt_keys=None``)
+    only collects feasible pivot candidates; the second emits pivots at ``tilt_keys``."""
     mesh, config, report = _build_target(args)
     z_floor = float(report["z_floor"])
     hm = heightmap_module.build(mesh, config, z_floor)
@@ -322,6 +326,19 @@ def generate(args):
         "Z": (max(args.z_soft_floor, plinth_z) + air, -5.0),
     }
     em = Emitter(args, env)
+    tilt_tally: Counter = Counter()
+    tilt_candidates: list[tuple] = []
+    tilt_emitted = 0
+    if args.tilt_points:
+        from tilt_kinematics import TiltModel, pivot_lines
+
+        tilt_model = TiltModel.load(args.tilt_cal)
+        fwd = pivot_lines(tilt_model, 0.0, 0.0, args.servo_s, args.tilt_s, args.tilt_step,
+                          args.tilt_seconds)
+        tilt_offs = [(cx, cz) for ln, cx, cz, _s in fwd if ln.startswith("G1")]
+        tilt_svals = [sv for ln, _x, _z, sv in fwd if ln.startswith("G1")]
+        tilt_check_s = sorted(set(tilt_svals[:: max(1, len(tilt_svals) // 12)] + [tilt_svals[-1]]))
+
     em.p.pos = [math.nan, math.nan, math.nan]
 
     # Depth levels, top down, ending exactly on the relief floor.
@@ -354,6 +371,10 @@ def generate(args):
            + f", chin -> Y{args.chin_deg:g} deg, theta sense {args.theta_sense}")
     em.raw(f"; stepdown {args.stepdown:g}, stepover {args.stepover:g}, feed {args.feed:g} mm/s, "
            f"plunge {args.plunge_feed:g} mm/s, allowance {allowance:g} mm")
+    if args.tilt_points:
+        em.raw(f"; tilt pivots: up to {args.tilt_points} random (seed {args.tilt_seed}) "
+               f"S{args.servo_s}->S{args.tilt_s}, model {tilt_model.source}"
+               + ("" if tilt_model.calibrated else " (NOMINAL - air test only)"))
     em.raw(f"; tip {args.tip_width:g} mm along ring x {args.tip_length:g} mm heated; "
            + (f"pitch +-{args.pitch_amp_s} S @ {args.pitch_hz:g} Hz (tip swing +-{swing:.2f} mm)"
               if args.pitch_amp_s else "no pitch"))
@@ -366,6 +387,55 @@ def generate(args):
     em.p.seconds += 0.4
 
     stats = []
+    def tilt_feasible(x: float, y: float, z: float, level_h: float, prev_h: float) -> str:
+        """Why a pivot about this tip pose is refused, or ``ok``."""
+        for cx, cz in tilt_offs:
+            if not (args.x_range[0] <= x + cx <= args.x_range[1]):
+                return "x_travel"
+            if not (args.z_soft_floor <= z + cz <= -5.0):
+                return "z_travel"
+        az = math.radians(float(mapper.stock_az_deg(np.array([y]))[0]))
+        h_tip = level_h + air
+        for sv in tilt_check_s:
+            ux, uz = tilt_model.axis_dir(sv)
+            d = np.arange(0.5, 120.0, 1.0)
+            pr = (x - x_c) + d * ux
+            ph = h_tip + d * uz
+            keep = ph <= args.block_height + args.tilt_clearance
+            if not keep.any():
+                continue
+            d, pr, ph = d[keep], pr[keep], ph[keep]
+            sx, sy = pr * math.cos(az), pr * math.sin(az)
+            inside = np.maximum(np.abs(sx), np.abs(sy)) <= half
+            tgt = hm.sample(sx, sy)
+            remaining = np.minimum(
+                args.block_height, np.maximum(prev_h, tgt + allowance + args.stepdown)
+            )
+            heated = d <= args.tip_length
+            if np.any(inside & heated & (ph < tgt + allowance - 1e-6)):
+                return "face"
+            if np.any(inside & ~heated & (ph < remaining + args.tilt_clearance)):
+                return "shaft"
+        return "ok"
+
+    def tilt_emit(x: float, y: float, z: float) -> None:
+        em.unpitch()
+        em.raw(f"; tilt pivot about tip X{x:.3f} Y{y:.3f} Z{z:.3f}: S{args.servo_s} -> "
+               f"S{args.tilt_s} -> S{args.servo_s}, carriage compensates ({tilt_model.source})")
+        legs = (
+            pivot_lines(tilt_model, x, z, args.servo_s, args.tilt_s, args.tilt_step, args.tilt_seconds),
+            pivot_lines(tilt_model, x, z, args.tilt_s, args.servo_s, args.tilt_step, args.tilt_seconds),
+        )
+        for leg_index, leg in enumerate(legs):
+            for ln, cx, cz, _sv in leg:
+                em.raw(ln)
+                for name, v in (("X", cx), ("Z", cz)):
+                    b = em.p.bounds[name]
+                    b[0], b[1] = min(b[0], v), max(b[1], v)
+            if leg_index == 0:
+                em.raw(f"G4 P{args.tilt_dwell:.3f}")
+        em.p.seconds += 2.0 * args.tilt_seconds + args.tilt_dwell
+
     skipped_gate = 0
     first_move = True
 
@@ -482,6 +552,16 @@ def generate(args):
                     em.cut(x_run, y0, z_cut, args.plunge_feed, x_c)
                 for i in idx[1:]:
                     em.cut(x_run, float(ycmd[i]), z_cut, args.feed, x_c, pitch=True)
+                    if args.tilt_points and i % args.tilt_stride == 0:
+                        key = (li, ri, int(sign), int(i))
+                        if tilt_keys is None:
+                            why = tilt_feasible(x_run, float(ycmd[i]), z_cut, L, prev_level_h)
+                            tilt_tally[why] += 1
+                            if why == "ok":
+                                tilt_candidates.append(key)
+                        elif key in tilt_keys:
+                            tilt_emit(x_run, float(ycmd[i]), z_cut)
+                            tilt_emitted += 1
                 em.unpitch()
                 down = True
                 last_ring = ri
@@ -509,6 +589,13 @@ def generate(args):
     # Wedge report: target surface in the unreachable azimuth gap beyond the back reach.
     lo, hi = args.y_range
     return em.p, stats, report, {
+        "tilt": {
+            "requested": args.tilt_points,
+            "checked_by_reason": dict(tilt_tally),
+            "candidates": tilt_candidates,
+            "emitted": tilt_emitted,
+            "model": (tilt_model.source if args.tilt_points else None),
+        },
         "levels": len(levels),
         "rings": len(radii),
         "pitch_swing_mm": round(swing, 3),
@@ -560,6 +647,17 @@ def main(argv=None) -> int:
     ap.add_argument("--pitch-deg-per-s", type=float, default=90.0 / 370.0,
                     help="degrees per S unit (820->1560 us = 90 deg, 2 us per S)")
     ap.add_argument("--l1", type=float, default=122.56, help="servo axis to hot tip (mm)")
+    ap.add_argument("--tilt-points", type=int, default=0,
+                    help="random pivot-in-place tilts to insert (0 = off)")
+    ap.add_argument("--tilt-seed", type=int, default=1)
+    ap.add_argument("--tilt-s", type=int, default=700, help="tilted servo value (S700 ~ 45 deg inward)")
+    ap.add_argument("--tilt-step", type=int, default=2, help="servo S per compensated step")
+    ap.add_argument("--tilt-seconds", type=float, default=4.0, help="each pivot direction")
+    ap.add_argument("--tilt-dwell", type=float, default=1.0)
+    ap.add_argument("--tilt-clearance", type=float, default=4.0,
+                    help="cold shaft clearance over remaining wax (mm)")
+    ap.add_argument("--tilt-stride", type=int, default=20, help="consider every Nth cut sample")
+    ap.add_argument("--tilt-cal", default=None, help="tilt model JSON (default tilt_calibration.json)")
     ap.add_argument("--min-run-mm", type=float, default=1.5, help="skip cut runs shorter than this arc")
     ap.add_argument("--clearance", type=float, default=3.0, help="rapid height above the slab top")
     ap.add_argument("--servo-s", type=int, default=530)
@@ -579,11 +677,28 @@ def main(argv=None) -> int:
     if args.pitch_amp_s and not (820 <= 500 + 2 * (args.servo_s - args.pitch_amp_s)
                                  and 500 + 2 * (args.servo_s + args.pitch_amp_s) <= 2240):
         raise SystemExit("pitch leaves the 820..2240 us servo clamp")
+    if args.tilt_points:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from tilt_kinematics import TiltModel
+
+        if args.air_offset == 0 and not TiltModel.load(args.tilt_cal).calibrated:
+            raise SystemExit("hot tilt pivots need a measured tilt_calibration.json "
+                             "(scripts/tilt_calibrate.py); the nominal model is air-test only")
+        if not (160 <= args.tilt_s <= 870):
+            raise SystemExit("--tilt-s outside the 820..2240 us servo clamp")
     if args.relief_depth > args.block_height - args.plinth - 0.5:
         raise SystemExit("relief depth eats into the plinth")
 
     try:
         prog, stats, report, info = generate(args)
+        if args.tilt_points:
+            pool = info["tilt"]["candidates"]
+            rng = random.Random(args.tilt_seed)
+            chosen = rng.sample(pool, min(args.tilt_points, len(pool)))
+            checked = info["tilt"]["checked_by_reason"]
+            prog, stats, report, info = generate(args, tilt_keys=set(chosen))
+            info["tilt"]["checked_by_reason"] = checked
+            info["tilt"]["candidates"] = len(pool)
     except EnvelopeError as error:
         print(f"REFUSED: {error}", file=sys.stderr)
         return 2
