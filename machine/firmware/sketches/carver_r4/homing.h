@@ -4,9 +4,10 @@
  *
  * Cycle 0: Z (h)     -> D11 switch (Z_Home_Switch top), lifts cutter clear first
  * Cycle 1: X (r)     -> D9 switch  (outer rail stop)
- * Cycle 2: Y (theta) -> Pure-UART Serial1 SG_RESULT rolling-average stall homing
+ * Cycle 2: Y (theta) -> $144=0: Pure-UART Serial1 SG_RESULT rolling-average stall homing
  *                       (alone, X/Z idle, smoothly ramped to $145 = 2600 steps/s),
- *                       or D10 switch fallback when $144=1.
+ *                       $144=1: D10 switch fallback,
+ *                       $144=2: manual Theta home (skips Y motion and zeroes Y at current pos).
  */
 
 #include <Arduino.h>
@@ -128,6 +129,13 @@ private:
 
   bool homeThetaAxis(SettingsStore& settings, MotionEngine& motion, TmcUartController& tmc) {
     const CarverSettings& s = settings.data;
+    if (s.thetaHomingMode == 2) {
+      // Manual Theta home: operator positioned arm at stop block before $H.
+      // Ensure normal run current is active, skip Y motion, and let runAll() zero MPos.
+      tmc.restoreRunCurrent(s.runRmsMa);
+      Serial.println("[MSG:Y manual home -> Y=0]");
+      return true;
+    }
     if (s.thetaHomingMode == 1) {
       return homeSwitchAxis(AXIS_Y, settings, motion);
     }

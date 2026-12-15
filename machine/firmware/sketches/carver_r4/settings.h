@@ -8,7 +8,7 @@
 #include "config.h"
 
 constexpr uint32_t SETTINGS_MAGIC   = 0x43525634UL; // "CRV4"
-constexpr uint16_t SETTINGS_VERSION = 5;
+constexpr uint16_t SETTINGS_VERSION = 6;
 
 struct CarverSettings {
   uint32_t magic;
@@ -30,10 +30,10 @@ struct CarverSettings {
   float    maxTravel[NUM_AXES];    // $130, $131, $132 (mm, deg, mm)
   // Uno R4 pure-UART TMC2209 Theta homing settings ($140..$145)
   uint16_t sgTripThreshold;    // $140 0..510 (bench-verified: 140 @ 2600 steps/s)
-  uint16_t homingRmsMa;        // $141 mA during Y homing (default 400)
+  uint16_t homingRmsMa;        // $141 mA during Y homing (default 600)
   uint16_t runRmsMa;           // $142 mA during run (default 600)
   uint16_t stallGraceMs;       // $143 startup grace window ms (default 300)
-  uint8_t  thetaHomingMode;    // $144 0=pure-UART SG_RESULT, 1=D10 switch fallback
+  uint8_t  thetaHomingMode;    // $144 0=pure-UART SG_RESULT, 1=D10 switch, 2=manual Y=0
   float    thetaStallSpeed;    // $145 Theta pure-UART homing speed in steps/s (bench-verified: 2600)
   uint32_t checksum;
 };
@@ -86,10 +86,10 @@ public:
     data.maxTravel[AXIS_Z] = 160.491f;
 
     data.sgTripThreshold = 140;
-    data.homingRmsMa = 400;
+    data.homingRmsMa = 600;
     data.runRmsMa = 600;
     data.stallGraceMs = 300;
-    data.thetaHomingMode = 0;
+    data.thetaHomingMode = 2; // Manual Theta home until FspTimer StallGuard / D10 switch is enabled
     data.thetaStallSpeed = 2600.0f;
     data.checksum = computeChecksum(data);
   }
@@ -143,7 +143,12 @@ public:
       case 141: if (val < 100.0f || val > 2000.0f) return false; data.homingRmsMa = (uint16_t)lroundf(val); break;
       case 142: if (val < 100.0f || val > 2000.0f) return false; data.runRmsMa = (uint16_t)lroundf(val); break;
       case 143: if (val < 0.0f || val > 2000.0f) return false; data.stallGraceMs = (uint16_t)lroundf(val); break;
-      case 144: data.thetaHomingMode = (val != 0.0f) ? 1 : 0; break;
+      case 144: {
+        int mode = (int)lroundf(val);
+        if (mode < 0 || mode > 2) return false;
+        data.thetaHomingMode = (uint8_t)mode;
+        break;
+      }
       case 145: if (val < 200.0f || val > 8000.0f) return false; data.thetaStallSpeed = val; break;
       default:  return false;
     }
