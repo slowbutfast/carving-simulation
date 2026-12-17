@@ -10,6 +10,10 @@
  * side. The grid span is `max(2R, H)` for a cylinder and `max(X, Y, H)` for a
  * box.
  *
+ * A cylinder may carry a concave top: `dish` (mm) is the sagitta of a spherical
+ * dish whose rim stays at `H_stock` and whose centre sits `dish` lower (a stock
+ * cast or turned with a bowl).  `dish = 0` is the flat-topped cylinder.
+ *
  * The heated blade prism (blade_thickness x blade_width x heated_length in the
  * tool frame (a_n, a_w, u)) inflated by melt_kerf is subtracted with
  * `max(sdf, -d_heated)`.  **The wax SDF convention is negative inside** (the
@@ -94,6 +98,20 @@ export function cylinderSDF(x, y, z, R, H) {
   const dr = Math.hypot(x, y) - R;
   const dz = Math.abs(z - H / 2) - H / 2;
   return Math.min(Math.max(dr, dz), 0) + Math.hypot(Math.max(dr, 0), Math.max(dz, 0));
+}
+
+/**
+ * Capped cylinder minus a spherical dish of sagitta `dish` centred on the axis,
+ * rim at z = H.  Exact outside the dish; the min/max combination is the usual
+ * conservative CSG bound inside it (negative inside).
+ */
+export function dishedCylinderSDF(x, y, z, R, H, dish) {
+  const base = cylinderSDF(x, y, z, R, H);
+  if (!(dish > 0)) return base;
+  const radius = (R * R + dish * dish) / (2 * dish);
+  const centerZ = H - dish + radius;
+  const outsideSphere = radius - Math.hypot(x, y, z - centerZ);
+  return Math.max(base, outsideSphere);
 }
 
 /**
@@ -231,6 +249,7 @@ export class WaxSDFCore {
     X_stock = 100,
     Y_stock = 120,
     H_stock = 120,
+    dish = 0,
     gridN = 64,
     chunkSize = 16,
     paddingVoxels = 2,
@@ -241,6 +260,7 @@ export class WaxSDFCore {
     this.X_stock = Number(X_stock);
     this.Y_stock = Number(Y_stock);
     this.H_stock = Number(H_stock);
+    this.dish = this.shape === 'box' ? 0 : Math.max(0, Number(dish) || 0);
     this.N = Number(gridN);
     this.chunkSize = Number(chunkSize);
     this.paddingVoxels = Math.max(2, Number(paddingVoxels) || 2);
@@ -282,7 +302,7 @@ export class WaxSDFCore {
     this.stockSDF =
       this.shape === 'box'
         ? (x, y, z) => boxSDF(x, y, z, this.X_stock, this.Y_stock, this.H_stock)
-        : (x, y, z) => cylinderSDF(x, y, z, this.R_stock, this.H_stock);
+        : (x, y, z) => dishedCylinderSDF(x, y, z, this.R_stock, this.H_stock, this.dish);
     this._initialize();
   }
 

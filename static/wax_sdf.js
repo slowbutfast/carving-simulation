@@ -165,11 +165,11 @@ export class VolumetricWaxGrid {
     const keys =
       shape === 'box'
         ? ['X_stock_mm', 'Y_stock_mm', 'H_stock_mm']
-        : ['R_stock_mm', 'H_stock_mm'];
+        : ['R_stock_mm', 'H_stock_mm', 'dish_depth_mm'];
     const current = this.config?.stock || {};
     const sameStock =
       (current.shape === 'box' ? 'box' : 'cylinder') === shape &&
-      keys.every((key) => Number(next[key]) === Number(current[key]));
+      keys.every((key) => Number(next[key] ?? 0) === Number(current[key] ?? 0));
     if (sameStock) return false;
     this.config = { ...(this.config || {}), stock: next };
     this._abortPendingPrecheck();

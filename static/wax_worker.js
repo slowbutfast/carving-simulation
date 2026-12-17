@@ -228,6 +228,7 @@ self.onmessage = (event) => {
       X_stock: stock.X_stock_mm ?? 100,
       Y_stock: stock.Y_stock_mm ?? 120,
       H_stock: stock.H_stock_mm ?? 120,
+      dish: stock.dish_depth_mm ?? 0,
       gridN: data.gridN ?? 128,
       chunkSize: data.chunkSize ?? 16,
     });
