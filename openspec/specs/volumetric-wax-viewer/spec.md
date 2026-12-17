@@ -99,3 +99,14 @@ The web viewer SHALL render the carver rig described by "CAD-derived carver rig 
 #### Scenario: A face-up carve emits no shank or rapid collisions
 - **WHEN** the node-lane browser smoke test captures the real default `demo` `/result` payload and carves it headlessly with the shared `carveRange` at grid 128 with `auditAll: true` (the same loop as `scripts/audit_collisions.mjs`)
 - **THEN** it reports zero `SHANK_COLLISION` and zero `RAPID_COLLISION` runs, and otherwise the test fails naming the first run's frame, body and worst SDF
+
+### Requirement: Headless precheck worker command without meshing
+`static/wax_worker.js` SHALL handle `{ type: 'precheck', requestId }` by resetting to frame 0, sweeping `carveRange` across all loaded frames with `auditAll: false` in chunks without calling `meshDirtyChunks()` or storing snapshots, posting `{ type: 'precheck_progress', requestId, index, frames }`, resetting back to an uncarved frame 0, and posting `{ type: 'precheck_done', requestId, clean, collision, frames }`. `static/wax_sdf.js` SHALL expose `precheck({ onProgress })` returning a Promise that resolves cleanly and aborts any superseded pending precheck on `setPath`, `setStock`, or `dispose`.
+
+#### Scenario: Clean trajectory precheck emits no meshes and resets to frame 0
+- **WHEN** `{ type: 'precheck', requestId }` runs on a collision-free trajectory
+- **THEN** `precheck_done` reports `clean: true, collision: null`, zero `meshes` messages are emitted during the sweep, and the worker SDF is restored to frame 0
+
+#### Scenario: Colliding trajectory precheck fails fast and restores frame 0
+- **WHEN** `{ type: 'precheck', requestId }` runs on a trajectory with a buried shaft
+- **THEN** `precheck_done` reports `clean: false` with `collision.code === 'SHANK_COLLISION'` and `collision.body === 'shaft'`, zero `meshes` messages are emitted, and the worker SDF is restored to frame 0
