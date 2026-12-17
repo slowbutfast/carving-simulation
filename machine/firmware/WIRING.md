@@ -73,3 +73,13 @@ All three axes stay well below the 30 kHz step-rate cap.
 For `X` (`r`) and `Z` (`h`), motor current is set by the small `Vref` potentiometer on the TMC2209 stepstick (`Y` is set over UART via `rms_current()`, though setting a safe `Vref` is still good practice):
 - Measure DC voltage between the potentiometer metal top (or `VREF` pad) and `GND` with logic 5 V connected (motor power can be off).
 - Approximate rule for standard `0.11 Ω` sense resistors: $V_{\text{ref}} \approx I_{\text{RMS}} \times 1.41$ (e.g., **0.70 V ≈ 500 mA RMS**, **0.85 V ≈ 600 mA RMS**). Start conservatively around **0.70–0.80 V** so motors and drivers stay cool during bench testing.
+
+## Field Reliability & Strain-Relief Notes (2026-12-15)
+
+Live multi-hour hot-wax runs surfaced four physical wiring items worth securing before long unattended or high-duty sessions:
+
+1. **Servo 3-pin harness strain relief (MG90D on D13 + 5 V/GND):** Sustained `±6 S @ 10 Hz` servo rocking vibrated the servo `GND` lead loose mid-carve, causing the servo to lose holding torque and sag to `~45°` while the board still commanded `S536`. Lock/tape or crimp-latch the `5 V`, `GND`, and `D13` leads with strain relief along the carriage cable chain, and verify the servo holds stiffly at `S530` before any hot run.
+2. **Uno R4 WiFi USB cable & 5 V isolation:** The Uno R4 WiFi uses an ESP32-S3 USB-to-serial bridge in front of the RA4M1 MCU. If macOS still lists `/dev/cu.usbmodem*` while `$I` times out and `arduino-cli upload` reports `No device found`, unplug the servo 3-pin lead to check for a 5 V rail sag/short, then unplug and replug the USB cable. Use a short, well-seated USB-C cable with strain relief away from stepper motor cables to avoid mid-run `[Errno 6] Device not configured` drops.
+3. **Z limit switch (`D11`) EMI / bounce:** Rapid Z retracts tripped `ALARM:1 (Pn:Z)` mid-travel (`Z -81.5`). Route the `D9` / `D11` switch wires away from the stepper motor leads (twisted pair or shielded cable, or a small `0.1 µF` RC filter across the switch input) if false `Pn:Z` trips recur.
+4. **TMC2209 `Serial1` (`D0`/`D1`) jumper check:** Late `machine.jog` snapshots read `UART=0x00` (previously `0x21`). Inspect the `D0`/`D1` + `1 kΩ` half-duplex wire before re-enabling StallGuard4 (`$144=0`).
+
