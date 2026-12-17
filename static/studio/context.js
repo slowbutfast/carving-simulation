@@ -60,8 +60,6 @@ export const WARNING_CODES = new Set([
   'BACK_WEDGE_UNREACHED',
 ]);
 
-export const SLIDER_IDS = ['nose', 'brow', 'cheeks', 'jaw', 'chin'];
-
 export const MOBILE_TABS = ['model', 'sculpt', 'sim'];
 
 /** Async toolpath job polling: 500 ms ticks, 3 transient failures tolerated. */
@@ -108,7 +106,6 @@ export const state = {
   generating: false,
   presetsReady: true,
   machineDetail: window.matchMedia('(min-width: 900px)').matches ? 'full' : 'tool',
-  slidersEnabled: true,
   auditAll: false,
   collisionLog: { backend: null, worker: [] },
   limits: { ...DEFAULT_LIMITS, acceptedFormats: [...DEFAULT_LIMITS.acceptedFormats] },
@@ -133,7 +130,6 @@ for (const id of [
   'upload-subtitle',
   'file-input',
   'model-note',
-  'sliderNote',
   'auditAll',
   'collisionCount',
   'autoCarve',

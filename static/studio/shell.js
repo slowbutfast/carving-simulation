@@ -1,6 +1,6 @@
 /** XP shell wiring: menus, tabs, dialogs and event handlers. */
 
-import { SLIDER_IDS, MOBILE_TABS, state, dom, view, hooks } from './context.js';
+import { MOBILE_TABS, state, dom, view, hooks } from './context.js';
 
 export const menuEntries = document.querySelectorAll('.menu-entry');
 
@@ -73,19 +73,6 @@ export function openHelpDialog() {
 
 export function closeHelpDialog() {
   if (dom['help-dialog']) dom['help-dialog'].hidden = true;
-}
-
-export function syncSliderOutputs() {
-  for (const id of SLIDER_IDS) {
-    const input = document.getElementById(id);
-    const output = document.getElementById(`${id}-value`);
-    if (!input || !output) continue;
-    const sync = () => {
-      output.textContent = Number(input.value).toFixed(2);
-    };
-    input.addEventListener('input', sync);
-    sync();
-  }
 }
 
 export function wireEvents() {

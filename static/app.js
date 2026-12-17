@@ -49,7 +49,7 @@ import {
   setAutoCarveEnabled,
 } from './studio/auto_carve.js';
 import { setStatusState, setStatusText, showIdleState } from './studio/status.js';
-import { switchMobileTab, syncSliderOutputs, wireEvents } from './studio/shell.js';
+import { switchMobileTab, wireEvents } from './studio/shell.js';
 
 Object.assign(hooks, {
   applyMachineDetail,
@@ -87,7 +87,6 @@ Object.assign(hooks, {
 function start() {
   initScene();
   wireEvents();
-  syncSliderOutputs();
   applyMachineDetail();
   switchMobileTab('model');
   updateUnassignedNote();

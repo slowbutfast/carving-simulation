@@ -6,7 +6,6 @@ import {
   DEFAULT_CONFIG,
   FATAL_CODES,
   WARNING_CODES,
-  SLIDER_IDS,
   JOB_STOPPING_MESSAGE,
   state,
   dom,
@@ -31,7 +30,6 @@ import {
 import { updateProvenance, updateUnassignedNote } from './scene.js';
 import {
   appendDiagnostic,
-  applySlidersEnabled,
   handleCollision,
   renderCollisionLog,
   renderDiagnostics,
@@ -134,11 +132,6 @@ export async function sculptAndSimulate(options = {}) {
   let clientLoadFailure = null;
   let outcome = 'error';
   try {
-    const sliders = {};
-    for (const id of SLIDER_IDS) {
-      const input = document.getElementById(id);
-      sliders[id] = Number(input ? input.value : 0);
-    }
     const stockConfig = stockConfigValue();
     // The select holds the empty-value "Configured default" option until the
     // presets load or when the API fails; that omits `mesh_path` so the server's
@@ -147,7 +140,7 @@ export async function sculptAndSimulate(options = {}) {
       (typeof opts.presetId === 'string' && opts.presetId) ||
       (dom['preset-select'] ? dom['preset-select'].value : '');
     const jobBody = {
-      sliders,
+      sliders: {},
       preset: stockPresetValue(),
       stock_cfg: stockConfig,
     };
@@ -256,9 +249,7 @@ export function loadSimulation(body) {
   state.diagnostics = body.diagnostics || [];
   state.faultFrame = null;
   state.faultCode = null;
-  state.slidersEnabled = body.sliders_enabled !== false;
   state.collisionLog = { backend: body.collision_log ?? null, worker: [] };
-  applySlidersEnabled();
   renderCollisionLog();
 
   if (body.config) {
