@@ -48,3 +48,7 @@ xcuserdata
 DerivedData
 .build
 *.xcuserstate
+
+# Generated studio toolpath payloads (scripts/polar_patterns.py --sim)
+static/toolpaths/
+.DS_Store

@@ -29,7 +29,7 @@ import {
 } from './studio/api.js';
 import { clearPreview, handleCustomFile } from './studio/model_panel.js';
 import { wakeActiveJob } from './studio/jobs.js';
-import { sculptAndSimulate } from './studio/simulation.js';
+import { loadSimulation, sculptAndSimulate } from './studio/simulation.js';
 import {
   carveToEnd,
   pause,
@@ -84,6 +84,27 @@ Object.assign(hooks, {
 // Startup
 // ---------------------------------------------------------------------------
 
+/**
+ * `?toolpath=name.json` replays a payload written by
+ * `scripts/polar_patterns.py --sim static/toolpaths/name.json` instead of a
+ * generated face carve.  Only bare file names under /static/toolpaths/ load.
+ */
+async function loadToolpathFromQuery(name) {
+  if (!/^[\w.-]+\.json$/.test(name)) {
+    setStatusText(`Ignored toolpath "${name}": expected a file name like sunburst.json`);
+    return;
+  }
+  setStatusText(`Loading toolpath ${name}…`);
+  try {
+    const response = await fetch(`/static/toolpaths/${encodeURIComponent(name)}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    loadSimulation(await response.json());
+  } catch (error) {
+    setStatusState('ERROR', 'collision');
+    setStatusText(`Toolpath ${name} failed to load: ${error.message}`);
+  }
+}
+
 function start() {
   initScene();
   wireEvents();
@@ -97,6 +118,8 @@ function start() {
   // No generation on load (`generate-on-demand`): the studio opens idle and
   // starts a job only from #simulate-button or the Sculpt & Simulate menu item.
   showIdleState();
+  const toolpath = new URLSearchParams(window.location.search).get('toolpath');
+  if (toolpath) loadToolpathFromQuery(toolpath);
 }
 
 try {

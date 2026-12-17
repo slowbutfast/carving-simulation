@@ -138,3 +138,87 @@ Keep `machine_calibration.json` **untracked** at the repository root on the host
 ## 6. Next Follow-Ups
 1. Visually confirm the 2-ring verification pass (`X = +33.0` center spin, `X = +132.0` 4-corner pauses) and run a true **outer-edge-peeling** (`<= 1.75 mm` stepover, `2 mm` stepdown, `4–5 mm/s`) hot-wax carve.
 2. In the upcoming as-built config PR (coordinated with `wax-carver` Tasks 13–18): update `machine_config.json` (`lead_mm = 8.0`, `pivot_to_tip_mm = 122.56`, `l2 = 137.19`, `servo.neutral_s = 530`, `v_max.theta_rad_s ≈ 0.65`, `$23 = 3`, `r_limits_mm = [-34, 152.5]`) together with its unit tests, and run `scripts/safe-test.sh` + `scripts/safe-test.sh --node` in Linux/CI.
+
+---
+
+## 7. 2026-12-15 Post-Transport Anchors (Assumed) & Tilt Reading
+
+The machine was transported and the Theta center-pin screw re-secured. One measurement was retaken; every other anchor is **assumed unchanged** from sections 2–3 and has not been re-verified:
+
+| Anchor | Value | Status |
+| :--- | :--- | :--- |
+| Corner / wax top `Z` | **`124.00 mm` below `Z+`** (`Z(h) = -124.00` in `machine.jog`) → **`MPos Z = -123.0`** (`$27 = 1.0 mm` pull-off) | Re-measured after transport (supersedes a first reading of `118.0` / `MPos -117.0`, which left the tip floating `~5 mm` above the block) |
+| Orbit center (`r = 0`) | `MPos X = +33.0` | Assumed |
+| Square corners (`r = 99 mm`) | `MPos X = +132.0`, `Y = 34 / 123 / 214 / 305°` | Assumed |
+| Edge midpoints / block rotation | `79 / 169 / 259 / 349°`, `-11.0°` | Assumed |
+| Block | `140 × 140`, `36 mm` thick (re-measured 2026-12-14) | Assumed |
+
+History of the wax-top anchor, for context: `MPos -116.5` (2026-12-14 corner metrology) → `MPos -127.0` (re-measure before the first face run) → `MPos -123.0` (this entry). Regenerate any program built on another value before running it.
+
+### Servo Tilt Reading (one sample)
+- At **`S700`** the tip held its point with carriage **`dX = +60.97 mm`, `dZ = -30.56 mm`** (the nominal `L1 = 122.56`, `90°/370 S` model predicted `dX +80.97`; Z matched).
+- One reading fits several geometries: `L 122.56` with the tip `23.3 mm` off the shaft line at `31.7°`, or the tip on the shaft line with `L 76.1 mm` at `53.2°`. They diverge away from `S700`, by up to `24 mm` in Z at `S360`.
+- Resolve with a 3-angle centre calibration (`scripts/tilt_calibrate.py --s 600 650 700`), or read it off `scripts/corner_tilt_gcode.py`: its header lists where the tip stops at each corner under each geometry.
+- **Reach limits from this reading:** inward tilts at the corners (`X 132`) top out near `S664` before the carriage hits `X 182`; a hot `S700` pivot puts the carriage `30.6 mm` below the tip, so with the `-151.5` floor the tip must stay at `Z >= -120.9`: above the `-123.0` wax top, so `S700` cannot reach the wax at all. `S650` (`dZ -18.1`) reaches tip `Z >= -133.4` (`~10 mm` into the wax), `S600` (`dZ -8.4`) reaches `>= -143.1`.
+
+## 8. 2026-12-15 Concave Cylinder Stock ("Bowl")
+
+New stock installed in place of the square block: a cylinder 140 mm in diameter
+(R 70) and 80 mm tall, with a concave (dished) top.
+
+| Reading (software Z(h), from Z+) | MPos (+1 mm pull-off) |
+|---|---|
+| rim: -84.00 mm | Z -83.0 |
+| centre: -94.00 mm | Z -93.0 |
+
+- Dish depth 10 mm. Modelled as a spherical cap through the rim and the centre:
+  radius (70² + 10²) / 20 = 250 mm. At r 35 that model puts the surface at MPos
+  Z -90.53. A reading there would confirm the profile; a parabola differs by only
+  ~0.04 mm at that radius, but a flat-bottomed or conical dish would not match.
+- Centred on the orbit (MPos X 33.0) is assumed, as with the block.
+- Melt inside the bowl runs to the centre. `scripts/polar_patterns.py --stock bowl`
+  (the default) cuts outward through the rim where it can, and cuts the outer
+  terraces before the inner ones.
+- The theta dead wedge (Y 335.5..360.5) still leaves a 25° sector uncut on full rings.
+- Cone level 1 (`bowl_cone_gcode.py`) faced the top flat at MPos Z -85.
+
+### S360 lean trim (edge-flush run)
+
+With the iron leaned to S360, the tip landed about 2 mm radially inward and 1 mm
+higher than commanded. The vertical rim trace was exact, so the error is in the
+lean compensation: the tilt model is a single S700 reading mirrored to S360. The
+correction is carriage X +2.0, Z -1.0 at S360 on top of the model:
+comp(360) = (-67.93, -6.07) becomes (-65.93, -7.07). It is applied by
+`polar_patterns.py --tilt-trim 2 -1` (the default, only at `--tilt-trim-s 360`).
+
+---
+
+## 9. 2026-12-15 Live Session Ledger & Hardware Reliability Findings
+
+For the full operational rules and script recipes derived from these runs, see [`docs/THERMAL_CARVING_PLAYBOOK.md`](../../docs/THERMAL_CARVING_PLAYBOOK.md) and [`docs/EXPERIMENTS.md`](../../docs/EXPERIMENTS.md).
+
+### Verified Hardware Runs (2026-12-15)
+| Run | Program | Outcome & Takeaways |
+| :--- | :--- | :--- |
+| Face peel L1 (hot) | `logs/peel/pitch6_10hz_d3w3_HOT_L1.nc` | **Completed `54,440 / 54,440` lines (`30.2 min`)**, zero errors. Proved `±6 S @ 10 Hz` rocking + outside-in layer-first peeling at `3×3 mm`. |
+| Radial grooves (hot) | `logs/lines/grooves_hot.nc` | **Completed `43 / 43` lines (`110 s`)**, `1.0–1.5 mm` stepdown @ `2–4 mm/s` (`0.5 mm/s` plunge). Caught `M2` 32-slot drain timeout (>30 s → raised to `300 s`). |
+| 4-corner vertical & `S360` lean (cold) | `logs/corners/corner_vertical.nc`, `corner_tilt.nc` | **Completed cleanly (`89.4 s` / `142.1 s`)**. At `S360`, tip tracked corner X and sat `~2 mm` low — eliminating both `ax = 0` and `nominal` (`+26.5 mm` high) and confirming physical radial offset `ax ≈ -23..-26 mm`. |
+| Bowl rim trace (cold) | `logs/rim/rim_trace.nc` | **Completed `28 / 28` lines (`116.0 s`)**. Confirmed `MPos = switch_reading + 1 mm` (`-83` rim) and orbit centering `X = 33.0`. |
+| Bowl sunburst (hot) | `logs/patterns/bowl_sunburst_HOT.nc` | **Completed `489 / 489` lines (`17.7 min`)**, 23 outward-flushing vertical rays (`Z -90 / -87.5`). Proved open-exit outward melt drainage works cleanly with zero pooling. |
+| Bowl dome (hot, resumable) | `logs/cone/bowl_dome_HOT.nc` + `RESUME_L2R4` / `L2R6` | Completed **Levels 1–2 (`Z -87, -89`)** and Level 3 Rings 1–7 (`Z -91`, stopped at `X 87.5, Y 158.41°, Z -91.0`; `--resume 87.5 158.410 -91.0`). Continuous `6°` spiral blends ran smoothly; rocking melt reach required `--swing-credit 0.5` and outer ring start `r = 75.5`. |
+| Deeper CCW outside-in sunburst (hot) | `logs/patterns/bowl_sunburst_f91_ccw_HOT.nc` | Completed **16 / 33 rays (`Y 329° → 179°`, `25m 32s`)** dropping in free air outside the wall (`X 112`, `Z -90..-95`) before USB disconnect at Ray 17 (`Y 169°`). |
+
+### Two-Sided Tilt Fit (`S360` + `S700`)
+Combining the observed `S700` offset (`+60.97, -28.56` after `-2 mm` Z correction) with the corner `S360` lean observation (`-67.93, -4.07`) in `scripts/box_corner_calibrate.py` (`solve_symmetric_pair`) separates all 3 parameters to **`0.37 mm` RMS**:
+- `ax = -25.92 mm`, `az = -135.46 mm` (`L = 137.92 mm`), `deg_per_s = 0.16712` (`±28.4°` at `S360 / S700`).
+- Still based on visual `~2 mm` Z estimates; run `scripts/tilt_calibrate.py` or `scripts/box_corner_calibrate.py` for sub-millimetre multi-angle calibration.
+
+### Hardware & Firmware Failure Modes Observed Live
+1. **MG90D servo GND wire disconnect under 10 Hz rocking:** During `bowl_dome_RESUME_L2R6`, the servo went limp and hung at `~45°` while `carver_r4` commanded `S536`. Root cause was a loose servo GND lead (also likely behind earlier `~3–5 mm` inward drift during rocking). Reconnecting GND restored full torque; add mechanical strain relief on the 3-pin servo harness (see `WIRING.md`).
+2. **Uno R4 WiFi USB CDC hang & mid-run drop:** After ~1 h idle, `/dev/cu.usbmodem*` still enumerated (ESP32-S3 bridge alive) while RA4M1 stopped answering (`$I` timeout, `bossac` `No device found`) until USB was unplugged/replugged. Later, `bowl_sunburst_f91_ccw_HOT.nc` dropped USB at `25m 32s` (`Errno 6: Device not configured`).
+3. **`ALARM:1 (Pn:Z)` during fast retract:** Tripped at `Z -81.51` while lifting out of `Z -91.0` after e-stop (possible Z limit switch EMI/bounce during rapid Z move).
+4. **Streaming safety traps (fixed in `scripts/stream_gcode.py`):**
+   - `G10 L20 P1 X0 Y0 Z0` in MPos programs shifts `WCO` when run with `--no-home` → forbidden in MPos programs and blocked by mandatory `$#` = `[G54:0.000,0.000,0.000]` + `G10` check.
+   - Tilted e-stop recovery must retract to `Z -10` and wait for `Idle` **before** commanding `M3 S530`.
+   - Never run `G0 Z-10` after a board reset (`MPos = 0,0,0`) — use `$H` (`Z → Z+`) or manual power-off lift.
+
