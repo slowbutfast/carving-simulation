@@ -7,8 +7,8 @@ Define the host-side machine-control slice for the thermal CNC wax carver: a val
 
 ### Requirement: Machine configuration block with provenance
 `machine_config.json` SHALL carry a `machine` block, validated by `machine_config.validate_config`:
-- `controller`: `firmware` (`"grbl-1.1-servo"`), `baud` (115200), `max_step_rate_hz` (30000), `rx_buffer_bytes` (128).
-- `drivetrain.r`, `drivetrain.theta`, `drivetrain.h`, each with `steps_per_rev` (200), `microsteps`, and either `belt_pitch_mm` + `pulley_teeth` (r: 2, 20; θ: 2, 20, plus `driven_teeth` ≈ 534) or `lead_mm` (h: 4), plus `accel` (mm/s² or °/s²; r 200, θ 90, h 50). Every drivetrain value SHALL carry a `verified` boolean and a `source` string. The defaults are microsteps r 16, θ 16, h 4, all `verified: false` except `h.lead_mm` (owner-confirmed T8x4).
+- `controller`: `firmware` (`"carver-r4-grbl"`), `baud` (115200), `max_step_rate_hz` (30000), `rx_buffer_bytes` (128).
+- `drivetrain.r`, `drivetrain.theta`, `drivetrain.h`, each with `steps_per_rev` (200), `microsteps`, and either `belt_pitch_mm` + `pulley_teeth` (r: 2, 20; θ: 2, 20, plus `driven_teeth` ≈ 534) or `lead_mm` (h: 4), plus `accel` (mm/s² or °/s²; r 200, θ 90, h 50). Every drivetrain value SHALL carry a `verified` boolean and a `source` string. The defaults are microsteps r 8, θ 8, h 8 (3× TMC2209 standalone, no MS jumpers), all `verified: false` except `h.lead_mm` (owner-confirmed T8x4).
 - `homing`: shared scalars `seek_rate` (`$25`), `feed_rate` (`$24`), `pull_off` (`$27`) and `debounce_ms` (`$26`). GRBL 1.1 has one of each for all axes, so `pull_off` is applied in mm on r and h and in degrees on θ. Per axis, `homing.r`, `homing.h` and `homing.theta` carry only:
   - `method`: `"switch"` for r and h; `"stall"` (default) or `"switch"` for θ
   - `direction`: `"max"` for r (outer rail stop), `"max"` for h (`Z_Home_Switch`, top), `"min"` for θ (the stop block)
@@ -36,7 +36,7 @@ A value in `machine_calibration.json` (see "Measured calibration") SHALL overrid
 
 #### Scenario: Default drivetrain numbers
 - **WHEN** steps per unit are computed from the committed defaults with no calibration file
-- **THEN** r is 80.0 steps/mm, h is 200.0 steps/mm, θ is `200 × 16 × (534 / 20) / 360` ≈ 237.33 steps/degree, and all three report `verified: false`
+- **THEN** r is 40.0 steps/mm, h is 400.0 steps/mm, θ is `200 × 8 × (534 / 20) / 360` ≈ 118.67 steps/degree, and all three report `verified: false`
 
 #### Scenario: Calibration overrides the estimate
 - **WHEN** `machine_calibration.json` records θ at 241.10 steps/degree with `verified: true`
@@ -56,7 +56,7 @@ Output SHALL be a text file with one `$n=value` per line, and each line SHALL be
 
 #### Scenario: Committed settings are feasible
 - **WHEN** settings are generated from the committed configuration
-- **THEN** generation succeeds, `$102=200.000`, `$112=900.000`, `$5=0`, `$32=0`, and every line carries a source comment
+- **THEN** generation succeeds, `$102=400.000`, `$112=900.000`, `$5=0`, `$32=0`, and every line carries a source comment
 
 #### Scenario: Infeasible speed is refused
 - **WHEN** `v_max.h_mm_s` is 60 with `microsteps` 16 on h (800 steps/mm → 48,000 steps/s)
@@ -208,24 +208,23 @@ Results SHALL be written to `machine_calibration.json`, each with `verified: tru
 - **THEN** calibration aborts without writing `machine_calibration.json`
 
 ### Requirement: Firmware and wiring record
-`machine/firmware/` SHALL record:
-- the GRBL servo fork's repository URL and pinned commit
-- our `config.h` changes: variable spindle for the servo PWM; homing in three separate cycles, `HOMING_CYCLE_0 = Z`, `HOMING_CYCLE_1 = X`, `HOMING_CYCLE_2 = Y`, so r's motion can't false-trigger θ's StallGuard and the cutter always lifts first; homing directions
-- the build and flash steps
+`machine/firmware/` SHALL house the first-party Arduino Uno R4 WiFi sketches (`sketches/bench_smoke`, `sketches/bench_stall_uart`, `sketches/bench_calibrate`, `sketches/carver_r4`) and record:
+- target board (`Arduino Uno R4 WiFi`, `arduino:renesas_uno:unor4wifi`), required libraries (`AccelStepper`, `TMCStepper`), build and flash steps
+- homing in three separate cycles (`Z` first, `X` second, `Y` last alone via pure-UART `Serial1` `SG_RESULT` polling so X/Z are stationary during polling and the cutter always lifts first)
+- why `$32=0` holds the D13 servo signal through `G0`, `G4` and idle
 - `WIRING.md`
 
 `WIRING.md` SHALL name:
-- every limit input and its two switches, by CAD part (`Switch_SS-5GL:1/:2` on r; `Z_Home_Switch` and `Switch_SS-5GL:3` on h), wired normally-open in parallel, with a ~0.1 µF capacitor
-- the TMC2209 DIAG jumper to the θ limit input
-- the USB-to-serial connection to PDN_UART through 1 kΩ
-- the servo on the spindle PWM pin, with the Uno Z-limit/spindle pin swap called out
-- the microstepping jumper settings per axis
+- every limit input and its switches, by CAD part (`Switch_SS-5GL:1/:2` on r/D9; `Z_Home_Switch` and `Switch_SS-5GL:3` on h/D11), wired normally-open in parallel, with a ~0.1 µF capacitor
+- the Uno R4 WiFi `Serial1` (`D0` RX direct, `D1` TX through 1 kΩ) connection to `PDN_UART` for pure-UART `SG_RESULT` stall homing (noting `DIAG` is unplugged / not required)
+- the servo on Pin D13 (`SpnDir`) with 5 V power and common GND
+- the 1/8 microstepping configuration (no MS1/MS2 jumpers) for all three TMC2209 drivers (r, θ, h)
 
-No firmware source SHALL be vendored into this repository.
+No third-party GPLv3 GRBL firmware source SHALL be vendored into this repository.
 
 #### Scenario: Wiring covers every switch and driver signal
 - **WHEN** `WIRING.md` is checked by the test
-- **THEN** it names all four CAD switch parts, `DIAG`, `PDN_UART`, the 1 kΩ resistor, the spindle PWM pin, and a microstepping setting for each of r, θ and h
+- **THEN** it names all four CAD switch parts, `Serial1`, `PDN_UART`, the 1 kΩ resistor, `SG_RESULT`, `D13`, and 1/8 microstepping for each of r, θ and h
 
 ### Requirement: Machine package structure
 The `machine` package SHALL be covered by the repository structure guard:

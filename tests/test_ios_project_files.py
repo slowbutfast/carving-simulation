@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import plistlib
 import re
+import struct
 import subprocess
 import sys
 import unittest
@@ -231,6 +232,25 @@ class MetadataTest(unittest.TestCase):
             self.assertIn("dark", appearances, f"{path} has no dark value")
         for name in ("Primary", "Background", "Surface", "TextPrimary", "TextMuted"):
             self.assertIn(name, tokens)
+
+    def test_app_icon_asset_is_present_and_valid(self):
+        iconset = IOS / "CarverScan" / "Assets.xcassets" / "AppIcon.appiconset"
+        payload = json.loads(read(iconset / "Contents.json"))
+        filenames = [
+            entry.get("filename")
+            for entry in payload.get("images", [])
+            if entry.get("size") == "1024x1024" and entry.get("platform") == "ios"
+        ]
+        self.assertEqual(len(filenames), 1)
+        self.assertTrue(filenames[0], "AppIcon 1024x1024 entry has no filename")
+        icon_path = iconset / filenames[0]
+        self.assertTrue(icon_path.is_file(), f"{icon_path} is missing")
+        header = icon_path.read_bytes()[:26]
+        self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(header[12:16], b"IHDR")
+        width, height, _bit_depth, color_type = struct.unpack(">IIBB", header[16:26])
+        self.assertEqual((width, height), (1024, 1024))
+        self.assertEqual(color_type, 2, "AppIcon.png must be opaque RGB (no alpha channel)")
 
 
 if __name__ == "__main__":

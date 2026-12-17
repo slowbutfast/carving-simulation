@@ -172,6 +172,12 @@ public enum ScanResponse {
             )
         }
         switch urlError.code {
+        case .cancelled:
+            return ScanResult(
+                kind: .retry,
+                message: "Send cancelled.",
+                code: "cancelled"
+            )
         case .cannotFindHost:
             return ScanResult(
                 kind: .failure,

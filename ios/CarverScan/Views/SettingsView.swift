@@ -20,6 +20,31 @@ struct SettingsView: View {
                             .foregroundStyle(.red)
                     }
 
+                    Button {
+                        model.testConnection()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if model.isTestingConnection {
+                                ProgressView()
+                                Text("Testing connection...")
+                            } else {
+                                Label("Test connection", systemImage: "network")
+                            }
+                        }
+                    }
+                    .disabled(
+                        model.isTestingConnection
+                            || model.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || model.hostError != nil
+                    )
+
+                    if let status = model.connectionStatus {
+                        Label(status.message, systemImage: connectionSymbol(for: status.kind))
+                            .font(.footnote)
+                            .foregroundStyle(connectionTint(for: status.kind))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
                     if showToken {
                         TextField("Scan token", text: $model.token)
                             .textInputAutocapitalization(.never)
@@ -27,10 +52,28 @@ struct SettingsView: View {
                             .font(.callout.monospaced())
                     } else {
                         SecureField("Scan token", text: $model.token)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
                             .font(.callout.monospaced())
                     }
                     Toggle("Show token", isOn: $showToken)
-                    Button("Save token to the Keychain") { model.saveToken() }
+                    if let feedback = model.tokenFeedback {
+                        Label(
+                            feedback,
+                            systemImage: model.tokenFeedbackIsError
+                                ? "exclamationmark.triangle.fill"
+                                : "checkmark.circle.fill"
+                        )
+                        .font(.footnote)
+                        .foregroundStyle(
+                            model.tokenFeedbackIsError
+                                ? Color("StatusError")
+                                : Color("StatusSuccess")
+                        )
+                    }
+                    if model.tokenFeedbackIsError {
+                        Button("Retry saving token") { model.saveToken() }
+                    }
                     Toggle("Auto-send after capture", isOn: $model.autoSend)
                     Text("When on, finished captures save locally first and then upload immediately. Sends are rejected if the studio is still carving a previous scan.")
                         .font(.footnote)
@@ -73,6 +116,22 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+        }
+    }
+
+    private func connectionSymbol(for kind: HealthCheckResult.Kind) -> String {
+        switch kind {
+        case .ready: return "checkmark.circle.fill"
+        case .uploadDisabled: return "exclamationmark.triangle.fill"
+        case .unreachable: return "xmark.octagon.fill"
+        }
+    }
+
+    private func connectionTint(for kind: HealthCheckResult.Kind) -> Color {
+        switch kind {
+        case .ready: return Color("StatusSuccess")
+        case .uploadDisabled: return Color("StatusWarning")
+        case .unreachable: return Color("StatusError")
         }
     }
 }

@@ -13,6 +13,23 @@ struct CapturesList: View {
                         Text("No captures yet. Capture a face and it will appear here.")
                             .foregroundStyle(.secondary)
                     }
+                } else if let reason = sendDisabledReason {
+                    Section {
+                        HStack(spacing: 12) {
+                            Label(reason, systemImage: "info.circle")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            if model.sendingURL != nil {
+                                Spacer()
+                                Button("Cancel") {
+                                    model.cancelSend()
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Color("StatusError"))
+                            }
+                        }
+                    }
                 }
                 ForEach(model.captures, id: \.url) { item in
                     row(item)
@@ -50,39 +67,62 @@ struct CapturesList: View {
 
     private func row(_ item: CaptureItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(item.capturedAt.formatted(date: .abbreviated, time: .shortened))
-                    .font(.body)
-                Spacer()
-                Text(item.sendState.label)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Text(item.capturedAt.formatted(date: .abbreviated, time: .shortened))
+                            .font(.body)
+                        Spacer()
+                        Text(item.sendState.label)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.capturedAt.formatted(date: .abbreviated, time: .shortened))
+                            .font(.body)
+                        Text(item.sendState.label)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    Text(item.expression)
+                        .font(.callout)
+                    Spacer()
+                    Text(sizeText(item.sizeBytes))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
             }
-            HStack {
-                Text(item.expression)
-                    .font(.callout)
-                Spacer()
-                Text(sizeText(item.sizeBytes))
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(
+                "\(item.capturedAt.formatted(date: .abbreviated, time: .shortened)), \(item.expression), \(sizeText(item.sizeBytes)), \(item.sendState.label)"
+            )
+
             HStack(spacing: 16) {
-                Button {
-                    model.send(item)
-                } label: {
-                    if model.sendingURL == item.url {
+                if model.sendingURL == item.url {
+                    HStack(spacing: 8) {
                         ProgressView()
-                            .frame(minWidth: 44, minHeight: 44)
-                    } else {
+                        Button("Cancel") {
+                            model.cancelSend()
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(Color("StatusError"))
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                    }
+                } else {
+                    Button {
+                        model.send(item)
+                    } label: {
                         Label("Send", systemImage: "paperplane")
                             .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                     }
+                    // Borderless keeps each control's tap to itself: with the
+                    // default style a List row fires every button in it at once,
+                    // so Send would also open the share sheet.
+                    .buttonStyle(.borderless)
+                    .disabled(model.sendingURL != nil || sendDisabledReason != nil)
                 }
-                // Borderless keeps each control's tap to itself: with the
-                // default style a List row fires every button in it at once,
-                // so Send would also open the share sheet.
-                .buttonStyle(.borderless)
-                .disabled(model.sendingURL != nil || sendDisabledReason != nil)
 
                 ShareLink(item: item.url) {
                     Label("Share", systemImage: "square.and.arrow.up")
@@ -90,18 +130,8 @@ struct CapturesList: View {
                 }
                 .buttonStyle(.borderless)
             }
-            if let reason = sendDisabledReason {
-                Text(reason)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
         .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            "\(item.capturedAt.formatted(date: .abbreviated, time: .shortened)), \(item.expression), \(sizeText(item.sizeBytes)), \(item.sendState.label)"
-        )
-        .accessibilityAction(named: "Send") { model.send(item) }
     }
 
     private var sendDisabledReason: String? {

@@ -1,92 +1,83 @@
-# Controller firmware
+# Controller firmware (Arduino Uno R4 WiFi)
 
-We run a stock GRBL 1.1 fork that retimes the spindle PWM output to ~50 Hz,
-so `M3 S<n>` drives the tilt servo instead of a spindle. **No firmware source is
-vendored in this repository**; this directory records the fork, the small
-`config.h` edits and how to build and flash it.
+The carver runs on an **Arduino Uno R4 WiFi** (`arduino:renesas_uno:unor4wifi`, Renesas RA4M1 48 MHz Cortex-M4) with an **Arduino CNC Shield v3.0**, **3× TMC2209** stepper drivers at **1/8 microstepping (no MS jumpers)**, an **MG90D-270** tilt servo on **D13 (`SpnDir`)**, and **pure-UART `Serial1` (`SG_RESULT`)** stall homing on Theta (`Y`, no `DIAG` wire and no external USB-to-serial adapter).
 
-Once it's flashed, follow [`BRINGUP.md`](BRINGUP.md) step by step: settings, wiring
-check, servo hold, jog directions, homing, calibration, air cut, then scrap wax.
+No third-party GPLv3 GRBL firmware source is vendored into this repository. All sketches under [`sketches/`](sketches/) are first-party Arduino sketches.
 
-## Chosen fork
+Once flashed, follow [`BRINGUP.md`](BRINGUP.md) step by step (Phase A switchless bench bring-up → Phase B full homing, travel calibration, and scrap wax).
 
-- **Repository:** <https://github.com/vankesteren/grbl-servo>
-- **Branch:** `servo` (the default branch)
-- **Pinned commit:** `478583c245b2ce7780f3fe04e84abf4c8e778715`
-- **Licence:** GPLv3 (see the fork's `COPYING`)
-- **Last servo commit:** 2021-12-29
-- **Target:** Arduino Uno R3 supported
+## Directory layout
 
-The fork re-implements the spindle PWM on the Uno's 8-bit Timer2 as a ~50 Hz
-servo pulse train. The pulse width is set by `M3 S<n>` and cleared by `M5`.
-Our MG90D-270 servo takes 500–2500 µs over 270°, so an `S` word maps linearly
-across that range (see the measured `servo.neutral_s` in
-`machine_calibration.json`).
+| Path | Role |
+| :--- | :--- |
+| [`sketches/bench_smoke/bench_smoke.ino`](sketches/bench_smoke/bench_smoke.ino) | Phase A2 continuous 3-axis + D13 servo smoke test (verifies power, Vref, smooth stepping) |
+| [`sketches/bench_stall_uart/bench_stall_uart.ino`](sketches/bench_stall_uart/bench_stall_uart.ino) | Phase A3 pure-UART `Serial1` `SG_RESULT` stall-reverse & live threshold tuner (no `DIAG` wire) |
+| [`sketches/bench_limits/bench_limits.ino`](sketches/bench_limits/bench_limits.ino) | Live debounced limit-switch monitor (`X` D9, `Y` D10, `Z` D11, `SpnEn` D12) |
+| [`sketches/bench_z_oscillate/bench_z_oscillate.ino`](sketches/bench_z_oscillate/bench_z_oscillate.ino) | Safe Z-axis (`h`) endstop-to-endstop oscillation & travel span measurement |
+| [`sketches/bench_combined_demo/bench_combined_demo.ino`](sketches/bench_combined_demo/bench_combined_demo.ino) | Simultaneous Theta (UART stall) + Z (limit bounce) + D13 servo (`135° ±30°`) demo |
+| [`sketches/bench_calibrate/bench_calibrate.ino`](sketches/bench_calibrate/bench_calibrate.ino) | Phase A4 interactive serial calibrator paired with `python -m machine.bench` |
+| [`sketches/carver_r4/carver_r4.ino`](sketches/carver_r4/carver_r4.ino) | Production GRBL-1.1-compatible Uno R4 WiFi firmware (`FspTimer` 40 kHz DDA, 32-block queue, EEPROM `$` settings, D13 servo, 3-cycle `$H` with pure-UART Theta stall homing) |
+| [`WIRING.md`](WIRING.md) | CNC Shield v3.0 pinout, 3× TMC2209 @ 1/8 setup, `Serial1` UART wiring, servo, and limit switches |
+| [`BRINGUP.md`](BRINGUP.md) | Step-by-step electronics bench bring-up, calibration, and first wax cut |
+| [`COMMANDS.md`](COMMANDS.md) | Copy-paste command cheat sheet (flash, monitor, `machine.jog`, `machine.bench`, `carver_r4`) |
 
-## Our `config.h` changes
+## Toolchain & libraries
 
-Edit the fork's `config.h` before building:
+- **Board core:** `arduino:renesas_uno` (*Arduino UNO R4 Boards*, FQBN `arduino:renesas_uno:unor4wifi`)
+- **Libraries (Arduino Library Manager or `arduino-cli`):**
+  - `AccelStepper` (used by bench sketches)
+  - `TMCStepper` (used by `bench_stall_uart`, `bench_calibrate`, and `carver_r4`)
+  - `Servo` (bundled with Arduino IDE; install explicitly for `arduino-cli`)
+- Built-in Uno R4 core libraries used by `carver_r4`: `<FspTimer.h>`, `<EEPROM.h>`.
 
-1. **Variable spindle for the servo.** Define `VARIABLE_SPINDLE` so GRBL emits
-   a PWM signal in response to `M3 S<n>` rather than only on/off spindle
-   enable. On the Uno this moves the **Z-limit input to D12 and the spindle
-   PWM output to D11** (see `WIRING.md` — the CNC Shield silkscreen is then
-   wrong for both pins).
+## Build and flash (`arduino-cli` or Arduino IDE)
 
-2. **Three separate homing cycles.** Comment out the default
-   `HOMING_CYCLE_0 = (1<<Z_AXIS)` / `HOMING_CYCLE_1 = (X|Y)` pair and use one
-   axis per cycle so each axis homes alone:
+Install core and libraries once:
 
-   ```c
-   #define HOMING_CYCLE_0 (1<<Z_AXIS)   // h first: lift the cutter clear
-   #define HOMING_CYCLE_1 (1<<X_AXIS)   // r second
-   #define HOMING_CYCLE_2 (1<<Y_AXIS)   // theta last, alone
-   ```
+```bash
+arduino-cli core install arduino:renesas_uno
+arduino-cli lib install AccelStepper TMCStepper Servo
+```
 
-   h homes first so the tool is at the top before anything else moves. theta
-   homes alone so r's motion (and any supply sag it causes) cannot
-   false-trigger theta's StallGuard4 DIAG signal.
+Compile and upload any sketch (replace `/dev/cu.usbmodemXXXX` with your Uno R4 WiFi port):
 
-3. **Homing directions.** `$23` encodes the direction masks, generated from
-   `machine_config.json`:
+```bash
+# Phase A2: Smoke test
+arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi machine/firmware/sketches/bench_smoke
+arduino-cli upload  --fqbn arduino:renesas_uno:unor4wifi -p /dev/cu.usbmodemXXXX machine/firmware/sketches/bench_smoke
 
-   - **r** (`X`) homes toward **max**, the outer rail stop.
-   - **h** (`Z`) homes toward **max**, the top `Z_Home_Switch`, clear of the
-     stock.
-   - **theta** (`Y`) homes toward **min**, the stop block.
+# Phase A3: Pure-UART Theta stall tuner
+arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi machine/firmware/sketches/bench_stall_uart
+arduino-cli upload  --fqbn arduino:renesas_uno:unor4wifi -p /dev/cu.usbmodemXXXX machine/firmware/sketches/bench_stall_uart
 
-   Do not invert the direction bits by hand; let `machine.grbl_settings` write
-   `$23`.
+# Phase A4: Switchless interactive bench calibrator
+arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi machine/firmware/sketches/bench_calibrate
+arduino-cli upload  --fqbn arduino:renesas_uno:unor4wifi -p /dev/cu.usbmodemXXXX machine/firmware/sketches/bench_calibrate
 
-4. **Servo pulse range.** In the fork's `servo_control.c` the pulse mapping is
-   set for the MG90D-270: **500 µs at one end, 2500 µs at the other**, spanning
-   270°. Keep that range; the neutral `S` value is measured by
-   `machine.calibrate`, not hard-coded here.
+# Production GRBL-compatible controller firmware
+arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi machine/firmware/sketches/carver_r4
+arduino-cli upload  --fqbn arduino:renesas_uno:unor4wifi -p /dev/cu.usbmodemXXXX machine/firmware/sketches/carver_r4
+```
 
-## Build and flash
+You can also open any `.ino` file directly in the Arduino IDE, select **Arduino UNO R4 WiFi**, and click **Upload**.
 
-1. Install the Arduino IDE and its AVR core (Arduino Uno / ATmega328P).
-2. Clone the fork at the pinned commit:
-   ```bash
-   git clone https://github.com/vankesteren/grbl-servo
-   cd grbl-servo
-   git checkout 478583c245b2ce7780f3fe04e84abf4c8e778715
-   ```
-3. Apply the `config.h` edits above.
-4. Build the `grbl` sketch and upload it to the Uno (Arduino IDE: *Upload*, or
-   `arduino-cli compile --fqbn arduino:avr:uno grbl` then `arduino-cli upload`).
-5. Open the serial monitor at 115200 baud and confirm the `Grbl 1.1` banner.
-6. Apply the generated `$` settings once, interactively:
-   ```bash
-   python -m machine.grbl_settings --apply --port /dev/ttyACM0
-   ```
-   Then verify `$$` matches the generated file.
+## `carver_r4` homing & servo design
 
-## Why `$32=0` (spindle mode, not laser mode)
-
-GRBL's laser mode (`$32=1`) forces the PWM output to zero whenever the machine
-is not cutting: on every `G0` rapid, during a `G4` dwell, and at idle. That
-would drop the servo signal on every rapid, and the preamble's
-`M3 S<neutral>` followed by `G4` would never actually reach neutral. Spindle
-mode (`$32=0`) holds the ~50 Hz pulse through `G0`, `G4` and idle, so the tilt
-stays where it was commanded.
+1. **Three isolated homing cycles (`$H`).** Defined in [`sketches/carver_r4/homing.h`](sketches/carver_r4/homing.h):
+   - **Cycle 0 (`Z` / `h`):** homes first to the top `Z_Home_Switch` on D11 so the cutter lifts clear before anything else moves.
+   - **Cycle 1 (`X` / `r`):** homes second to the outer rail switch on D9.
+   - **Cycle 2 (`Y` / `theta`):** homes last, **alone** (while `X` and `Z` are stationary), polling `driverY.SG_RESULT()` over hardware `Serial1` every `15 ms` at reduced homing current (`$141`), then pulling off (`$27`) and restoring full run current (`$142`). A travel-limit guard aborts with `ALARM:9` if no stall occurs. Setting `$144=1` selects the D10 physical switch fallback (`Orbit_Limit_Switches`).
+2. **Homing directions (`$23`).** Generated from `machine_config.json` by `machine.grbl_settings`:
+   - `r` (`X`) → **max** (outer rail stop)
+   - `h` (`Z`) → **max** (top `Z_Home_Switch`)
+   - `theta` (`Y`) → **min** (stop block)
+3. **Why `$32=0` (spindle mode, not laser mode).** Laser mode (`$32=1`) drops PWM on `G0`, `G4` and idle. Spindle mode (`$32=0`) holds the D13 MG90D-270 pulse (`M3 S<0..1000>` → `500–2500 µs` via `writeMicroseconds()`) through `G0`, `G4` and idle so the cutter stays at its commanded neutral angle.
+4. **Additional `carver_r4` EEPROM settings & diagnostics:**
+   - `$3` — step direction invert bitmask (`bit 0=X`, `bit 1=Y`, `bit 2=Z`; default `0`, Z verified `+Z` = UP), automatically written by `machine.grbl_settings` once measured in `machine_calibration.json`.
+   - `$140` — pure-UART `SG_RESULT` stall trip threshold (`0–510`, bench-verified default **`140`**).
+   - `$141` — Theta homing RMS current (`mA`, default `400`).
+   - `$142` — Theta run RMS current (`mA`, default `600`).
+   - `$143` — stall homing startup grace window (`ms`, default `300`).
+   - `$144` — Theta homing mode (`0` = pure-UART `Serial1` stall, `1` = D10 physical switch).
+   - `$145` — Theta pure-UART stall homing speed (`steps/s`, bench-verified default **`2600.000`**; ~`21.9 deg/s` on the 26.7:1 drum, ~`0.33°` per 15 ms poll).
+   - `$SG` — prints live TMC2209 `VER`, `SG_RESULT`, and threshold (`[TMC:VER=0x21 SG=... THR=...]`).

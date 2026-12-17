@@ -26,7 +26,7 @@ AXIS_SETTINGS = {
     "h": ("Z", 102, 112, 122, 132),
 }
 
-_INT_KEYS = frozenset({5, 20, 21, 22, 23, 26, 32})
+_INT_KEYS = frozenset({3, 5, 20, 21, 22, 23, 26, 32})
 
 
 class StepRateError(ValueError):
@@ -90,6 +90,8 @@ def _travel(config: Mapping[str, Any], calibration: Mapping[str, Any]) -> dict[s
 def generate(
     config: Mapping[str, Any],
     calibration: Mapping[str, Any] | str | Path | None = None,
+    *,
+    bench: bool = False,
 ) -> list[Setting]:
     """Build the ``$`` settings for ``config``, refusing an infeasible step rate."""
 
@@ -146,10 +148,21 @@ def generate(
         value, source, verified = travel[axis]
         add(n_travel, value, source, verified)
 
+    if isinstance(overlay, Mapping) and overlay.get("direction_invert_mask") is not None:
+        mask = int(overlay["direction_invert_mask"])
+        if not (0 <= mask <= 7):
+            raise ValueError(f"direction_invert_mask must be in 0..7; got {mask}")
+        add(3, mask, "machine_calibration.json (measured)", True)
+
     add(5, 0, "machine.homing: normally-open switches, internal pull-ups", True)
-    add(20, 1, "machine.homing: soft limits after homing", True)
-    add(21, 1, "machine.homing: hard limits on the far-end switches", True)
-    add(22, 1, "machine.homing: homing enabled", True)
+    if bench:
+        add(20, 0, "bench mode: soft limits off until limit switches are wired", True)
+        add(21, 0, "bench mode: hard limits off until limit switches are wired", True)
+        add(22, 0, "bench mode: homing disabled until limit switches are wired", True)
+    else:
+        add(20, 1, "machine.homing: soft limits after homing", True)
+        add(21, 1, "machine.homing: hard limits on the far-end switches", True)
+        add(22, 1, "machine.homing: homing enabled", True)
 
     homing_mask = 0
     for bit, axis in enumerate(("r", "theta", "h")):
@@ -215,12 +228,17 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--port", default=None)
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--yes", action="store_true", help="apply without prompting")
+    parser.add_argument(
+        "--bench",
+        action="store_true",
+        help="generate switchless bench settings ($20=0, $21=0, $22=0)",
+    )
     args = parser.parse_args(argv)
 
     import machine_config
 
     config = machine_config.load_config(args.config) if args.config else machine_config.load_config()
-    settings = generate(config, calibration=args.calibration)
+    settings = generate(config, calibration=args.calibration, bench=args.bench)
     if args.apply:
         if not args.port:
             parser.error("--apply requires --port")

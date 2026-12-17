@@ -32,6 +32,7 @@ node_modules/
 # Local UI smoke artifacts
 .tmp-*
 .sweep/
+media/
 
 # Face-scan and web-imported user models: local data, never committed
 presets/scan_*

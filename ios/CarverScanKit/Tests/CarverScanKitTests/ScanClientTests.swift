@@ -149,4 +149,100 @@ final class ScanClientTests: XCTestCase {
         wait(for: [expectation], timeout: 5)
         XCTAssertEqual(StubURLProtocol.requests.count, 1)
     }
+
+    func testHealthCheckReadyWhenUploadEnabled() throws {
+        let host = try XCTUnwrap(URL(string: "http://my-mac.local:8000"))
+        let client = ScanClient(host: host, token: "should-not-be-sent", session: session)
+
+        StubURLProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(
+                request.url?.absoluteString,
+                "http://my-mac.local:8000/api/health"
+            )
+            XCTAssertEqual(request.timeoutInterval, 5, accuracy: 0.001)
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-Scan-Token"))
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let payload = Data(#"{"status":"ok","scan_upload_enabled":true}"#.utf8)
+            return (response, payload)
+        }
+
+        let expectation = expectation(description: "health ready")
+        client.checkHealth { result in
+            XCTAssertEqual(result.kind, .ready)
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+    }
+
+    func testHealthCheckWarnsWhenUploadDisabled() throws {
+        let host = try XCTUnwrap(URL(string: "http://my-mac.local:8000"))
+        let client = ScanClient(host: host, token: "", session: session)
+
+        StubURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let payload = Data(#"{"status":"ok","scan_upload_enabled":false}"#.utf8)
+            return (response, payload)
+        }
+
+        let expectation = expectation(description: "health upload disabled")
+        client.checkHealth { result in
+            XCTAssertEqual(result.kind, .uploadDisabled)
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+    }
+
+    func testHealthCheckUnreachableOnNetworkError() throws {
+        let host = try XCTUnwrap(URL(string: "http://my-mac.local:8000"))
+        let client = ScanClient(host: host, token: "", session: session)
+        StubURLProtocol.handler = nil
+
+        let expectation = expectation(description: "health unreachable")
+        client.checkHealth { result in
+            XCTAssertEqual(result.kind, .unreachable)
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+    }
+
+    func testHealthCheckUnreachableOnNon200() throws {
+        let host = try XCTUnwrap(URL(string: "http://my-mac.local:8000"))
+        let client = ScanClient(host: host, token: "", session: session)
+
+        StubURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 502,
+                httpVersion: "HTTP/1.1",
+                headerFields: nil
+            )!
+            return (response, Data())
+        }
+
+        let expectation = expectation(description: "health non-200")
+        client.checkHealth { result in
+            XCTAssertEqual(result.kind, .unreachable)
+            XCTAssertTrue(result.message.contains("502"))
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 5)
+    }
+
+    func testCancelledErrorMapsToCancelledRetry() {
+        let result = ScanResponse.interpret(error: URLError(.cancelled))
+        XCTAssertEqual(result.kind, .retry)
+        XCTAssertEqual(result.code, "cancelled")
+        XCTAssertEqual(result.message, "Send cancelled.")
+    }
 }

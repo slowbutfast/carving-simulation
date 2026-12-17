@@ -134,7 +134,7 @@ class SenderTest(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertIn("$102", result.message)
         self.assertIn("800", result.message)
-        self.assertIn("200", result.message)
+        self.assertIn("400", result.message)
         self.assertNotIn(b"$H", grbl.byte_log)
         self.assertEqual(bytes(tmc.byte_log), b"")
 
@@ -228,6 +228,27 @@ class SenderTest(unittest.TestCase):
             allow_unverified=True,
         )
         self.assertFalse(result.ok)
+        self.assertNotIn(b"$H", grbl.byte_log)
+
+    def test_direction_invert_mask_mismatch_refuses_before_homing(self):
+        config = _config()
+        program = _program(config)
+        calibration = {"direction_invert_mask": 5}
+        settings = _settings_dict(config, calibration=calibration)
+        settings[3] = 0
+        grbl = FakeGrbl(settings=settings)
+        result = sender.send(
+            config,
+            program,
+            grbl=grbl,
+            tmc=None,
+            dry_run=False,
+            yes_heater_ready=True,
+            allow_unverified=True,
+            calibration=calibration,
+        )
+        self.assertFalse(result.ok)
+        self.assertIn("$3", result.message)
         self.assertNotIn(b"$H", grbl.byte_log)
 
 

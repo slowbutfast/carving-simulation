@@ -32,7 +32,7 @@ from machine import grbl_settings
 from machine.tmc2209 import Tmc2209
 
 #: Settings GRBL prints as integers (matches ``FakeGrbl``'s formatting).
-_INT_SETTINGS = frozenset({5, 20, 21, 22, 23, 26, 32})
+_INT_SETTINGS = frozenset({3, 5, 20, 21, 22, 23, 26, 32})
 
 #: Axis names for the ``$100``-``$102`` unverified gate.
 STEP_SETTINGS = {100: "r", 101: "theta", 102: "h"}

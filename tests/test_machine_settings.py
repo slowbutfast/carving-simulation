@@ -32,7 +32,8 @@ class SettingsTest(unittest.TestCase):
     def test_committed_settings_are_feasible_and_have_the_expected_values(self):
         rendered = grbl_settings.render(grbl_settings.generate(_feasible_config()))
         for expected in (
-            "$102=200.000",
+            "$100=40.000",
+            "$102=400.000",
             "$112=900.000",
             "$5=0",
             "$20=1",
@@ -53,9 +54,9 @@ class SettingsTest(unittest.TestCase):
 
     def test_steps_per_unit_come_from_the_drivetrain(self):
         settings = _settings()
-        self.assertAlmostEqual(float(settings[100].value), 80.0, places=3)
-        self.assertAlmostEqual(float(settings[101].value), 200 * 16 * (534 / 20) / 360, places=3)
-        self.assertAlmostEqual(float(settings[102].value), 200.0, places=3)
+        self.assertAlmostEqual(float(settings[100].value), 40.0, places=3)
+        self.assertAlmostEqual(float(settings[101].value), 200 * 8 * (534 / 20) / 360, places=3)
+        self.assertAlmostEqual(float(settings[102].value), 400.0, places=3)
 
     def test_calibration_overrides_steps_per_unit(self):
         calibration = {"theta": {"steps_per_unit": 241.10, "verified": True}}
@@ -142,6 +143,23 @@ class SettingsTest(unittest.TestCase):
             path = Path(directory) / "settings.nc"
             grbl_settings.write(settings, path)
             self.assertEqual(path.read_text(encoding="utf-8"), expected)
+
+    def test_bench_mode_disables_limits_and_homing(self):
+        rendered = grbl_settings.render(
+            grbl_settings.generate(_feasible_config(), bench=True)
+        )
+        self.assertIn("$20=0", rendered)
+        self.assertIn("$21=0", rendered)
+        self.assertIn("$22=0", rendered)
+        self.assertIn("$32=0", rendered)
+
+    def test_direction_invert_mask_emits_integer_dollar_3(self):
+        rendered = grbl_settings.render(
+            grbl_settings.generate(
+                _feasible_config(), calibration={"direction_invert_mask": 5}
+            )
+        )
+        self.assertIn("$3=5  ;", rendered)
 
 
 if __name__ == "__main__":
