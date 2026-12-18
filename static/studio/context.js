@@ -117,6 +117,9 @@ export const state = {
   autoCarveScanId: null,
   latestScan: null,
   scanUploadEnabled: null,
+  staticDemo: false,
+  demoToolpathUrl: null,
+  demoToolpaths: [],
 };
 
 export const dom = {};
@@ -209,6 +212,7 @@ export const view = {
   previewGroup: null,
   clock: new THREE.Clock(),
   activeJob: null,
+  cachedDemoPayloads: new Map(),
 };
 
 /** Upward calls the entry module registers at start-up (keeps the graph acyclic). */

@@ -1,0 +1,9 @@
+{
+  "entries": [
+    {
+      "id": "demo_head",
+      "label": "Demo Head (face-up)",
+      "default": true
+    }
+  ]
+}

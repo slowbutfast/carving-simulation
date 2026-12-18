@@ -48,7 +48,7 @@ import kinematics
 import stock_geometry
 import target_placement
 import toolpath_sim
-from server_support import ROOT, SERVICE_NAME, VERSION, auto_carve, model_library, scan_upload
+from server_support import ROOT, SERVICE_NAME, VERSION, auto_carve, model_library, scan_upload, static_demo
 from server_support.collision_report import _collision_report, _write_collision_log
 from server_support.encoding import _encode_mesh, _encode_trajectory
 from server_support.models import AutoCarveStateRequest, ModelRenameRequest, SimulationRequest
@@ -156,6 +156,9 @@ def health() -> dict[str, Any]:
         "accepted_formats": list(ACCEPTED_FORMATS),
         "scan_upload_enabled": scan_upload.is_configured(),
         "models_writable": model_library.is_writable(),
+        "static_demo": static_demo.is_enabled(),
+        "demo_toolpath_url": static_demo.artifact_url(STATIC_DIR),
+        "demo_toolpaths": static_demo.list_toolpaths(STATIC_DIR),
     }
 
 
@@ -543,6 +546,7 @@ def _start_job_worker(job_id: str, request: SimulationRequest) -> None:
 
 @app.post("/api/sculpt-and-sim")
 def sculpt_and_sim(request: SimulationRequest) -> dict[str, Any]:
+    static_demo.reject_if_enabled()
     # Pre-flight validation runs before the guard: an invalid request must not
     # wait behind (or block) a real generation.
     _preflight(request)
@@ -561,6 +565,7 @@ def sculpt_and_sim(request: SimulationRequest) -> dict[str, Any]:
 def sculpt_and_sim_job(request: SimulationRequest) -> dict[str, Any]:
     """Start one generation on a worker thread and return its ``job_id``."""
 
+    static_demo.reject_if_enabled()
     _preflight(request)
     if not _GEN_SEMAPHORE.acquire(blocking=False):
         raise HTTPException(

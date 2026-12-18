@@ -29,7 +29,7 @@ import {
 } from './studio/api.js';
 import { clearPreview, handleCustomFile } from './studio/model_panel.js';
 import { wakeActiveJob } from './studio/jobs.js';
-import { loadSimulation, sculptAndSimulate } from './studio/simulation.js';
+import { loadSimulation, loadStaticDemo, sculptAndSimulate } from './studio/simulation.js';
 import {
   carveToEnd,
   pause,
@@ -58,6 +58,7 @@ Object.assign(hooks, {
   frameAt,
   handleCustomFile,
   loadPresets,
+  loadStaticDemo,
   markManualIntervention,
   onAutoCarveVisibility,
   onPlaybackStateChange,

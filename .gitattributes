@@ -3,3 +3,4 @@
 *.step binary
 *.stl binary
 *.glb binary
+*.bin binary

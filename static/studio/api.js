@@ -39,6 +39,44 @@ export async function requestJson(label, url, options = {}) {
   return body;
 }
 
+function queryParam(name) {
+  try {
+    return new URLSearchParams(window.location?.search || '').get(name);
+  } catch {
+    return null;
+  }
+}
+
+function normalizeDemoToolpaths(entries, fallbackUrl) {
+  if (Array.isArray(entries) && entries.length > 0) {
+    return entries
+      .filter((item) => item && typeof item.url === 'string' && item.url)
+      .map((item, index) => ({
+        id: String(item.id || `demo_${index}`),
+        slug: String(item.slug || item.id || `demo_${index}`),
+        label: String(item.label || item.id || `Demo ${index + 1}`),
+        url: item.url,
+        default: Boolean(item.default),
+        category: 'preset',
+        mutable: false,
+      }));
+  }
+  if (typeof fallbackUrl === 'string' && fallbackUrl) {
+    return [
+      {
+        id: 'demo_head',
+        slug: 'demo_head',
+        label: 'Demo Head (face-up)',
+        url: fallbackUrl,
+        default: true,
+        category: 'preset',
+        mutable: false,
+      },
+    ];
+  }
+  return [];
+}
+
 export async function loadLimits() {
   try {
     const body = await requestJson('Load limits', '/api/health');
@@ -46,11 +84,26 @@ export async function loadLimits() {
     state.scanUploadEnabled =
       typeof body?.scan_upload_enabled === 'boolean' ? body.scan_upload_enabled : null;
     state.modelsWritable = body?.models_writable !== false;
+    state.staticDemo = body?.static_demo === true;
+    state.demoToolpathUrl =
+      typeof body?.demo_toolpath_url === 'string' && body.demo_toolpath_url
+        ? body.demo_toolpath_url
+        : null;
+    state.demoToolpaths = normalizeDemoToolpaths(body?.demo_toolpaths, state.demoToolpathUrl);
   } catch (error) {
     console.warn('[carver] could not read /api/health; using default upload limits', error);
   }
   applyUploadLimits();
   hooks.refreshAutoCarveUi?.();
+  if (state.staticDemo && (state.demoToolpaths.length > 0 || state.demoToolpathUrl)) {
+    const requestedPreset = queryParam('preset');
+    if (state.demoToolpaths.length > 0) {
+      applyPresetsList(state.demoToolpaths, { selectId: requestedPreset });
+    }
+    if (!queryParam('toolpath')) {
+      void hooks.loadStaticDemo?.({ presetId: requestedPreset, autoPlay: false });
+    }
+  }
 }
 
 export function applyUploadLimits() {
@@ -186,18 +239,26 @@ export async function loadPresets({ selectId = null } = {}) {
     if (typeof body?.models_writable === 'boolean') {
       state.modelsWritable = body.models_writable;
     }
-    applyPresetsList((body && body.presets) || [], { selectId });
+    const list =
+      state.staticDemo && state.demoToolpaths.length > 0
+        ? state.demoToolpaths
+        : (body && body.presets) || [];
+    applyPresetsList(list, { selectId });
   } catch (error) {
-    if (dom['preset-select']) {
-      dom['preset-select'].innerHTML =
-        '<option value="" selected>Configured default</option>';
+    if (state.staticDemo && state.demoToolpaths.length > 0) {
+      applyPresetsList(state.demoToolpaths, { selectId });
+    } else {
+      if (dom['preset-select']) {
+        dom['preset-select'].innerHTML =
+          '<option value="" selected>Configured default</option>';
+      }
+      if (dom['menu-presets']) {
+        dom['menu-presets'].innerHTML = '<div class="menu-section-label">Presets Unavailable</div>';
+      }
+      setStatusText(`Preset API error: ${error.message}`);
     }
-    if (dom['menu-presets']) {
-      dom['menu-presets'].innerHTML = '<div class="menu-section-label">Presets Unavailable</div>';
-    }
-    setStatusText(`Preset API error: ${error.message}`);
   } finally {
-    if (simulateButton) simulateButton.disabled = false;
+    if (simulateButton) simulateButton.disabled = Boolean(state.generating);
     state.presetsReady = true;
   }
 }
