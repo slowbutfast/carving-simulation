@@ -15,6 +15,20 @@ export function decodeBase64(text, Type) {
   return new Type(bytes.buffer);
 }
 
+/** Decode a pre-baked toolpath artifact (gzip-compressed or plain UTF-8 JSON). */
+export async function decodeCachedPayload(buffer) {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    if (typeof DecompressionStream !== 'function') {
+      throw new Error('This browser does not support gzip decompression for the cached demo.');
+    }
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const text = await new Response(stream).text();
+    return JSON.parse(text);
+  }
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
 export function decodeColumns(trajectory) {
   const columns = trajectory.columns;
   // `stage`/`stage_names` are optional so an older payload still decodes.

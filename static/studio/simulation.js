@@ -12,7 +12,7 @@ import {
   view,
   hooks,
 } from './context.js';
-import { decodeBase64, decodeColumns } from './decode.js';
+import { decodeBase64, decodeCachedPayload, decodeColumns } from './decode.js';
 import {
   acknowledgeJob,
   attachPageHide,
@@ -117,9 +117,109 @@ if (dom['stock-shape']) {
 }
 applyStockShape();
 
+function resolveDemoEntry(presetId) {
+  const entries = Array.isArray(state.demoToolpaths) ? state.demoToolpaths : [];
+  if (presetId) {
+    const exact = entries.find((item) => item && item.id === presetId && item.url);
+    if (exact) return exact;
+  }
+  const preferred =
+    entries.find((item) => item && item.default && item.url) ||
+    entries.find((item) => item && item.url);
+  if (preferred) return preferred;
+  if (state.demoToolpathUrl) {
+    return {
+      id: 'demo_head',
+      label: 'Demo Head (face-up)',
+      url: state.demoToolpathUrl,
+    };
+  }
+  return null;
+}
+
+export async function loadStaticDemo(options = {}) {
+  const opts =
+    options && typeof options.preventDefault === 'function' ? {} : options || {};
+  if (state.generating) return 'skipped';
+
+  const requestedId =
+    (typeof opts.presetId === 'string' && opts.presetId) ||
+    (dom['preset-select'] ? dom['preset-select'].value : '');
+  const entry = resolveDemoEntry(requestedId);
+  if (!entry || !entry.url) {
+    reportJobFailure('No pre-computed demo toolpath is available.');
+    return 'error';
+  }
+
+  state.generating = true;
+  if (dom['simulate-button']) dom['simulate-button'].disabled = true;
+  hooks.clearPreview?.();
+
+  let clientLoadFailure = null;
+  let outcome = 'error';
+  const cache = view.cachedDemoPayloads;
+  const cached = cache instanceof Map ? cache.get(entry.url) : null;
+  if (!cached) {
+    setStatusState('CARVING', '');
+    setStatusText('Loading cached demo toolpath...');
+    if (dom['sculpt-hint']) dom['sculpt-hint'].textContent = 'loading demo...';
+    showProcessingOverlay();
+    setProgressLabel('Loading cached demo');
+  }
+
+  try {
+    let payload = cached;
+    if (!payload) {
+      const response = await fetch(entry.url);
+      if (!response.ok) {
+        throw new Error(`Could not load cached demo toolpath (HTTP ${response.status}).`);
+      }
+      const buffer = await response.arrayBuffer();
+      payload = await decodeCachedPayload(buffer);
+      if (cache instanceof Map) cache.set(entry.url, payload);
+    }
+    try {
+      loadSimulation(payload);
+    } catch (error) {
+      console.error('[carver] loadSimulation failed', error);
+      throw new ClientLoadError('The viewer could not load the toolpath', { cause: error });
+    }
+    if (state.faultCode) {
+      outcome = 'fault';
+    } else if (opts.autoPlay) {
+      hooks.play?.();
+      outcome = state.playing ? 'playing' : 'ok';
+    } else {
+      outcome = 'ok';
+    }
+  } catch (error) {
+    if (error instanceof ClientLoadError) {
+      clientLoadFailure = error.cause;
+      reportClientLoadFailure(clientLoadFailure);
+    } else {
+      reportJobFailure(String(error.message || error));
+    }
+  } finally {
+    hideProcessingOverlay();
+    state.generating = false;
+    if (dom['simulate-button']) dom['simulate-button'].disabled = false;
+  }
+  if (clientLoadFailure) throw clientLoadFailure;
+  return outcome;
+}
+
 export async function sculptAndSimulate(options = {}) {
   const opts =
     options && typeof options.preventDefault === 'function' ? {} : options || {};
+  if (state.staticDemo && (state.demoToolpaths.length > 0 || state.demoToolpathUrl)) {
+    const selectedPreset =
+      (typeof opts.presetId === 'string' && opts.presetId) ||
+      (dom['preset-select'] ? dom['preset-select'].value : '');
+    return loadStaticDemo({
+      presetId: selectedPreset || null,
+      autoPlay: opts.autoPlay !== undefined ? Boolean(opts.autoPlay) : true,
+    });
+  }
   if (state.generating || !state.presetsReady) return 'skipped';
   state.generating = true;
   setStatusState('CARVING', '');
@@ -290,9 +390,11 @@ export function loadSimulation(body) {
     dom['sim-scrubber'].value = '0';
   }
   if (dom['sculpt-hint']) {
+    const timing = body.summary?.cached
+      ? 'cached demo'
+      : `${Number(body.summary?.generation_ms || 0).toFixed(0)} ms backend`;
     dom['sculpt-hint'].textContent =
-      `${state.frameCount.toLocaleString()} frames · ${body.preset} · ` +
-      `${Number(body.summary?.generation_ms || 0).toFixed(0)} ms backend`;
+      `${state.frameCount.toLocaleString()} frames · ${body.preset} · ${timing}`;
   }
   for (const button of ['playBtn', 'nextBtn', 'prevBtn', 'endBtn']) {
     if (dom[button]) dom[button].disabled = false;
